@@ -21,8 +21,11 @@ import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.common.util.FakePlayer;
 
 import java.util.ArrayList;
@@ -39,16 +42,25 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
             + "and reached started/not-ended plus a first turn or player request and a real Pokemon send-out. "
             + "This is a registered FakePlayer server/Showdown fixture with no negotiated client channels; "
             + "a test-only capability probe returns false while native packet sends remain no-ops. "
+            + "An owned temporary chunk ticket enables ordinary entity ticks around the boss and nearby send-out; "
+            + "the fixture never ticks entities directly or writes their active state. "
             + "No client login, packet transport, victory or reward is claimed.";
     private static final int MAX_START_TICKS = 600;
     private static final int MAX_BOSS_READY_TICKS = 200;
     private static final ResourceLocation CHANNEL_PROBE = ResourceLocation.fromNamespaceAndPath("raidkeeper_tests", "no_transport");
+    private static final TicketType<UUID> BATTLE_TICKING = TicketType.create("raidkeeper_tests_native_battle", UUID::compareTo);
+    // MC 1.21.1: FULL(33) - 3 = level 30 at the center, level 31 in its adjacent
+    // chunks. This gives a 3x3 entity-ticking core for a native send-out near an edge.
+    private static final int BATTLE_TICKET_DISTANCE = 3;
 
     private final FakePlayer player;
     private final MinecraftServer server;
     private final ServerGamePacketListenerImpl originalConnection;
     private final List<ServerPlayer> players;
     private final Map<UUID, ServerPlayer> playersByUuid;
+    private final UUID tickingTicketId = UUID.randomUUID();
+    private ServerLevel tickingLevel;
+    private ChunkPos tickingCentre;
     private boolean ownsUuidEntry;
     private boolean ownsListEntry;
     private boolean begun;
@@ -121,16 +133,23 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
                             && player.serverLevel().getEntity(boss.getId()) == boss,
                     "The real registered boss and player must share the raid dimension");
             require(boss.isAlive(), "The real raid boss died before the native challenge");
+            require(player.serverLevel().players().contains(player),
+                    "The native teleport did not register the host in the raid level's player list");
+            require(server.tickRateManager().runsNormally(), "The native server entity tick loop is paused");
+            ensureEntityTickingTicket(boss);
             // Raid Dens registers a freshly constructed entity before Cobblemon's
             // PokemonServerDelegate.tick establishes its SentOutState. The normal
             // battle actor resolves its world/position through Pokemon.entity, so
             // challenging before that native tick would create an unresolved actor.
             // Wait for the real tick; never assign the state or bypass flee checks.
-            if (boss.tickCount == 0 || boss.getPokemon().getEntity() != boss) {
+            if (!tickingLevel.isPositionEntityTicking(boss.blockPosition())
+                    || boss.tickCount == 0 || boss.getPokemon().getEntity() != boss) {
                 require(++bossReadyTicks <= MAX_BOSS_READY_TICKS,
                         "Native boss activation timed out: entityTicks=" + boss.tickCount
                                 + ", pokemonState=" + boss.getPokemon().getState().getClass().getSimpleName()
-                                + ", pokemonResolvesBoss=" + (boss.getPokemon().getEntity() == boss));
+                                + ", pokemonResolvesBoss=" + (boss.getPokemon().getEntity() == boss)
+                                + ", entityTicking=" + tickingLevel.isPositionEntityTicking(boss.blockPosition())
+                                + ", ticketCentre=" + tickingCentre);
                 helper.runAfterDelay(1, () -> awaitNativeBossState(helper, onStarted, onFailure));
                 return;
             }
@@ -244,6 +263,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
                 require(originalParty.remove(ownedPokemon), "Could not remove the fixture-owned Pokemon from its original party");
             }
         });
+        cleanupStep(failures, this::removeEntityTickingTicket);
         cleanupStep(failures, this::unregisterPlayer);
         if (!failures.isEmpty()) {
             IllegalStateException failure = new IllegalStateException("Native battle fixture cleanup failed", failures.getFirst());
@@ -257,6 +277,24 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
         if (ownsListEntry) players.remove(player);
         ownsUuidEntry = false;
         ownsListEntry = false;
+    }
+
+    private void ensureEntityTickingTicket(PokemonEntity boss) {
+        if (tickingLevel != null) return;
+        tickingLevel = player.serverLevel();
+        tickingCentre = new ChunkPos(boss.blockPosition());
+        // Record ownership before the native call so failure cleanup can remove a
+        // partially added ticket. The unique type and UUID cannot remove raid tickets.
+        tickingLevel.getChunkSource().addRegionTicket(BATTLE_TICKING, tickingCentre,
+                BATTLE_TICKET_DISTANCE, tickingTicketId);
+    }
+
+    private void removeEntityTickingTicket() {
+        if (tickingLevel == null) return;
+        tickingLevel.getChunkSource().removeRegionTicket(BATTLE_TICKING, tickingCentre,
+                BATTLE_TICKET_DISTANCE, tickingTicketId);
+        tickingLevel = null;
+        tickingCentre = null;
     }
 
     private void requireServerThread() {
