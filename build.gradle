@@ -33,6 +33,7 @@ neoForge {
             sourceSet = sourceSets.gametest
             gameDirectory = file('run-gametest')
             systemProperty 'neoforge.enabledGameTestNamespaces', 'raidkeeper_tests'
+            systemProperty 'raidkeeper.gametest.phase', providers.gradleProperty('keeperTestPhase').getOrElse('full')
             jvmArgument '-Xmx4G'
         }
         client {
@@ -52,12 +53,13 @@ dependencies {
     implementation 'curse.maven:cobblemon-687131:9341850'
     implementation 'curse.maven:cobblemonraiddens-1349231:9807498'
     implementation 'curse.maven:cloth-config-348521:5729127'
-    runtimeOnly 'curse.maven:geckolib-388172:8893490'
+    implementation 'curse.maven:geckolib-388172:8893490'
     runtimeOnly 'curse.maven:kotlin-for-forge-351264:8335665'
     runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9807398'
     runtimeOnly 'curse.maven:architectury-419699:8492726'
     runtimeOnly 'curse.maven:carry-on-274259:8512888'
-    gametestImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
+    gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

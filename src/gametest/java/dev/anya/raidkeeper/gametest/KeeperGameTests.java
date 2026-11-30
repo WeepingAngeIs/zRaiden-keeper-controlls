@@ -8,6 +8,7 @@ import com.mojang.authlib.GameProfile;
 import com.necro.raid.dens.common.CobblemonRaidDens;
 import com.necro.raid.dens.common.blocks.ModBlocks;
 import com.necro.raid.dens.common.blocks.block.RaidCrystalBlock;
+import com.necro.raid.dens.common.blocks.block.RaidHomeBlock;
 import com.necro.raid.dens.common.blocks.entity.RaidCrystalBlockEntity;
 import com.necro.raid.dens.common.data.raid.RaidBoss;
 import com.necro.raid.dens.common.data.raid.RaidTier;
@@ -15,6 +16,7 @@ import com.necro.raid.dens.common.dimensions.ModDimensions;
 import com.necro.raid.dens.common.raids.RaidSession;
 import com.necro.raid.dens.common.raids.helpers.RaidHelper;
 import com.necro.raid.dens.common.raids.helpers.RaidJoinHelper;
+import com.necro.raid.dens.common.raids.helpers.RaidRegionHelper;
 import com.necro.raid.dens.common.registry.CustomRaidRegistries;
 import dev.anya.raidkeeper.config.KeeperValues;
 import dev.anya.raidkeeper.server.KeeperProtection;
@@ -100,6 +102,7 @@ public final class KeeperGameTests {
         private RaidCrystalBlockEntity hostCrystal;
         private CompletableFuture<Optional<RaidBoss>> bossRequest;
         private RaidSession session;
+        private BlockPos raidHome;
         private int polls;
         private boolean finished;
         private boolean leavePersistence;
@@ -238,13 +241,21 @@ public final class KeeperGameTests {
             check(KeeperProtection.isProtected(overworld, locked.pos(), overworld.getBlockState(locked.pos())), "Unbreakable setting did not protect the crystal");
             check(!player.gameMode.destroyBlock(locked.pos()), "ServerPlayerGameMode accepted protected crystal breaking");
             check(overworld.getBlockEntity(locked.pos()) == beforeEntity, "Failed break altered the crystal block entity");
+            server.getPlayerList().op(player.getGameProfile());
+            player.setGameMode(GameType.CREATIVE);
+            try {
+                check(!player.gameMode.destroyBlock(locked.pos()), "A creative operator bypassed protected crystal breaking");
+            } finally {
+                player.setGameMode(GameType.SURVIVAL);
+                server.getPlayerList().deop(player.getGameProfile());
+            }
             overworld.removeBlockEntity(locked.pos());
             check(overworld.getBlockEntity(locked.pos()) == beforeEntity, "Carry-style preliminary block entity removal bypassed protection");
             overworld.removeBlock(locked.pos(), false);
             check(overworld.getBlockState(locked.pos()).getBlock() instanceof RaidCrystalBlock, "Carry-style removeBlock bypassed protection");
             overworld.getChunkAt(locked.pos()).setBlockState(locked.pos(), Blocks.AIR.defaultBlockState(), false);
             check(overworld.getBlockState(locked.pos()).getBlock() instanceof RaidCrystalBlock, "Direct LevelChunk replacement bypassed protection");
-            pass("protected_break_and_relocation", "Actual server destroyBlock, Level.removeBlockEntity, Level.removeBlock and LevelChunk.setBlockState paths preserved the same crystal entity. This is a removal-path fixture, not a Carry On UI test.");
+            pass("protected_break_and_relocation", "Actual server destroyBlock (including creative operator), Level.removeBlockEntity, Level.removeBlock and LevelChunk.setBlockState paths preserved the same crystal entity. This is a removal-path fixture, not a Carry On UI test.");
 
             set(true, true, Map.of(OVERWORLD, 1, END, 1));
             check(!KeeperProtection.isProtected(overworld, locked.pos(), overworld.getBlockState(locked.pos())), "Idle ordinary crystal did not become breakable");
@@ -316,10 +327,37 @@ public final class KeeperGameTests {
                 check(!outside.gameMode.destroyBlock(hostCrystal.getBlockPos()), "A live hosted crystal was breakable after enabling ordinary breaking");
                 check(overworld.getBlockEntity(hostCrystal.getBlockPos()) == hostCrystal, "A live hosted crystal lost its block entity");
                 pass("live_session_protection", "The real active host crystal resisted a separate server player's destruction attempt with ordinary breaking enabled.");
+                protectActualRaidHome();
                 complete();
             } catch (Throwable failure) {
                 fail(failure);
             }
+        }
+
+        private void protectActualRaidHome() {
+            var region = RaidRegionHelper.getRegion(hostCrystal.getUuid());
+            check(region != null, "The real upstream raid region is missing");
+            raidHome = region.centre();
+            ServerLevel raidLevel = ModDimensions.getRaidDimension(server);
+            BlockEntity beforeEntity = raidLevel.getBlockEntity(raidHome);
+            check(raidLevel.getBlockState(raidHome).getBlock() instanceof RaidHomeBlock && beforeEntity != null,
+                    "The real upstream raid did not place its home block and entity");
+            server.getPlayerList().op(player.getGameProfile());
+            player.setGameMode(GameType.CREATIVE);
+            try {
+                check(!player.gameMode.destroyBlock(raidHome), "A creative operator destroyed the real raid home block");
+                raidLevel.removeBlockEntity(raidHome);
+                raidLevel.removeBlock(raidHome, false);
+                raidLevel.getChunkAt(raidHome).setBlockState(raidHome, Blocks.AIR.defaultBlockState(), false);
+                check(raidLevel.getBlockEntity(raidHome) == beforeEntity,
+                        "A protected raid home block lost its original entity");
+                check(raidLevel.getBlockState(raidHome).getBlock() instanceof RaidHomeBlock,
+                        "A protected raid home block was replaced");
+            } finally {
+                player.setGameMode(GameType.SURVIVAL);
+                server.getPlayerList().deop(player.getGameProfile());
+            }
+            pass("real_raid_home_protection", "The genuine upstream home block survived creative-operator destruction and ordinary relocation/removal paths while ordinary breaking was enabled.");
         }
 
         private Fixture crystal(BlockPos pos, boolean adventure) {
@@ -395,8 +433,18 @@ public final class KeeperGameTests {
 
         private void cleanupWorld() throws IOException {
             if (session != null) {
+                UUID raidId = session.getRaid();
                 session.closeRaid(server, true);
                 session = null;
+                check(!RaidHelper.ACTIVE_RAIDS.containsKey(raidId), "Native cancellation left the real session active");
+                check(RaidRegionHelper.getRegion(raidId) == null, "Native cancellation left its region allocated");
+                if (player != null) check(!RaidJoinHelper.isParticipating(player, false), "Native cancellation left the host registered");
+                if (raidHome != null) {
+                    ServerLevel raidLevel = ModDimensions.getRaidDimension(server);
+                    check(raidLevel.isEmptyBlock(raidHome) && raidLevel.getBlockEntity(raidHome) == null,
+                            "Keeper protection interfered with the native region cleanup");
+                    pass("native_raid_cleanup", "Native session cancellation cleared its real protected home block/entity, participant registration, active session and allocated region.");
+                }
             }
             if (player != null) {
                 RaidJoinHelper.removeFromQueue(player, true);
@@ -430,7 +478,7 @@ public final class KeeperGameTests {
         }
 
         private void fail(Throwable failure) {
-            if (finished) return;
+            if (finished) throw new GameTestAssertException("Raid Keeper integration failed: " + failure);
             finished = true;
             LOG.error("RAIDKEEPER_TEST_FAIL", failure);
             try { cleanupWorld(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }

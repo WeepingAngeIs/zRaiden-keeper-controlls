@@ -19,10 +19,25 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Build and unit tests
         run: ./gradlew --no-daemon test jar sourcesJar dependencyEvidence
       - name: Verify archive and preserved reference presets
         run: python3 ci/verify_artifact.py
+      - name: Prepare disposable game configuration
+        run: |
+          mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
+          cp src/main/resources/presets/unyielding-1.0.15/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
+          printf 'eula=true\n' > run-gametest/eula.txt
+      - name: Runtime integration and save for restart
+        run: |
+          ./gradlew --no-daemon runGameTestServer -PkeeperTestPhase=persist-write
+          cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/integration.json
+      - name: Restart in a second JVM and verify persistence
+        run: |
+          ./gradlew --no-daemon runGameTestServer -PkeeperTestPhase=persist-read
+          cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/restart.json
       - name: Capture exact artifact identity
         if: success()
         run: |
@@ -44,4 +59,8 @@ jobs:
           path: |
             build/reports/
             build/test-results/
+            build/runtime-evidence/
+            run-gametest/logs/
+            run-gametest/crash-reports/
+            run-gametest/raidkeeper-gametest-results.json
           if-no-files-found: warn

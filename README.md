@@ -15,6 +15,7 @@ The settings always start from the server's current `config/cobblemonraiddens/co
 - Generation edits affect future chunk decoration. Existing dens remain available; no old chunks are populated again.
 - Native tier-weight changes can also affect existing dens when their existing reset/cycle rules select a new boss/tier. Locked or bucket-based behavior remains upstream behavior.
 - Protection takes effect server-side immediately. If crystals started with native negative hardness, making ordinary dens mineable also requires a full **server and client restart**. The screen reports this condition.
+- Raid Dens does not synchronize its native crystal hardness. A client whose own `common.json5` still has `can_break=false` needs that native client setting enabled and a full client restart to mine ordinary crystals. The archived Unyielding client config already has it enabled. Server-side protection remains authoritative.
 - Active raids, adventure crystals and raid home blocks stay protected. Creative mode and operator status do not bypass those protections. Claims and other mods' break denials remain effective.
 
 `/raidkeeper status` prints the four effective controls. `/raidkeeper reload` validates and reloads those four controls from the native file; a malformed file leaves the old runtime settings intact. Minecraft `/reload` is not a Raid Dens JSON5 config reload.

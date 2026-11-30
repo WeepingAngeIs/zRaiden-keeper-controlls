@@ -1,0 +1,23 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "raidkeeper_tests"
+version = "1.0.0-test"
+displayName = "Raid Den Keeper Hosted Verification"
+description = "Isolated GameTests for disposable hosted servers; excluded from the production addon JAR."
+
+[[dependencies.raidkeeper_tests]]
+modId = "raidkeeper"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "SERVER"
+
+[[dependencies.raidkeeper_tests]]
+modId = "cobblemonraiddens"
+type = "required"
+versionRange = "[0.14.4+1.21.1]"
+ordering = "AFTER"
+side = "SERVER"
