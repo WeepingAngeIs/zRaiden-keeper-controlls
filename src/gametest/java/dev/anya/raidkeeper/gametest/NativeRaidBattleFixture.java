@@ -41,6 +41,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
     private final FakePlayer player;
     private final MinecraftServer server;
     private final ServerGamePacketListenerImpl originalConnection;
+    private final List<ServerPlayer> players;
     private final Map<UUID, ServerPlayer> playersByUuid;
     private boolean ownsUuidEntry;
     private boolean ownsListEntry;
@@ -58,7 +59,9 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
         this.player = player;
         this.server = player.server;
         this.originalConnection = player.connection;
-        this.playersByUuid = ((PlayerListAccessor) server.getPlayerList()).raidkeeperTests$playersByUuid();
+        PlayerListAccessor access = (PlayerListAccessor) server.getPlayerList();
+        this.players = access.raidkeeperTests$players();
+        this.playersByUuid = access.raidkeeperTests$playersByUuid();
     }
 
     /** Call before hosting. Cobblemon resolves player actors through the native UUID map. */
@@ -66,15 +69,17 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
         NativeRaidBattleFixture fixture = new NativeRaidBattleFixture(player);
         fixture.requireServerThread();
         require(!fixture.playersByUuid.containsKey(player.getUUID())
-                        && !fixture.server.getPlayerList().getPlayers().contains(player),
+                        && fixture.players.stream().noneMatch(existing -> existing.getUUID().equals(player.getUUID())),
                 "The battle fixture refuses to replace an existing player registration");
         try {
             fixture.playersByUuid.put(player.getUUID(), player);
             fixture.ownsUuidEntry = true;
-            fixture.server.getPlayerList().getPlayers().add(player);
+            // NeoForge exposes getPlayers() as an unmodifiable view of this backing list.
+            fixture.players.add(player);
             fixture.ownsListEntry = true;
-            require(fixture.server.getPlayerList().getPlayer(player.getUUID()) == player,
-                    "Native player UUID lookup does not resolve the battle fixture");
+            require(fixture.server.getPlayerList().getPlayer(player.getUUID()) == player
+                            && fixture.server.getPlayerList().getPlayers().contains(player),
+                    "Native player UUID lookup or public player view does not resolve the battle fixture");
             return fixture;
         } catch (RuntimeException | Error failure) {
             fixture.unregisterPlayer();
@@ -220,7 +225,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
 
     private void unregisterPlayer() {
         if (ownsUuidEntry) playersByUuid.remove(player.getUUID(), player);
-        if (ownsListEntry) server.getPlayerList().getPlayers().remove(player);
+        if (ownsListEntry) players.remove(player);
         ownsUuidEntry = false;
         ownsListEntry = false;
     }
