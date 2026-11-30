@@ -321,6 +321,11 @@ public final class KeeperSettingsScreen extends Screen {
         }
     }
 
+    private String pinnedDimensionId() {
+        // The selector's dimension label starts 81 pixels into the scrolling body.
+        return dimensions.isEmpty() || scroll <= 81 ? null : dimensions.get(selectedDimension).id;
+    }
+
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         // Screen.render in 1.21.1 calls renderBackground before rendering widgets.
@@ -332,7 +337,12 @@ public final class KeeperSettingsScreen extends Screen {
         graphics.fill(left, 7, left + 1, height - 6, EDGE);
         graphics.fill(right - 1, 7, right, height - 6, EDGE);
         graphics.fill(left, height - 7, right, height - 6, EDGE);
-        graphics.drawCenteredString(font, title, width / 2, 15, TEXT);
+        String pinnedId = pinnedDimensionId();
+        String heading = pinnedId == null ? title.getString() : pinnedId;
+        int headingWidth = Math.max(1, right - left - 24);
+        if (font.width(heading) > headingWidth)
+            heading = font.plainSubstrByWidth(heading, Math.max(1, headingWidth - font.width("…"))) + "…";
+        graphics.drawCenteredString(font, heading, width / 2, 15, TEXT);
         String subtitle = serverRestartRequired ? "Hardness change: restart client + server" : "Server settings · draft until saved";
         graphics.drawCenteredString(font, subtitle, width / 2, 29, serverRestartRequired ? 0xFFFFD28C : MUTED);
         graphics.fill(left + 8, top - 3, right - 8, top - 2, 0xFF303C55);
@@ -367,6 +377,10 @@ public final class KeeperSettingsScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
+        String pinnedId = pinnedDimensionId();
+        if (pinnedId != null && font.width(pinnedId) > right - left - 24
+                && mouseY >= 14 && mouseY < 26 && mouseX >= left + 12 && mouseX < right - 12)
+            graphics.renderTooltip(font, font.split(Component.literal(pinnedId), Math.max(1, Math.min(360, width - 30))), mouseX, mouseY);
         Label hovered = hoveredLabel;
         if (hovered != null && !hovered.text.equals(font.plainSubstrByWidth(hovered.text, Math.max(1, hovered.maxWidth))))
             graphics.renderTooltip(font, Component.literal(hovered.text), mouseX, mouseY);

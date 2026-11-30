@@ -123,6 +123,7 @@ public final class KeeperGameTests {
         private RaidCrystalBlockEntity hostCrystal;
         private CompletableFuture<Optional<RaidBoss>> bossRequest;
         private RaidSession session;
+        private NativeRaidBattleFixture battleFixture;
         private BlockPos raidHome;
         private int polls;
         private boolean finished;
@@ -142,6 +143,11 @@ public final class KeeperGameTests {
                 check(end != null, "Vanilla End must be available in the disposable server");
                 original = KeeperService.values();
                 check(original != null, "Keeper must have loaded the existing native config");
+                List<String> loadedLevels = new ArrayList<>();
+                for (ServerLevel level : server.getAllLevels()) loadedLevels.add(level.dimension().location().toString());
+                pass("world_fixture_bootstrap", "Actual minecraft:overworld generator: "
+                        + overworld.getChunkSource().getGenerator().getClass().getName()
+                        + "; loaded server dimensions: " + loadedLevels + ".");
                 if (phase.equals("persist-read")) {
                     readPersistence();
                     complete();
@@ -595,7 +601,10 @@ public final class KeeperGameTests {
             KeeperValues previous = KeeperService.values();
             try {
                 set(true, false, Map.of(OVERWORLD, 1, END, 1));
-                BlockPos stone = helper.absolutePos(new BlockPos(2, 6, 4));
+                // Keep auxiliary fixtures above the small template and its visible test frame.
+                // Prepare only these named ordinary cells, never an existing den or block entity.
+                BlockPos stone = helper.absolutePos(new BlockPos(2, 12, 4));
+                prepareOrdinaryFixture(stone, stone.east(), stone.offset(4, 0, 0), stone.offset(8, 0, 0));
                 overworld.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
                 Fixture source = crystal(stone.east(), false);
                 ((RaidCrystalBlockEntity) overworld.getBlockEntity(source.pos())).setClears(7);
@@ -654,6 +663,9 @@ public final class KeeperGameTests {
             opFixture();
             CommandSourceStack commandSource = player.createCommandSourceStack().withLevel(overworld).withSuppressedOutput();
             try {
+                for (int index = 0; index < 12; index++) {
+                    prepareOrdinaryFixture(clonePos(index), clonePos(index).east());
+                }
                 set(true, false, Map.of(OVERWORLD, 1, END, 1));
                 Fixture protectedSource = crystal(clonePos(0), false);
                 ((RaidCrystalBlockEntity) overworld.getBlockEntity(protectedSource.pos())).setClears(7);
@@ -738,7 +750,20 @@ public final class KeeperGameTests {
         }
 
         private BlockPos clonePos(int index) {
-            return helper.absolutePos(new BlockPos(2 + index * 4, 8, 2));
+            return helper.absolutePos(new BlockPos(2 + index * 4, 16, 2));
+        }
+
+        private void prepareOrdinaryFixture(BlockPos... positions) {
+            for (BlockPos pos : positions) {
+                BlockState before = overworld.getBlockState(pos);
+                check(!KeeperProtection.isDen(before) && overworld.getBlockEntity(pos) == null,
+                        "Disposable ordinary fixture collides with a den or block entity at " + pos);
+                if (!before.isAir()) {
+                    check(overworld.setBlock(pos, Blocks.AIR.defaultBlockState(), 3),
+                            "Could not clear an ordinary disposable fixture cell at " + pos + ": " + before);
+                }
+                check(overworld.isEmptyBlock(pos), "Disposable ordinary fixture is not empty at " + pos);
+            }
         }
 
         private int runClone(CommandSourceStack source, BlockPos first, BlockPos last, BlockPos destination,
@@ -803,6 +828,7 @@ public final class KeeperGameTests {
                 player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                 player.setPos(hostCrystal.getBlockPos().getX() + 0.5, hostCrystal.getBlockPos().getY() + 1,
                         hostCrystal.getBlockPos().getZ() + 1.5);
+                battleFixture = NativeRaidBattleFixture.register(player);
                 InteractionResult interaction = player.gameMode.useItemOn(player, overworld, ItemStack.EMPTY,
                         InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(hostCrystal.getBlockPos()),
                                 Direction.UP, hostCrystal.getBlockPos(), false));
@@ -814,7 +840,7 @@ public final class KeeperGameTests {
                 check(RaidJoinHelper.isParticipating(player, false), "The upstream participant registry did not register the host");
                 check(player.serverLevel() == ModDimensions.getRaidDimension(server), "The host was not teleported to the actual raid dimension");
                 check(hostCrystal.getRaidBoss().getId().equals(boss.getId()), "The control addon changed the raid definition");
-                pass("real_raid_host_and_session", "Normal server crystal interaction created a real upstream session, spawned its Magikarp boss, registered the host and teleported to the upstream raid dimension while spawning=false and can_break=false. No turn-based battle, victory or reward is claimed.");
+                pass("real_raid_host_and_session", "Normal server crystal interaction created a real upstream session, spawned its Magikarp boss, registered the host and teleported to the upstream raid dimension while spawning=false and can_break=false. This record covers hosting; native battle initialization is checked separately.");
                 set(false, true, Map.of(OVERWORLD, 0, END, 0));
                 FakePlayer outside = new FakePlayer(overworld, new GameProfile(UUID.fromString("23ba5791-54b7-4f92-b2fc-e296ed5b4924"), "KeeperBreakProbe"));
                 outside.setGameMode(GameType.SURVIVAL);
@@ -823,7 +849,10 @@ public final class KeeperGameTests {
                 check(overworld.getBlockEntity(hostCrystal.getBlockPos()) == hostCrystal, "A live hosted crystal lost its block entity");
                 pass("live_session_protection", "The real active host crystal resisted a separate server player's destruction attempt with ordinary breaking enabled.");
                 protectActualRaidHome();
-                complete();
+                battleFixture.begin(helper, session, () -> {
+                    pass("native_battle_started", NativeRaidBattleFixture.SCOPE);
+                    complete();
+                }, this::fail);
             } catch (Throwable failure) {
                 fail(failure);
             }
@@ -856,6 +885,7 @@ public final class KeeperGameTests {
         }
 
         private Fixture crystal(BlockPos pos, boolean adventure) {
+            prepareOrdinaryFixture(pos, pos.below());
             overworld.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
             BlockState state = ModBlocks.RAID_CRYSTAL_BLOCK.value().defaultBlockState()
                     .setValue(RaidCrystalBlock.ACTIVE, false)
@@ -905,6 +935,22 @@ public final class KeeperGameTests {
             check(CobblemonRaidDens.CONFIG.dimension_spawn_rate.get(OVERWORLD) == 17,
                     "New JVM native config ignored persisted custom rate");
             pass("separate_jvm_persistence", "A new JVM loaded the exact sentinel values saved by the previous successful GameTest process.");
+            float startupHardness = ModBlocks.RAID_CRYSTAL_BLOCK.value().defaultDestroyTime();
+            check(startupHardness < 0, "The can_break=false startup must initialize the real native crystal as unbreakable");
+            KeeperValues enableOrdinaryBreaking = new KeeperValues(expected.enableSpawning(), true,
+                    expected.spawnRates(), expected.tierWeights());
+            try {
+                KeeperService.apply(server, enableOrdinaryBreaking, KeeperService.revision());
+                check(KeeperService.values().canBreak() && CobblemonRaidDens.CONFIG.can_break,
+                        "Live ordinary-breaking enable did not reach the active native config");
+                check(KeeperService.snapshot(server, "", false).get("restartRequired").getAsBoolean(),
+                        "The real startup hardness requires a restart warning after live ordinary-breaking enable");
+                check(ModBlocks.RAID_CRYSTAL_BLOCK.value().defaultDestroyTime() == startupHardness,
+                        "Live settings unexpectedly rewrote the native startup-only block hardness");
+            } finally {
+                KeeperService.apply(server, expected, KeeperService.revision());
+            }
+            pass("real_startup_hardness_restart_warning", "After a separate JVM started with native can_break=false and negative crystal hardness, the real apply path enabled ordinary breaking and snapshot.restartRequired became true while the actual native hardness remained negative. The persisted sentinel values were restored afterward.");
         }
 
         private void complete() {
@@ -933,18 +979,27 @@ public final class KeeperGameTests {
         }
 
         private void cleanupWorld() throws IOException {
-            if (session != null) {
-                UUID raidId = session.getRaid();
-                session.closeRaid(server, true);
-                session = null;
-                check(!RaidHelper.ACTIVE_RAIDS.containsKey(raidId), "Native cancellation left the real session active");
-                check(RaidRegionHelper.getRegion(raidId) == null, "Native cancellation left its region allocated");
-                if (player != null) check(!RaidJoinHelper.isParticipating(player, false), "Native cancellation left the host registered");
-                if (raidHome != null) {
-                    ServerLevel raidLevel = ModDimensions.getRaidDimension(server);
-                    check(raidLevel.isEmptyBlock(raidHome) && raidLevel.getBlockEntity(raidHome) == null,
-                            "Keeper protection interfered with the native region cleanup");
-                    pass("native_raid_cleanup", "Native session cancellation cleared its real protected home block/entity, participant registration, active session and allocated region.");
+            try {
+                if (session != null) {
+                    UUID raidId = session.getRaid();
+                    session.closeRaid(server, true);
+                    session = null;
+                    check(!RaidHelper.ACTIVE_RAIDS.containsKey(raidId), "Native cancellation left the real session active");
+                    check(RaidRegionHelper.getRegion(raidId) == null, "Native cancellation left its region allocated");
+                    if (player != null) check(!RaidJoinHelper.isParticipating(player, false), "Native cancellation left the host registered");
+                    if (raidHome != null) {
+                        ServerLevel raidLevel = ModDimensions.getRaidDimension(server);
+                        check(raidLevel.isEmptyBlock(raidHome) && raidLevel.getBlockEntity(raidHome) == null,
+                                "Keeper protection interfered with the native region cleanup");
+                        pass("native_raid_cleanup", "Native session cancellation cleared its real protected home block/entity, participant registration, active session and allocated region.");
+                    }
+                }
+            } finally {
+                // Native actor lookup must remain available until cancellation finishes. Even a failed
+                // cleanup assertion must release only the battle fixture's party/player registration.
+                if (battleFixture != null) {
+                    try { battleFixture.close(); }
+                    finally { battleFixture = null; }
                 }
             }
             if (player != null) {
@@ -1006,10 +1061,10 @@ public final class KeeperGameTests {
             report.add("checks", evidence);
             if (error != null) report.addProperty("error", error);
             JsonArray limits = new JsonArray();
-            limits.add("Direct configured-feature checks are distinct from the fresh-chunk checks. Natural Overworld-biome decoration runs in the test-only noise_probe dimension; GameTestServer's actual minecraft:overworld is flat.");
+            limits.add("Direct configured-feature checks are distinct from the fresh-chunk checks. Natural Overworld-biome decoration runs in the test-only noise_probe dimension; the actual minecraft:overworld generator is recorded separately at bootstrap.");
             limits.add("Claims use a separate event listener fixture, not an installed claim mod. Carry On is invoked through its real server handler with a test-only observation point; client keybind/UI behavior is not tested.");
             limits.add("Aether and Eternal Starlight generation is tested only when their actual dimensions are loaded; absent dimensions have explicit skipped records.");
-            limits.add("The real raid smoke check covers host/session/boss/teleport, not turn-based battle completion or rewards.");
+            limits.add("The real raid checks use a registered FakePlayer and native server handlers. A native_battle_started pass requires actual Showdown initialization and Pokemon send-out; client login/packet transport, battle victory and rewards are not tested.");
             report.add("limitations", limits);
             Files.writeString(RESULT, new GsonBuilder().setPrettyPrinting().create().toJson(report));
         }

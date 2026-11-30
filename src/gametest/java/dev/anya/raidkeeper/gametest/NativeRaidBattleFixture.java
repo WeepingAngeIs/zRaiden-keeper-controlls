@@ -1,0 +1,240 @@
+package dev.anya.raidkeeper.gametest;
+
+import com.cobblemon.mod.common.Cobblemon;
+import com.cobblemon.mod.common.api.battles.model.PokemonBattle;
+import com.cobblemon.mod.common.api.pokemon.PokemonProperties;
+import com.cobblemon.mod.common.api.storage.party.PlayerPartyStore;
+import com.cobblemon.mod.common.battles.BattleRegistry;
+import com.cobblemon.mod.common.battles.actor.PlayerBattleActor;
+import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
+import com.cobblemon.mod.common.pokemon.Pokemon;
+import com.cobblemon.mod.common.util.PlayerExtensionsKt;
+import com.necro.raid.dens.common.network.packets.RaidChallengePacket;
+import com.necro.raid.dens.common.party.RaidStoreFactory;
+import com.necro.raid.dens.common.raids.RaidInstance;
+import com.necro.raid.dens.common.raids.RaidSession;
+import com.necro.raid.dens.common.raids.RaidState;
+import com.necro.raid.dens.common.util.IRaidBattle;
+import com.necro.raid.dens.common.util.RaidUtils;
+import dev.anya.raidkeeper.gametest.mixin.PlayerListAccessor;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.neoforged.neoforge.common.util.FakePlayer;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/** Real native battle code with a registered fake player; no logged-in client or packet transport is simulated. */
+public final class NativeRaidBattleFixture implements AutoCloseable {
+    public static final String SCOPE = "The native RaidChallengePacket handler accepted a real party Pokemon, "
+            + "registered the same battle in RaidInstance and BattleRegistry with a resolvable PlayerBattleActor, "
+            + "and reached started/not-ended plus a first turn or player request and a real Pokemon send-out. "
+            + "This is a registered FakePlayer server/Showdown fixture; no client login, packet transport, victory or reward is claimed.";
+    private static final int MAX_START_TICKS = 600;
+
+    private final FakePlayer player;
+    private final MinecraftServer server;
+    private final ServerGamePacketListenerImpl originalConnection;
+    private final Map<UUID, ServerPlayer> playersByUuid;
+    private boolean ownsUuidEntry;
+    private boolean ownsListEntry;
+    private boolean begun;
+    private boolean done;
+    private boolean closed;
+    private boolean challengeAttempted;
+    private PlayerPartyStore originalParty;
+    private Pokemon ownedPokemon;
+    private PokemonBattle battle;
+    private RaidSession session;
+    private int waitedTicks;
+
+    private NativeRaidBattleFixture(FakePlayer player) {
+        this.player = player;
+        this.server = player.server;
+        this.originalConnection = player.connection;
+        this.playersByUuid = ((PlayerListAccessor) server.getPlayerList()).raidkeeperTests$playersByUuid();
+    }
+
+    /** Call before hosting. Cobblemon resolves player actors through the native UUID map. */
+    public static NativeRaidBattleFixture register(FakePlayer player) {
+        NativeRaidBattleFixture fixture = new NativeRaidBattleFixture(player);
+        fixture.requireServerThread();
+        require(!fixture.playersByUuid.containsKey(player.getUUID())
+                        && !fixture.server.getPlayerList().getPlayers().contains(player),
+                "The battle fixture refuses to replace an existing player registration");
+        try {
+            fixture.playersByUuid.put(player.getUUID(), player);
+            fixture.ownsUuidEntry = true;
+            fixture.server.getPlayerList().getPlayers().add(player);
+            fixture.ownsListEntry = true;
+            require(fixture.server.getPlayerList().getPlayer(player.getUUID()) == player,
+                    "Native player UUID lookup does not resolve the battle fixture");
+            return fixture;
+        } catch (RuntimeException | Error failure) {
+            fixture.unregisterPlayer();
+            throw failure;
+        }
+    }
+
+    /** Challenges the already-hosted real boss, then polls native initialization on server ticks. */
+    public void begin(GameTestHelper helper, RaidSession session, Runnable onStarted, Consumer<Throwable> onFailure) {
+        requireServerThread();
+        require(!begun && !closed, "The native battle fixture can only begin once");
+        begun = true;
+        this.session = session;
+        try {
+            require(server.getPlayerList().getPlayer(player.getUUID()) == player,
+                    "The fixture player was unregistered before the native challenge");
+            require(player.connection == originalConnection && !player.hasDisconnected(),
+                    "The fixture must retain its native FakePlayer packet handler");
+            RaidInstance active = session.getActive();
+            require(active != null && active.getBattles().isEmpty(), "Expected a fresh native raid instance");
+            require(BattleRegistry.getBattleByParticipatingPlayer(player) == null,
+                    "The fixture player was already participating in a battle");
+            require(!RaidStoreFactory.hasPlayerParty(player.getUUID()), "The fixture already has a raid party override");
+
+            originalParty = PlayerExtensionsKt.party(player);
+            require(originalParty.isEmpty(), "Expected an empty disposable player party; existing Pokemon are left untouched");
+            ownedPokemon = PokemonProperties.Companion.parse("pikachu level=50 moves=thunderbolt shiny=false").create(player);
+            ownedPokemon.heal();
+            require(!RaidUtils.isPokemonBlacklisted(ownedPokemon)
+                            && !RaidUtils.isAbilityBlacklisted(ownedPokemon.getAbility())
+                            && !RaidUtils.isHeldItemBlacklisted(ownedPokemon.heldItem()),
+                    "The native raid rules reject the fixture Pokemon");
+            require(originalParty.add(ownedPokemon) && originalParty.get(ownedPokemon.getUuid()) == ownedPokemon,
+                    "The fixture Pokemon was not added to the native player party");
+
+            PokemonEntity boss = active.getBossEntity();
+            require(boss != null && boss.level() == player.level(), "The real boss and player must share the raid dimension");
+            player.setPos(boss.getX(), boss.getY(), boss.getZ() + 3.0);
+            player.lookAt(EntityAnchorArgument.Anchor.EYES, boss.getBoundingBox().getCenter());
+            require(PlayerExtensionsKt.canInteractWith(player, boss, Cobblemon.config.getBattleWildMaxDistance() * 4.0F),
+                    "The normal eye-ray validation did not hit the real raid boss");
+            require(boss.canBattle(player), "The native boss rejected battle eligibility before the challenge");
+
+            challengeAttempted = true;
+            new RaidChallengePacket(boss.getId(), ownedPokemon.getUuid(), session.boss().getBattleFormat().format())
+                    .handleServer(player);
+            battle = BattleRegistry.getBattleByParticipatingPlayer(player);
+            require(battle != null, "The native challenge did not register a Cobblemon battle");
+            validateRegistration();
+            poll(helper, onStarted, onFailure);
+        } catch (Throwable failure) {
+            fail(onFailure, failure);
+        }
+    }
+
+    private PlayerBattleActor validateRegistration() {
+        require(server.getPlayerList().getPlayer(player.getUUID()) == player,
+                "Native player lookup was lost during battle initialization");
+        require(player.connection == originalConnection, "The native FakePlayer packet handler changed");
+        require(BattleRegistry.getBattle(battle.getBattleId()) == battle
+                        && BattleRegistry.getBattleByParticipatingPlayer(player) == battle,
+                "Native BattleRegistry no longer contains the same player battle");
+        RaidInstance active = session.getActive();
+        require(active != null && active.getBattles().contains(battle),
+                "RaidInstance does not contain the same native battle");
+        require(((IRaidBattle) battle).crd_getRaidSession() == session
+                        && active.getRaidState() == RaidState.IN_PROGRESS,
+                "The native battle is not attached to its in-progress raid session");
+        require(battle.getActor(player) instanceof PlayerBattleActor, "The native challenge did not create a player actor");
+        PlayerBattleActor actor = (PlayerBattleActor) battle.getActor(player);
+        require(actor.getEntity() == player && battle.getPlayers().contains(player),
+                "The native player actor is unresolved or absent from the battle's player snapshot");
+        require(!battle.getEnded(), "The native battle ended before initialization completed");
+        return actor;
+    }
+
+    private void poll(GameTestHelper helper, Runnable onStarted, Consumer<Throwable> onFailure) {
+        if (done || closed) return;
+        try {
+            PlayerBattleActor actor = validateRegistration();
+            boolean sentOut = actor.getActivePokemon().stream().anyMatch(slot ->
+                    slot.getBattlePokemon() != null && slot.getBattlePokemon().getEntity() != null);
+            if (battle.getStarted() && (battle.getTurn() > 0 || actor.getRequest() != null) && sentOut) {
+                done = true;
+                try { onStarted.run(); }
+                catch (Throwable failure) { onFailure.accept(failure); }
+                return;
+            }
+            require(++waitedTicks <= MAX_START_TICKS, "Native Showdown initialization timed out: started="
+                    + battle.getStarted() + ", turn=" + battle.getTurn() + ", request=" + (actor.getRequest() != null)
+                    + ", sentOut=" + sentOut);
+            helper.runAfterDelay(1, () -> poll(helper, onStarted, onFailure));
+        } catch (Throwable failure) {
+            fail(onFailure, failure);
+        }
+    }
+
+    private void fail(Consumer<Throwable> onFailure, Throwable failure) {
+        // A caller's GameTest failure can pass through both poll() and begin().
+        // Never swallow that assertion merely because completion/cleanup already ran.
+        if (done || closed) {
+            if (failure instanceof RuntimeException runtime) throw runtime;
+            if (failure instanceof Error error) throw error;
+            throw new IllegalStateException("Native battle fixture callback failed", failure);
+        }
+        done = true;
+        onFailure.accept(failure);
+    }
+
+    /** Call after native raid cancellation, including on failure. Only fixture-owned state is removed. */
+    @Override
+    public void close() {
+        if (closed) return;
+        requireServerThread();
+        closed = true;
+        done = true;
+        List<Throwable> failures = new ArrayList<>();
+        cleanupStep(failures, () -> {
+            PokemonBattle ownedBattle = battle != null ? battle
+                    : challengeAttempted ? BattleRegistry.getBattleByParticipatingPlayer(player) : null;
+            if (ownedBattle != null && !ownedBattle.getEnded()) ownedBattle.stop();
+            if (ownedBattle != null) require(BattleRegistry.getBattle(ownedBattle.getBattleId()) == null,
+                    "The fixture's native battle remained registered after cancellation");
+        });
+        cleanupStep(failures, () -> {
+            if (challengeAttempted && RaidStoreFactory.hasPlayerParty(player.getUUID())) {
+                RaidStoreFactory.removePlayerParty(player);
+            }
+        });
+        cleanupStep(failures, () -> {
+            if (ownedPokemon != null) ownedPokemon.recall();
+            if (ownedPokemon != null && originalParty != null && originalParty.get(ownedPokemon.getUuid()) == ownedPokemon) {
+                require(originalParty.remove(ownedPokemon), "Could not remove the fixture-owned Pokemon from its original party");
+            }
+        });
+        cleanupStep(failures, this::unregisterPlayer);
+        if (!failures.isEmpty()) {
+            IllegalStateException failure = new IllegalStateException("Native battle fixture cleanup failed", failures.getFirst());
+            failures.stream().skip(1).forEach(failure::addSuppressed);
+            throw failure;
+        }
+    }
+
+    private void unregisterPlayer() {
+        if (ownsUuidEntry) playersByUuid.remove(player.getUUID(), player);
+        if (ownsListEntry) server.getPlayerList().getPlayers().remove(player);
+        ownsUuidEntry = false;
+        ownsListEntry = false;
+    }
+
+    private void requireServerThread() {
+        require(server.isSameThread(), "Native battle fixture must run on the server thread");
+    }
+
+    private static void cleanupStep(List<Throwable> failures, Runnable action) {
+        try { action.run(); }
+        catch (Throwable failure) { failures.add(failure); }
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new IllegalStateException(message);
+    }
+}
