@@ -45,7 +45,92 @@ class KeeperValuesTest {
         assertTrue(reloaded.spawnRates().isEmpty());
         assertTrue(reloaded.tierWeights().isEmpty());
         assertEquals(List.of(9.0, 15.0, 25.0, 25.0, 20.0, 5.0, 1.0), KeeperValues.defaultsWeights());
+        assertEquals(KeeperValues.defaultsWeights(), reloaded.effectiveTierWeights("minecraft:the_end"));
         assertTrue(reloaded.tierWeights().isEmpty(), "Reading the display fallback must not create a setting");
+    }
+
+    @Test
+    void nativeFallbackUsesOverworldWhileExplicitDimensionsKeepTheirOwnWeights() {
+        List<Double> overworld = List.of(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        List<Double> end = List.of(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+        KeeperValues values = new KeeperValues(true, true, Map.of(),
+                Map.of(OVERWORLD, overworld, "minecraft:the_end", end));
+
+        assertEquals(end, values.effectiveTierWeights("minecraft:the_end"));
+        assertEquals(overworld, values.effectiveTierWeights("aether:the_aether"));
+        assertFalse(values.tierWeights().containsKey("aether:the_aether"));
+    }
+
+    @Test
+    void inMemoryFallbackWithoutOverworldUsesTheFirstNativeEntry() {
+        List<Double> first = List.of(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+        List<Double> second = List.of(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        Map<String, List<Double>> weights = new LinkedHashMap<>();
+        weights.put("minecraft:the_end", first);
+        weights.put("aether:the_aether", second);
+        KeeperValues original = new KeeperValues(true, true, Map.of(), weights);
+        KeeperValues roundTrip = KeeperValues.fromNativeJson(original.toNativeJson());
+
+        assertEquals(first, roundTrip.effectiveTierWeights(OVERWORLD));
+        assertEquals(first, roundTrip.effectiveTierWeights("eternal_starlight:starlight"));
+        assertEquals(second, roundTrip.effectiveTierWeights("aether:the_aether"));
+        assertEquals(List.of("minecraft:the_end", "aether:the_aether"),
+                new ArrayList<>(roundTrip.tierWeights().keySet()));
+        assertFalse(roundTrip.tierWeights().containsKey(OVERWORLD));
+    }
+
+    @Test
+    void nativeMapLoadingRetainsConstructorDefaultsAlongsideRawOverrides() {
+        List<Double> end = List.of(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+        KeeperValues defaults = new KeeperValues(true, true, Map.of(OVERWORLD, 256),
+                Map.of(OVERWORLD, KeeperValues.defaultsWeights()));
+        KeeperValues raw = new KeeperValues(false, false, Map.of("minecraft:the_end", 0),
+                Map.of("minecraft:the_end", end));
+
+        KeeperValues effective = raw.withNativeMapDefaults(defaults);
+
+        assertEquals(Map.of(OVERWORLD, 256, "minecraft:the_end", 0), effective.spawnRates());
+        assertEquals(KeeperValues.defaultsWeights(), effective.effectiveTierWeights(OVERWORLD));
+        assertEquals(KeeperValues.defaultsWeights(), effective.effectiveTierWeights("aether:the_aether"));
+        assertEquals(end, effective.effectiveTierWeights("minecraft:the_end"));
+        assertFalse(effective.enableSpawning());
+        assertFalse(effective.canBreak());
+        assertFalse(raw.spawnRates().containsKey(OVERWORLD));
+        assertFalse(raw.tierWeights().containsKey(OVERWORLD));
+
+        KeeperValues explicitDisabled = new KeeperValues(true, true, Map.of(OVERWORLD, 0),
+                Map.of(OVERWORLD, end));
+        assertEquals(explicitDisabled, explicitDisabled.withNativeMapDefaults(defaults));
+    }
+
+    @Test
+    void rawTierOrderChangesRequireReloadEvenWhenEffectiveMapValuesAgree() {
+        Map<String, List<Double>> first = new LinkedHashMap<>();
+        first.put("minecraft:the_end", KeeperValues.defaultsWeights());
+        first.put("aether:the_aether", List.of(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        Map<String, List<Double>> reversed = new LinkedHashMap<>();
+        reversed.put("aether:the_aether", first.get("aether:the_aether"));
+        reversed.put("minecraft:the_end", first.get("minecraft:the_end"));
+        KeeperValues accepted = new KeeperValues(true, true, Map.of(), first);
+        KeeperValues edited = new KeeperValues(true, true, Map.of(), reversed);
+
+        assertEquals(accepted, edited, "Native map value equality does not depend on iteration order");
+        assertFalse(accepted.sameStoredControls(edited));
+        assertTrue(accepted.sameStoredControls(KeeperValues.fromNativeJson(accepted.toNativeJson())));
+        assertFalse(accepted.sameStoredControls(null));
+        KeeperValues defaults = new KeeperValues(true, true, Map.of(OVERWORLD, 256),
+                Map.of(OVERWORLD, KeeperValues.defaultsWeights()));
+        assertEquals(accepted.withNativeMapDefaults(defaults), edited.withNativeMapDefaults(defaults));
+
+        Map<String, Integer> rates = new LinkedHashMap<>();
+        rates.put(OVERWORLD, 256);
+        rates.put("minecraft:the_end", 0);
+        Map<String, Integer> reversedRates = new LinkedHashMap<>();
+        reversedRates.put("minecraft:the_end", 0);
+        reversedRates.put(OVERWORLD, 256);
+        assertTrue(new KeeperValues(true, true, rates, first).sameStoredControls(
+                new KeeperValues(true, true, reversedRates, first)),
+                "Spawn-rate entry order has no native selection semantics");
     }
 
     @Test

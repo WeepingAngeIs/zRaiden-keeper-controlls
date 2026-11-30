@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,9 +91,36 @@ public record KeeperValues(
         return id;
     }
 
-    /** Upstream 0.14.4's fallback for a dimension without an explicit tier-weight entry. */
+    /** Native 0.14.2 constructor weights and empty-cache-map fallback. */
     public static List<Double> defaultsWeights() {
         return DEFAULT_WEIGHTS;
+    }
+
+    /**
+     * Mirrors the native 0.14.2 cache's in-memory fallback without adding an explicit setting.
+     * Pass effective native values for display; raw file omissions still inherit constructor defaults.
+     */
+    public List<Double> effectiveTierWeights(String dimension) {
+        List<Double> explicit = tierWeights.get(dimension);
+        if (explicit != null) return explicit;
+        List<Double> overworld = tierWeights.get("minecraft:overworld");
+        if (overworld != null) return overworld;
+        return tierWeights.isEmpty() ? DEFAULT_WEIGHTS : tierWeights.values().iterator().next();
+    }
+
+    /** Native Jankson loading keeps constructor map defaults and inserts stored overrides. */
+    public KeeperValues withNativeMapDefaults(KeeperValues defaults) {
+        Map<String, Integer> rates = new HashMap<>(defaults.spawnRates());
+        rates.putAll(spawnRates);
+        Map<String, List<Double>> weights = new HashMap<>(defaults.tierWeights());
+        weights.putAll(tierWeights);
+        return new KeeperValues(enableSpawning, canBreak, rates, weights);
+    }
+
+    /** Stored tier-entry order is tracked conservatively when detecting unapplied file edits. */
+    public boolean sameStoredControls(KeeperValues other) {
+        return other != null && equals(other)
+                && new ArrayList<>(tierWeights.keySet()).equals(new ArrayList<>(other.tierWeights.keySet()));
     }
 
     /** Accepts a packet/snapshot object; unrelated envelope fields such as revision are ignored. */

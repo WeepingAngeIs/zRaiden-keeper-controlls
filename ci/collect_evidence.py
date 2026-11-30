@@ -19,6 +19,9 @@ capture identity remains distinct from the current run when screenshots are reus
 The output must be new or empty. Only allowlisted evidence files are copied;
 worlds, player data, configuration, options and authentication files are excluded.
 JAR bytes remain in the separate delivery artifact; their exact identity is indexed.
+Runtime identities are copied from the actual job reports, including the original
+visual report when captures are reused. The collector compares reported product
+JAR filename/size/hash against the delivery artifact; it never invents class origins.
 """
 
 import argparse
@@ -32,6 +35,7 @@ import xml.etree.ElementTree as ET
 
 
 ARTIFACT_NAME = "Raid-Den-Keeper-Controls-test-evidence"
+REQUIRED_VISUAL_SCENARIOS = 9
 VISUAL_SCOPE = (
     "Visual demo only: actual Minecraft renders of the production settings screen "
     "using disconnected synthetic snapshots. No world, server connection or network "
@@ -75,6 +79,8 @@ def evidence_kind(relative):
         return None
     if relative.name in RESULT_NAMES:
         return "result" if relative.suffix == ".json" else "dependency-checksums"
+    if relative.name.startswith("runtime-identity-") and relative.suffix.lower() == ".json":
+        return "runtime-identity"
     if "screenshots" in parts and relative.suffix.lower() == ".png":
         return "screenshot"
     if relative.name.endswith((".log", ".log.gz")):
@@ -161,12 +167,13 @@ def visual_index(files, output, warnings):
                  and (report or {}).get("fixtureOnly") is True and (report or {}).get("syntheticSettings") is True
                  and (report or {}).get("worldOpened") is False and (report or {}).get("serverConnected") is False
                  and (report or {}).get("networkActionsInvoked") == 0
-                 and len(scenarios) == 7 and all(item["screenshot_path"] for item in scenarios))
+                 and len(scenarios) == REQUIRED_VISUAL_SCENARIOS and all(item["screenshot_path"] for item in scenarios))
     if not validated:
         warnings.append("The visual gallery is not a validated complete capture set; inspect its original report and provenance.")
     return {"scope": VISUAL_SCOPE, "report_path": report_path,
             "provenance_path": provenance_path, "capture": capture,
             "validated_complete_capture_set": validated,
+            "required_scenario_count": REQUIRED_VISUAL_SCENARIOS,
             "reported_passed": (report or {}).get("passed"),
             "reported_fixture_only": (report or {}).get("fixtureOnly"),
             "reported_synthetic_settings": (report or {}).get("syntheticSettings"),
@@ -174,6 +181,7 @@ def visual_index(files, output, warnings):
             "reported_server_connected": (report or {}).get("serverConnected"),
             "reported_network_actions": (report or {}).get("networkActionsInvoked"),
             "reported_close_restored_parent": (report or {}).get("closeRestoredParent"),
+            "runtime_identity": (report or {}).get("runtime_identity"),
             "scenarios": scenarios}
 
 
@@ -193,10 +201,56 @@ def headless_index(files, output, jobs, warnings):
                   "report_paths": [item["path"]], "status": value.get("status", "unknown"),
                   "phase": value.get("phase", "unknown"), "checks": value["checks"],
                   "limitations": value.get("limitations", []), "error": value.get("error"),
+                  "reported_versions": {key: value[key] for key in
+                                        ("minecraft", "neoforge", "cobblemon", "raidDens") if key in value},
+                  "runtime_identity": value.get("runtime_identity"),
                   "scope": "Headless server assertions and logs; no screenshot was captured for these checks."}
         reports.append(report)
         seen[key] = report
     return reports
+
+
+def runtime_documents(files, output, warnings):
+    documents = []
+    for item in files:
+        if item["kind"] != "runtime-identity":
+            continue
+        value = read_json(output / item["path"], warnings)
+        documents.append({"source": item["source"], "path": item["path"],
+                          "sha256": item["sha256"], "document": value})
+    return documents
+
+
+def compare_runtime(identity, delivery, label, warnings):
+    comparison = {"reported_verified": None, "delivery_jar_matches_runtime": None,
+                  "matched_delivery_filename": None}
+    if not isinstance(identity, dict):
+        warnings.append(f"{label}: no runtime identity object was recorded; packaged production origin is unestablished.")
+        return comparison
+    comparison["reported_verified"] = identity.get("verified")
+    if identity.get("verified") is not True:
+        warnings.append(f"{label}: the runtime probe did not report successful identity verification.")
+    if identity.get("schema_version") != 1:
+        warnings.append(f"{label}: runtime identity schema is not 1; original fields are retained without interpretation.")
+        return comparison
+    packaged = identity.get("packaged_jar")
+    if not isinstance(packaged, dict):
+        warnings.append(f"{label}: the runtime report has no packaged-JAR identity.")
+        return comparison
+    for flag in ("origin_matches_expected", "resources_verified", "tests_excluded"):
+        if packaged.get(flag) is not True:
+            warnings.append(f"{label}: packaged-JAR {flag} was not recorded as true.")
+    if not delivery.get("available"):
+        return comparison
+    expected = [jar for jar in delivery.get("jars", [])
+                if jar["filename"] == packaged.get("filename")
+                and jar["bytes"] == packaged.get("bytes") and jar["sha256"] == packaged.get("sha256")]
+    comparison["delivery_jar_matches_runtime"] = len(expected) == 1
+    if len(expected) == 1:
+        comparison["matched_delivery_filename"] = expected[0]["filename"]
+    else:
+        warnings.append(f"{label}: reported runtime product JAR does not uniquely match delivery filename, size and SHA-256.")
+    return comparison
 
 
 def junit_index(files, output, warnings):
@@ -255,6 +309,59 @@ def cell(value):
     return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
+def runtime_markdown(identity, comparison):
+    lines = ["", "#### Recorded runtime identity", ""]
+    if not isinstance(identity, dict):
+        return lines + ["No runtime identity object was recorded. The product JAR's loaded origin and exact runtime versions are unestablished for this report."]
+    lines += [f"Runtime probe reported verified: **{cell(identity.get('verified'))}**. "
+              f"Collector comparison of product filename, bytes and SHA-256 with the exact delivery JAR: "
+              f"**{cell(comparison.get('delivery_jar_matches_runtime'))}**.", "",
+              "The runtime probe records loaded class/resource origins. The collector preserves those observations and compares the reported product identity with the downloaded delivery bytes; it does not execute the JAR."]
+    errors = identity.get("validation_errors")
+    if errors:
+        lines += ["", f"Reported identity validation errors: {cell(errors)}"]
+    if identity.get("error"):
+        lines += ["", f"Reported runtime probe error: {cell(identity['error'])}"]
+    for title, key in (("Packaged production JAR", "packaged_jar"), ("Java runtime", "java")):
+        value = identity.get(key)
+        if isinstance(value, dict):
+            lines += ["", f"**{title}**", "", "| Recorded field | Value |", "| --- | --- |"]
+            lines += [f"| {cell(field)} | `{cell(recorded)}` |" for field, recorded in value.items()]
+    mods = identity.get("loaded_mods")
+    expected = identity.get("expected_versions")
+    if isinstance(mods, dict):
+        lines += ["", "**Loaded mods**", "",
+                  "| Mod ID | Recorded version | Expected version | Recorded artifact | Bytes | SHA-256 | Packaged file |",
+                  "| --- | --- | --- | --- | ---: | --- | --- |"]
+        for mod_id, mod in mods.items():
+            if not isinstance(mod, dict):
+                continue
+            expected_version = expected.get(mod_id) if isinstance(expected, dict) else None
+            lines.append(f"| `{cell(mod_id)}` | {cell(mod.get('version'))} | {cell(expected_version)} | "
+                         f"`{cell(mod.get('file'))}` | {cell(mod.get('bytes'))} | `{cell(mod.get('sha256'))}` | "
+                         f"{cell(mod.get('packaged_file'))} |")
+    origins = identity.get("class_origins")
+    if isinstance(origins, list):
+        lines += ["", "**Production class origins**", "",
+                  "| Class | Code source | Resolved archive | Matches expected origin |",
+                  "| --- | --- | --- | --- |"]
+        for origin in origins:
+            if isinstance(origin, dict):
+                lines.append(f"| `{cell(origin.get('class'))}` | `{cell(origin.get('code_source'))}` | "
+                             f"`{cell(origin.get('resolved_archive'))}` | "
+                             f"{cell(origin.get('origin_matches_expected'))} |")
+    resources = identity.get("resources")
+    if isinstance(resources, list):
+        lines += ["", "**Production resource origins**", "",
+                  "| Resource | Source URI | SHA-256 | Matches packaged bytes |", "| --- | --- | --- | --- |"]
+        for resource in resources:
+            if isinstance(resource, dict):
+                lines.append(f"| `{cell(resource.get('path'))}` | `{cell(resource.get('source_uri'))}` | "
+                             f"`{cell(resource.get('sha256'))}` | {cell(resource.get('matches_packaged_bytes'))} |")
+    lines += ["", "All runtime identity fields, including pinned dependency hashes and validation details, are preserved in index.json and the original result documents."]
+    return lines
+
+
 def markdown(index):
     current, visual = index["current_run"], index["visual"]
     capture = visual["capture"]
@@ -281,11 +388,14 @@ def markdown(index):
         detail = "Absent optional dimension" if scenario.get("optionalDimensionAbsent") else "Synthetic present dimension"
         if scenario.get("syntheticErrorAndRestartWarning"):
             detail += "; synthetic error and restart warning"
+        if scenario.get("nativeOverworldEntriesOmitted"):
+            detail += "; raw Overworld entries omitted; native 1-in-256 rate and read-only default weights"
         lines.append(f"| {link} | `{cell(scenario.get('dimension'))}` | "
                      f"{cell(scenario.get('actualFramebufferWidth'))}×{cell(scenario.get('actualFramebufferHeight'))} / "
                      f"{cell(scenario.get('guiWidth'))}×{cell(scenario.get('guiHeight'))} | "
                      f"{cell(scenario.get('requestedGuiScale'))} / {cell(scenario.get('effectiveGuiScale'))} | "
                      f"{cell(scenario.get('view'))} | {detail} |")
+    lines += runtime_markdown(visual.get("runtime_identity"), visual["runtime_identity_comparison"])
     lines += ["", "## Headless server checks", "",
               "These checks have logs and structured results, **no screenshots**. Each report below belongs to the current server run and commit, not the earlier visual capture."]
     if not index["headless_reports"]:
@@ -301,6 +411,18 @@ def markdown(index):
             lines += ["", f"Reported error: {cell(report['error'])}"]
         if report["limitations"]:
             lines += ["", "Reported limitations:", ""] + [f"- {cell(limit)}" for limit in report["limitations"]]
+        if report["reported_versions"]:
+            lines += ["", f"Top-level version fields from this result: {cell(report['reported_versions'])}."]
+        lines += runtime_markdown(report.get("runtime_identity"), report["runtime_identity_comparison"])
+    if index["runtime_identity_documents"]:
+        lines += ["", "## Original runtime identity documents", "",
+                  "These are unchanged probe records from each downloaded job. Visual records belong to the original capture run and commit above, including when reused.", "",
+                  "| Source job | Raw identity record | Reported verified | Exact delivery JAR matches |",
+                  "| --- | --- | --- | --- |"]
+        for item in index["runtime_identity_documents"]:
+            comparison = item["runtime_identity_comparison"]
+            lines.append(f"| {cell(item['source'])} | [{item['path']}]({item['path']}) | "
+                         f"{cell(comparison.get('reported_verified'))} | {cell(comparison.get('delivery_jar_matches_runtime'))} |")
     lines += ["", "## Unit-test reports", "",
               "Unit tests are headless and have no screenshots. The tables reproduce JUnit outcomes; they do not establish Minecraft runtime behavior."]
     for suite in index["junit_suites"]:
@@ -351,13 +473,25 @@ def main():
     jobs = {"build": {"conclusion": args.build_conclusion, **current},
             "optional-dimensions": {"conclusion": args.optional_conclusion, **current},
             "visual-layout": {"conclusion": args.visual_conclusion, **current}}
-    index = {"schema_version": 1, "artifact_name": ARTIFACT_NAME,
+    index = {"schema_version": 2, "artifact_name": ARTIFACT_NAME,
              "generated_at_utc": datetime.now(timezone.utc).isoformat(), "current_run": current, "jobs": jobs,
              "visual": visual_index(files, output, warnings),
              "headless_reports": headless_index(files, output, jobs, warnings),
+             "runtime_identity_documents": runtime_documents(files, output, warnings),
              "junit_suites": junit_index(files, output, warnings),
              "jar_delivery": jar_index(args.delivery, args.commit, warnings),
              "files": files, "warnings": warnings}
+    visual = index["visual"]
+    visual["runtime_identity_comparison"] = compare_runtime(visual.get("runtime_identity"), index["jar_delivery"],
+                                                             "Original visual capture", warnings)
+    for report in index["headless_reports"]:
+        report["runtime_identity_comparison"] = compare_runtime(report.get("runtime_identity"), index["jar_delivery"],
+                                                                 f"{report['job']}/{report['phase']}", warnings)
+    for item in index["runtime_identity_documents"]:
+        value = item["document"]
+        identity = value.get("runtime_identity", value) if isinstance(value, dict) else None
+        item["runtime_identity_comparison"] = compare_runtime(identity, index["jar_delivery"], item["path"], warnings)
+        item["job_identity"] = visual["capture"] if item["source"] == "visual" else jobs[item["source"]]
     (output / "EVIDENCE.md").write_text(markdown(index), encoding="utf-8")
     (output / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest = [f"{digest(path)}  {path.relative_to(output).as_posix()}"

@@ -3,6 +3,7 @@ package dev.anya.raidkeeper.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.anya.raidkeeper.config.KeeperValues;
 import dev.anya.raidkeeper.net.KeeperNetwork;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
@@ -153,15 +154,19 @@ public final class KeeperSettingsScreen extends Screen {
                     : "Absent · saved policy stays dormant";
             label(availability, 0, 102, dimension.present ? MUTED : 0xFFFFD28C);
 
-            place(button(dimension.mode.caption(), x, 118, Math.min(150, contentWidth / 2), b -> {
+            place(button(dimension.mode.caption(dimension.nativeDefaultRate), x, 118, Math.min(150, contentWidth / 2), b -> {
                 dimension.mode = dimension.mode.next();
                 draftChanged();
                 rebuild();
-            }, "No entry means disabled in the native raid mod. Enabled stores a positive 1-in-X rate; Disabled stores zero. This does not add a generator or new compatible biomes."), 118);
+            }, "Enabled stores a positive 1-in-X rate; Disabled stores zero. No entry retains the native startup default: "
+                    + (dimension.nativeDefaultRate > 0 ? "1 in " + dimension.nativeDefaultRate : "disabled")
+                    + ". This does not add a generator or new compatible biomes."), 118);
             int rateX = x + Math.min(150, contentWidth / 2) + 8;
             label("1 in", rateX - x, 124, MUTED);
             EditBox rate = edit(rateX + 27, 118, x + contentWidth - (rateX + 27), "Generation rate for " + dimension.id,
-                    dimension.rate, text -> { dimension.rate = text; draftChanged(); });
+                    dimension.mode == Policy.NATIVE ? Integer.toString(dimension.nativeDefaultRate)
+                            : dimension.mode == Policy.DISABLED ? "0" : dimension.rate,
+                    text -> { dimension.rate = text; draftChanged(); });
             rate.setEditable(dimension.mode == Policy.ENABLED);
             rate.active = dimension.mode == Policy.ENABLED;
             rate.setTooltip(Tooltip.create(Component.literal("A positive whole number. Larger values mean fewer native generation attempts succeed. No entry and Disabled do not use this editable value.")));
@@ -173,21 +178,27 @@ public final class KeeperSettingsScreen extends Screen {
             label("TIER WEIGHTS", 0, 182, ACCENT);
             place(button(Component.literal(dimension.weightsExplicit ? "Override" : "Native"),
                     x + contentWidth - shortWidth, 176, shortWidth, b -> {
+                        if (!dimension.weightsExplicit) {
+                            List<String> inherited = List.copyOf(effectiveDraftWeights(dimension));
+                            dimension.weights.clear();
+                            dimension.weights.addAll(inherited);
+                        }
                         dimension.weightsExplicit = !dimension.weightsExplicit;
                         draftChanged();
                         rebuild();
-                    }, "Native uses the raid mod's fallback weights: 9, 15, 25, 25, 20, 5, 1. It does not inherit another dimension's weights. Override edits this exact dimension. Weights are relative, not percentages."), 176);
+                    }, "Native inherits the raid mod's Overworld weights. Removing the Overworld override restores its native startup defaults. Override edits this exact dimension. Weights are relative, not percentages."), 176);
 
             int columns = 4;
             int gap = 6;
             int cell = (contentWidth - gap * (columns - 1)) / columns;
+            List<String> shownWeights = effectiveDraftWeights(dimension);
             for (int tier = 0; tier < 7; tier++) {
                 int index = tier;
                 int cellX = x + (tier % columns) * (cell + gap);
                 int cellY = 205 + (tier / columns) * 41;
                 label("Tier " + (tier + 1), cellX - x, cellY, MUTED);
                 EditBox weight = edit(cellX, cellY + 11, cell, "Tier " + (tier + 1) + " weight for " + dimension.id,
-                        dimension.weights.get(tier), text -> { dimension.weights.set(index, text); draftChanged(); });
+                        shownWeights.get(tier), text -> { dimension.weights.set(index, text); draftChanged(); });
                 weight.setEditable(dimension.weightsExplicit);
                 weight.active = dimension.weightsExplicit;
                 weight.setTooltip(Tooltip.create(Component.literal("Finite, non-negative weight. At least one tier must have a positive weight. " + WEIGHTS_HELP)));
@@ -230,6 +241,28 @@ public final class KeeperSettingsScreen extends Screen {
     private void changeDimension(int direction) {
         selectedDimension = Math.floorMod(selectedDimension + direction, dimensions.size());
         rebuild();
+    }
+
+    /** Mirrors the submitted map order, including unsaved changes to native fallback sources. */
+    private List<String> effectiveDraftWeights(DimensionDraft dimension) {
+        if (dimension.weightsExplicit) return dimension.weights;
+        DimensionDraft overworld = byId.get("minecraft:overworld");
+        if (overworld != null && overworld.weightsExplicit) return overworld.weights;
+        if (overworld != null) return overworld.nativeDefaultWeights;
+        // Existing entries keep their original order when submit replaces their values.
+        for (Map.Entry<String, JsonElement> entry : originalWeights.entrySet()) {
+            DimensionDraft existing = byId.get(entry.getKey());
+            if (existing != null && existing.weightsExplicit) return existing.weights;
+            if (existing == null) {
+                List<String> retained = new ArrayList<>(7);
+                entry.getValue().getAsJsonArray().forEach(value -> retained.add(value.getAsString()));
+                return retained;
+            }
+        }
+        // New entries are appended in the same dimension order as submit.
+        for (DimensionDraft candidate : dimensions)
+            if (candidate.weightsExplicit && !originalWeights.has(candidate.id)) return candidate.weights;
+        return KeeperValues.defaultsWeights().stream().map(String::valueOf).toList();
     }
 
     private void submit() {
@@ -428,7 +461,10 @@ public final class KeeperSettingsScreen extends Screen {
         NATIVE("No entry (OFF)"), ENABLED("Rule: Enabled"), DISABLED("Rule: Disabled");
         private final String label;
         Policy(String label) { this.label = label; }
-        Component caption() { return Component.literal(label); }
+        Component caption(int nativeDefaultRate) {
+            return Component.literal(this == NATIVE && nativeDefaultRate > 0
+                    ? "Native: 1 in " + nativeDefaultRate : label);
+        }
         Policy next() { return values()[(ordinal() + 1) % values().length]; }
     }
 
@@ -436,6 +472,8 @@ public final class KeeperSettingsScreen extends Screen {
         final String id;
         final boolean present;
         final int supportedBiomes;
+        final int nativeDefaultRate;
+        final List<String> nativeDefaultWeights = new ArrayList<>(7);
         Policy mode;
         String rate;
         boolean weightsExplicit;
@@ -445,6 +483,10 @@ public final class KeeperSettingsScreen extends Screen {
             id = snapshot.get("id").getAsString();
             present = snapshot.get("present").getAsBoolean();
             supportedBiomes = snapshot.get("supportedBiomeCount").getAsInt();
+            nativeDefaultRate = snapshot.get("nativeDefaultRate").getAsInt();
+            for (JsonElement value : snapshot.getAsJsonArray("nativeDefaultWeights"))
+                nativeDefaultWeights.add(value.getAsString());
+            if (nativeDefaultWeights.size() != 7) throw new IllegalArgumentException("Expected seven native default tier weights.");
             boolean hasRate = rates.has(id);
             int actualRate = hasRate ? rates.get(id).getAsInt() : snapshot.get("rate").getAsInt();
             rate = Integer.toString(actualRate);

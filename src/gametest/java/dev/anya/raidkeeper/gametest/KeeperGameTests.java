@@ -23,6 +23,7 @@ import dev.anya.raidkeeper.config.KeeperValues;
 import dev.anya.raidkeeper.config.Json5Patcher;
 import dev.anya.raidkeeper.server.KeeperProtection;
 import dev.anya.raidkeeper.server.KeeperService;
+import dev.anya.raidkeeper.verification.PackagedRuntimeProbe;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.QuartPos;
@@ -153,8 +154,13 @@ public final class KeeperGameTests {
 
         private void start() {
             try {
+                JsonObject runtimeIdentity = PackagedRuntimeProbe.capture(phase);
+                pass("packaged_production_runtime", "Loaded production classes and module resources from "
+                        + runtimeIdentity.getAsJsonObject("packaged_jar").get("filename").getAsString()
+                        + "; SHA-256 " + runtimeIdentity.getAsJsonObject("packaged_jar").get("sha256").getAsString()
+                        + ". Exact loaded upstream versions and deployed JVM verified; test code remains separate.");
                 check(end != null, "Vanilla End must be available in the disposable server");
-                original = KeeperService.values();
+                original = KeeperService.storedValues();
                 check(original != null, "Keeper must have loaded the existing native config");
                 List<String> loadedLevels = new ArrayList<>();
                 for (ServerLevel level : server.getAllLevels()) loadedLevels.add(level.dimension().location().toString());
@@ -187,7 +193,7 @@ public final class KeeperGameTests {
             }
         }
 
-        private void generationAndWeights() throws IOException {
+        private void generationAndWeights() throws Exception {
             set(true, true, Map.of(OVERWORLD, 1, END, 1, ABSENT, 7));
             check(server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(ABSENT))) == null,
                     "The absent optional-dimension fixture unexpectedly exists");
@@ -224,6 +230,7 @@ public final class KeeperGameTests {
                 check(RaidTier.getWeightedRandom(random, end) == RaidTier.TIER_FOUR, "End native picker ignored the applied tier weights");
             }
             pass("per_dimension_tier_weights", "128 calls per real level to upstream RaidTier.getWeightedRandom selected only the configured nonzero tier.");
+            pass("native_tier_cache_reload_and_fallback", NativeTierCacheFixture.verify(server, overworld, end));
         }
 
         private Fixture configuredPlacement(ServerLevel level, BlockPos pos, boolean expected, String name) {
@@ -542,6 +549,12 @@ public final class KeeperGameTests {
                 NeoForge.EVENT_BUS.unregister(claim);
             }
             pass("claim_cancellation_preserved", "A separate highest-priority BreakEvent listener denied a real destroyBlock attempt and the addon preserved that cancellation. This is an event-contract fixture, not a claim-mod installation.");
+
+            if (ModList.get().isLoaded("openpartiesandclaims")) {
+                pass("actual_opac_claim_protection", OpacClaimsFixture.verify(overworld, player, claimed.pos()));
+            } else {
+                record("actual_opac_claim_protection", "skipped", "Open Parties and Claims 0.33.0 is absent from this job; only the separate generic claim-event cancellation contract was checked here.");
+            }
 
             Fixture adventure = crystal(testPos(8), true);
             check(KeeperProtection.isProtected(overworld, adventure.pos(), overworld.getBlockState(adventure.pos())), "Adventure crystal was not protected while can_break=true");
@@ -915,7 +928,8 @@ public final class KeeperGameTests {
                 check(!CobblemonRaidDens.TIER_CONFIG.get(boss.getTier()).requiresKey() && boss.getKey().isEmpty(),
                         "This smoke fixture requires a no-key upstream baseline raid");
                 hostedBossId = boss.getId();
-                hostCrystal.generateRaidBoss(boss, overworld, hostCrystal.getBlockPos(), hostCrystal.getBlockState(), false);
+                ((dev.anya.raidkeeper.gametest.mixin.NativeRaidAssignmentInvoker) hostCrystal)
+                        .raidkeeper_tests$generateRaid(boss, overworld, hostCrystal.getBlockPos(), hostCrystal.getBlockState());
                 player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                 player.setPos(hostCrystal.getBlockPos().getX() + 0.5, hostCrystal.getBlockPos().getY() + 1,
                         hostCrystal.getBlockPos().getZ() + 1.5);
@@ -1027,9 +1041,14 @@ public final class KeeperGameTests {
         }
 
         private void set(boolean spawning, boolean breakable, Map<String, Integer> rates) throws IOException {
-            KeeperValues values = new KeeperValues(spawning, breakable, rates,
+            // Isolate each probe explicitly. Omitting Overworld would restore its native
+            // startup default (256); it does not mean a persisted disabled Overworld policy.
+            Map<String, Integer> fixtureRates = new java.util.LinkedHashMap<>(rates);
+            fixtureRates.putIfAbsent(OVERWORLD, 0);
+            KeeperValues values = new KeeperValues(spawning, breakable, fixtureRates,
                     Map.of(OVERWORLD, ONLY_TWO, END, ONLY_FOUR));
             KeeperService.apply(server, values, KeeperService.revision());
+            check(values.equals(KeeperService.storedValues()), "Production apply changed the requested stored controls");
             check(values.equals(KeeperService.values()), "Production apply returned different settings");
             check(CobblemonRaidDens.CONFIG.enable_spawning == spawning && CobblemonRaidDens.CONFIG.can_break == breakable,
                     "Native upstream config did not receive effective booleans");
@@ -1053,15 +1072,33 @@ public final class KeeperGameTests {
         private void readPersistence() throws IOException {
             check(Files.exists(MARKER), "No persistence marker from a preceding successful JVM exists");
             JsonObject marker = JsonParser.parseString(Files.readString(MARKER)).getAsJsonObject();
-            KeeperValues expected = KeeperValues.fromJson(marker.getAsJsonObject("expected"));
+            KeeperValues expected = KeeperValues.fromJson(marker.getAsJsonObject("expectedRaw"));
+            KeeperValues expectedEffective = KeeperValues.fromJson(marker.getAsJsonObject("expectedEffective"));
             KeeperValues restore = KeeperValues.fromJson(marker.getAsJsonObject("original"));
             original = restore;
-            check(expected.equals(KeeperService.values()), "New JVM did not load the persisted native settings");
+            check(!expected.spawnRates().containsKey(OVERWORLD) && !expected.tierWeights().containsKey(OVERWORLD),
+                    "The preceding JVM sentinel must omit the Overworld overrides");
+            check(expectedEffective.equals(KeeperService.storedValues()),
+                    "Native startup did not serialize its merged effective control maps as expected");
+            check(expectedEffective.equals(KeeperService.values()), "New JVM did not load the expected native effective settings");
             check(!CobblemonRaidDens.CONFIG.enable_spawning && !CobblemonRaidDens.CONFIG.can_break,
                     "New JVM native config ignored persisted booleans");
-            check(CobblemonRaidDens.CONFIG.dimension_spawn_rate.get(OVERWORLD) == 17,
-                    "New JVM native config ignored persisted custom rate");
-            pass("separate_jvm_persistence", "A new JVM loaded the exact sentinel values saved by the previous successful GameTest process.");
+            check(CobblemonRaidDens.CONFIG.dimension_spawn_rate.get(OVERWORLD) == 256
+                            && CobblemonRaidDens.CONFIG.dimension_spawn_rate.get(END) == 17
+                            && CobblemonRaidDens.CONFIG.dimension_spawn_rate.get(ABSENT) == 23,
+                    "New JVM did not retain native Overworld defaults and the persisted custom rates");
+            JsonObject snapshot = KeeperService.snapshot(server, "Restart default inheritance probe", false);
+            check(snapshot.getAsJsonObject("spawnRates").get(OVERWORLD).getAsInt() == 256
+                            && snapshot.getAsJsonObject("tierWeights").has(OVERWORLD),
+                    "Restart snapshot does not reflect the default overrides written by native startup");
+            for (int i = 0; i < 7; i++)
+                check(CobblemonRaidDens.CONFIG.dimension_tier_weights.get(OVERWORLD)[i]
+                                == KeeperValues.defaultsWeights().get(i),
+                        "Restart did not retain the native Overworld tier defaults");
+            pass("separate_jvm_persistence", "A new JVM used the actual native load-then-save path: the previously omitted Overworld "
+                    + "overrides became rate 256 and the seven native default tier weights, and native startup wrote those defaults "
+                    + "into the file/snapshot. Explicit End rate 17, absent-dimension rate 23 and End tier override persisted. "
+                    + "This native startup normalization is distinct from Keeper reload, which preserves raw file bytes.");
             float startupHardness = ModBlocks.RAID_CRYSTAL_BLOCK.value().defaultDestroyTime();
             check(startupHardness < 0, "The can_break=false startup must initialize the real native crystal as unbreakable");
             KeeperValues enableOrdinaryBreaking = new KeeperValues(expected.enableSpawning(), true,
@@ -1085,14 +1122,21 @@ public final class KeeperGameTests {
                 cleanupWorld();
                 if (phase.equals("persist-write")) {
                     KeeperValues sentinel = new KeeperValues(false, false,
-                            Map.of(OVERWORLD, 17, END, 0, ABSENT, 23), Map.of(OVERWORLD, ONLY_TWO, END, ONLY_FOUR));
+                            Map.of(END, 17, ABSENT, 23), Map.of(END, ONLY_FOUR));
+                    KeeperValues effective = new KeeperValues(false, false,
+                            Map.of(OVERWORLD, 256, END, 17, ABSENT, 23),
+                            Map.of(OVERWORLD, KeeperValues.defaultsWeights(), END, ONLY_FOUR));
                     JsonObject marker = new JsonObject();
                     marker.add("original", original.toJson());
-                    marker.add("expected", sentinel.toJson());
+                    marker.add("expectedRaw", sentinel.toJson());
+                    marker.add("expectedEffective", effective.toJson());
                     Files.writeString(MARKER, new GsonBuilder().setPrettyPrinting().create().toJson(marker));
                     KeeperService.apply(server, sentinel, KeeperService.revision());
+                    check(sentinel.equals(KeeperService.storedValues()) && effective.equals(KeeperService.values()),
+                            "Saved sentinel did not match the native restart projection before shutdown");
                     leavePersistence = true;
-                    pass("persistence_written", "Sentinel settings saved for the next separate-JVM persist-read phase; restart verification is still pending.");
+                    pass("persistence_written", "Raw sentinel omits Overworld rate/weight overrides and retains explicit End/absent-dimension controls. "
+                            + "The active native defaults were checked before shutdown; independent second-JVM verification is still pending.");
                 } else {
                     restoreSettings();
                     if (phase.equals("persist-read")) Files.delete(MARKER);
@@ -1183,13 +1227,14 @@ public final class KeeperGameTests {
             JsonObject report = new JsonObject();
             report.addProperty("status", status);
             report.addProperty("phase", phase);
-            report.addProperty("minecraft", "1.21.1");
-            report.addProperty("raidDens", "0.14.4+1.21.1");
+            report.addProperty("minecraft", PackagedRuntimeProbe.loadedVersion("minecraft"));
+            report.addProperty("raidDens", PackagedRuntimeProbe.loadedVersion("cobblemonraiddens"));
+            report.add("runtime_identity", PackagedRuntimeProbe.latest());
             report.add("checks", evidence);
             if (error != null) report.addProperty("error", error);
             JsonArray limits = new JsonArray();
             limits.add("Direct configured-feature checks are distinct from the fresh-chunk checks. Natural Overworld-biome decoration runs in the test-only noise_probe dimension; the actual minecraft:overworld generator is recorded separately at bootstrap.");
-            limits.add("Claims use a separate event listener fixture, not an installed claim mod. Carry On is invoked through its real server handler with a test-only observation point; client keybind/UI behavior is not tested.");
+            limits.add("The generic claim-event fixture is separate from actual_opac_claim_protection, which runs only with Open Parties and Claims 0.33.0 installed and otherwise records a skip. Carry On is invoked through the official 2.2.6 server handler with a test-only observation point; the separately supplied custom player-stacking/portal-fix binary and client keybind/UI behavior are not runtime-tested.");
             limits.add("Aether and Eternal Starlight generation is tested only when their actual dimensions are loaded; absent dimensions have explicit skipped records.");
             limits.add("The real raid checks use a registered FakePlayer and native server handlers. A native_battle_started pass requires actual Showdown initialization and Pokemon send-out; client login/packet transport, battle victory and rewards are not tested.");
             report.add("limitations", limits);

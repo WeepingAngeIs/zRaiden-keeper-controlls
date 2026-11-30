@@ -9,43 +9,63 @@ permissions:
 concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
+env:
+  # Exact deployed Eclipse Adoptium hotfix; use its official release because the
+  # Adoptium version API does not resolve this four-part hotfix consistently.
+  KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
+  KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: Install exact deployed Temurin in the hosted runner
+        run: |
+          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
+          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
+          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
+          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
+          mkdir -p "$keeper_jdk_home"
+          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
+          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
+          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
       - name: Build and unit tests
-        run: ./gradlew --no-daemon test jar dependencyEvidence
+        run: ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME test jar dependencyEvidence
       - name: Verify archive and preserved reference presets
         run: python3 ci/verify_artifact.py
-      - name: Prepare disposable game configuration
+      - name: Select the one packaged JAR for all runtime checks
+        run: |
+          keeper_jars=(build/libs/*.jar)
+          test "${#keeper_jars[@]}" -eq 1
+          keeper_jar="$(realpath "${keeper_jars[0]}")"
+          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
+          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
+      - name: Seed disposable server from archived 1.0.14 reference
         run: |
           mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
-          cp src/main/resources/presets/unyielding-1.0.15/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
+          cp src/main/resources/presets/unyielding-1.0.14/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
+          printf '%s\n' '{"source":"src/main/resources/presets/unyielding-1.0.14","scope":"Archived reference used only to seed this disposable hosted fixture; not a claim about the live preset."}' > build/runtime-evidence/config-fixture-source.json
           printf 'eula=true\n' > run-gametest/eula.txt
           printf 'op-permission-level=2\n' > run-gametest/server.properties
       - name: Runtime integration and save for restart
         run: |
-          ./gradlew --no-daemon runGameTestServer -PkeeperTestPhase=persist-write
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runGameTestServer -PkeeperTestPhase=persist-write -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
           cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/integration.json
       - name: Restart in a second JVM and verify persistence
         run: |
-          ./gradlew --no-daemon runGameTestServer -PkeeperTestPhase=persist-read
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runGameTestServer -PkeeperTestPhase=persist-read -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
           cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/restart.json
       - name: Capture exact artifact identity
         if: success()
         run: |
           mkdir -p build/delivery
-          cp build/libs/*.jar build/delivery/
-          sha256sum build/libs/*.jar > build/delivery/SHA256SUMS
+          printf '%s  %s\n' "$KEEPER_PACKAGED_SHA256" "$KEEPER_PACKAGED_JAR" | sha256sum --check --strict
+          cp "$KEEPER_PACKAGED_JAR" build/delivery/
+          printf '%s  %s\n' "$KEEPER_PACKAGED_SHA256" "$(basename "$KEEPER_PACKAGED_JAR")" > build/delivery/SHA256SUMS
           git rev-parse HEAD > build/delivery/commit.txt
           printf '%s\n' "https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > build/delivery/run.txt
       - uses: actions/upload-artifact@v4
@@ -65,41 +85,65 @@ jobs:
             run-gametest/logs/
             run-gametest/crash-reports/
             run-gametest/raidkeeper-gametest-results.json
+            run-gametest/runtime-identity-*.json
           if-no-files-found: warn
   optional-dimensions:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '21'
+          name: Raid-Den-Keeper-Controls-test-jar
+          path: build/verified-product
+      - name: Verify the exact JAR from the base job
+        run: |
+          test "$(cat build/verified-product/commit.txt)" = "$GITHUB_SHA"
+          (cd build/verified-product && sha256sum --check --strict SHA256SUMS)
+          keeper_jars=(build/verified-product/*.jar)
+          test "${#keeper_jars[@]}" -eq 1
+          keeper_jar="$(realpath "${keeper_jars[0]}")"
+          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
+          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
+      - name: Install exact deployed Temurin in the hosted runner
+        run: |
+          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
+          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
+          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
+          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
+          mkdir -p "$keeper_jdk_home"
+          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
+          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
+          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Prepare separate disposable server
+      - name: Seed optional server from archived 1.0.14 reference
         run: |
           mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
-          cp src/main/resources/presets/unyielding-1.0.15/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
+          cp src/main/resources/presets/unyielding-1.0.14/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
+          printf '%s\n' '{"source":"src/main/resources/presets/unyielding-1.0.14","scope":"Archived reference used only to seed this disposable hosted fixture; not a claim about the live preset."}' > build/runtime-evidence/config-fixture-source.json
           printf 'eula=true\n' > run-gametest/eula.txt
           printf 'op-permission-level=2\n' > run-gametest/server.properties
       - name: Verify actual optional worlds using the exact pack versions
         run: |
-          ./gradlew --no-daemon runGameTestServer dependencyEvidence -PkeeperOptionalDimensions=true
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runGameTestServer dependencyEvidence -PkeeperOptionalDimensions=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
           cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/optional-dimensions.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Raid-Den-Keeper-Controls-optional-world-evidence
           path: |
-            build/reports/dependencies.sha256
+            build/reports/
             build/runtime-evidence/
             run-gametest/logs/
             run-gametest/crash-reports/
             run-gametest/raidkeeper-gametest-results.json
+            run-gametest/runtime-identity-*.json
           if-no-files-found: warn
   visual-layout:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -119,11 +163,32 @@ jobs:
           run-id: ${{ steps.visual-plan.outputs.capture_run }}
           github-token: ${{ github.token }}
           path: run-visualtest
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@v4
         if: steps.visual-plan.outputs.reuse != 'true'
         with:
-          distribution: temurin
-          java-version: '21'
+          name: Raid-Den-Keeper-Controls-test-jar
+          path: build/verified-product
+      - name: Verify the exact JAR for fresh client captures
+        if: steps.visual-plan.outputs.reuse != 'true'
+        run: |
+          test "$(cat build/verified-product/commit.txt)" = "$GITHUB_SHA"
+          (cd build/verified-product && sha256sum --check --strict SHA256SUMS)
+          keeper_jars=(build/verified-product/*.jar)
+          test "${#keeper_jars[@]}" -eq 1
+          keeper_jar="$(realpath "${keeper_jars[0]}")"
+          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
+          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
+      - name: Install exact deployed Temurin in the hosted runner
+        if: steps.visual-plan.outputs.reuse != 'true'
+        run: |
+          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
+          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
+          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
+          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
+          mkdir -p "$keeper_jdk_home"
+          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
+          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
+          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
         if: steps.visual-plan.outputs.reuse != 'true'
         with:
@@ -131,7 +196,7 @@ jobs:
       - name: Render the actual settings screen in a disconnected hosted client
         if: steps.visual-plan.outputs.reuse != 'true'
         timeout-minutes: 12
-        run: xvfb-run -a -s '-screen 0 1280x1024x24' ./gradlew --no-daemon runVisualClient
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runVisualClient -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
       - name: Record the actual capture run and scope
         if: always() && steps.visual-plan.outcome == 'success'
         run: >-
@@ -146,6 +211,7 @@ jobs:
           path: |
             run-visualtest/capture-provenance.json
             run-visualtest/visual-fixtures-result.json
+            run-visualtest/runtime-identity-*.json
             run-visualtest/screenshots/
             run-visualtest/logs/
             run-visualtest/crash-reports/

@@ -15,7 +15,7 @@ with zipfile.ZipFile(jar) as z:
     assert not z.testzip(), 'Corrupt ZIP entry'
     assert 'META-INF/neoforge.mods.toml' in names
     assert 'LICENSE' in names
-    assert not any('/gametest/' in n or '/visualtest/' in n or n.endswith('KeeperGameTests.class') for n in names), 'Tests leaked into product'
+    assert not any('/gametest/' in n or '/visualtest/' in n or '/verification/' in n or n.endswith('KeeperGameTests.class') for n in names), 'Tests leaked into product'
     assert not any(n.startswith(('com/necro/', 'com/cobblemon/', 'tschipp/')) for n in names), 'Upstream mod code bundled'
     assert not any('/worldgen/' in n or '/biome_modifier/' in n for n in names), 'Unexpected second generator data'
     for source in provenance['sources']:

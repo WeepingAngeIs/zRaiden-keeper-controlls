@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import com.necro.raid.dens.common.CobblemonRaidDens;
 import com.necro.raid.dens.common.config.RaidConfig;
 import com.necro.raid.dens.common.blocks.ModBlocks;
+import com.necro.raid.dens.common.data.raid.RaidTier;
 import com.necro.raid.dens.common.util.RaidUtils;
 import dev.anya.raidkeeper.RaidKeeper;
 import dev.anya.raidkeeper.config.Json5Patcher;
@@ -37,6 +38,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,17 +55,26 @@ public final class KeeperService {
     private static final ResourceKey<PlacedFeature> UNDERGROUND = ResourceKey.create(Registries.PLACED_FEATURE,
             ResourceLocation.parse("cobblemonraiddens:raid_den_placed_ignore_sky"));
     private static volatile RaidConfig active;
+    private static volatile KeeperValues acceptedRaw;
     private static volatile boolean startupBreakable;
 
     private KeeperService() {}
 
     public static void start() {
         active = CobblemonRaidDens.CONFIG;
+        // Native AutoConfig has already loaded and saved its config at this point. That startup
+        // normalization can have added constructor-default map entries to the stored JSON5.
+        try { acceptedRaw = parseNative(read()); }
+        catch (IOException failure) {
+            acceptedRaw = null;
+            RaidKeeper.LOG.warn("Could not read stored raid controls; existing native settings remain active. "
+                    + "A valid explicit reload is required before editing.", failure);
+        }
         startupBreakable = ModBlocks.RAID_CRYSTAL_BLOCK.value().defaultDestroyTime() >= 0;
         RaidKeeper.LOG.info("Raid Den Keeper inherited the existing Raid Dens config; no preset was applied.");
     }
 
-    public static void stop() { active = null; }
+    public static void stop() { active = null; acceptedRaw = null; }
 
     /** Volatile publication is used by the existing feature and weighted selector mixins. */
     public static RaidConfig configuration() {
@@ -73,8 +84,16 @@ public final class KeeperService {
 
     public static boolean authorized(ServerPlayer player) { return player.hasPermissions(2); }
 
+    /** Effective native controls, including constructor defaults retained by the native loader. */
     public static KeeperValues values() {
         return values(configuration());
+    }
+
+    /** The stored overrides last accepted at startup, apply or explicit reload, before map merging. */
+    public static KeeperValues storedValues() throws IOException {
+        KeeperValues result = acceptedRaw;
+        if (result == null) throw new IOException("Stored raid controls are unavailable. Correct the native file and reload.");
+        return result;
     }
 
     private static KeeperValues values(RaidConfig config) {
@@ -97,7 +116,8 @@ public final class KeeperService {
     }
 
     public static String revision() throws IOException {
-        return digest(read() + "\n--active-controls--\n" + values().toJson());
+        return digest(read() + "\n--active-controls--\n" + values().toJson()
+                + "\n--accepted-stored-controls--\n" + storedValues().toJson());
     }
 
     /** Reject malformed revisions before reading or parsing the native configuration. */
@@ -136,11 +156,11 @@ public final class KeeperService {
         }
         validateWorldPolicies(server, next);
         String before = read();
-        if (!parseNative(before).equals(values())) {
+        if (!parseNative(before).sameStoredControls(storedValues())) {
             throw new IllegalArgumentException("The native config has unapplied changes. Run /raidkeeper reload before editing.");
         }
         String after = Json5Patcher.patch(before, next);
-        if (!parseNative(after).equals(next)) throw new IOException("Settings validation failed; nothing was changed.");
+        if (!parseNative(after).sameStoredControls(next)) throw new IOException("Settings validation failed; nothing was changed.");
         // Finish serialization, native validation and holder lookup before touching the file.
         PreparedConfig prepared = prepare(next);
         if (!expectedRevision.equals(revision())) throw new IOException("The config changed during this save. Reload and retry.");
@@ -169,7 +189,11 @@ public final class KeeperService {
         RaidKeeper.LOG.info("Saved Raid Den Keeper controls. Previous config retained as {}.", backup.getFileName());
     }
 
-    /** Reloads these four controls only; never resets the file or loads upstream defaults on failure. */
+    /**
+     * Reloads these four controls with native map-default semantics. Unlike AutoConfig startup's
+     * load-then-save, this explicit reload preserves the stored file bytes, including omitted keys.
+     * Validation failure leaves both the file and the accepted active controls untouched.
+     */
     public static synchronized void reload(MinecraftServer server) throws IOException {
         requireServerThread(server);
         String text = read();
@@ -182,19 +206,27 @@ public final class KeeperService {
 
     private static PreparedConfig prepare(KeeperValues next) throws IOException {
         try {
-            RaidConfig copy = GSON.fromJson(GSON.toJson(configuration()), RaidConfig.class);
+            RaidConfig previous = configuration();
+            KeeperValues previousValues = values(previous);
+            RaidConfig defaults = new RaidConfig();
+            KeeperValues effective = next.withNativeMapDefaults(values(defaults));
+            RaidConfig copy = GSON.fromJson(GSON.toJson(previous), RaidConfig.class);
             copy.enable_spawning = next.enableSpawning();
             copy.can_break = next.canBreak();
-            copy.dimension_spawn_rate = Map.copyOf(next.spawnRates());
-            Map<String, double[]> weights = new LinkedHashMap<>();
-            next.tierWeights().forEach((id, list) -> weights.put(id,
+            // Match the actual native loader: retain constructor HashMap defaults, then insert
+            // stored entries. JSON order is not a promise about native fallback order.
+            defaults.dimension_spawn_rate.putAll(next.spawnRates());
+            next.tierWeights().forEach((id, list) -> defaults.dimension_tier_weights.put(id,
                     list.stream().mapToDouble(Double::doubleValue).toArray()));
-            copy.dimension_tier_weights = Map.copyOf(weights);
+            copy.dimension_spawn_rate = previousValues.spawnRates().equals(effective.spawnRates())
+                    ? previous.dimension_spawn_rate : Collections.unmodifiableMap(defaults.dimension_spawn_rate);
+            copy.dimension_tier_weights = previousValues.tierWeights().equals(effective.tierWeights())
+                    ? previous.dimension_tier_weights : Collections.unmodifiableMap(defaults.dimension_tier_weights);
             copy.validatePostLoad();
-            if (!values(copy).equals(next)) throw new IllegalArgumentException("Prepared controls did not match the edit.");
+            if (!values(copy).equals(effective)) throw new IllegalArgumentException("Prepared native controls did not match the stored edit.");
             ConfigHolder<RaidConfig> holder = AutoConfig.getConfigHolder(RaidConfig.class);
             if (holder == null) throw new IllegalStateException("The native Raid Dens configuration holder is unavailable.");
-            return new PreparedConfig(copy, holder);
+            return new PreparedConfig(copy, holder, next);
         } catch (Exception failure) {
             throw new IOException("Could not prepare raid settings; nothing was changed: " + failure.getMessage(), failure);
         }
@@ -202,12 +234,18 @@ public final class KeeperService {
 
     /** The pinned upstream holder's setConfig is a plain assignment; preparation already completed. */
     private static void publish(PreparedConfig prepared) {
-        prepared.holder().setConfig(prepared.config());
-        CobblemonRaidDens.CONFIG = prepared.config();
-        active = prepared.config();
+        KeeperTierCache.runWithLock(() -> {
+            prepared.holder().setConfig(prepared.config());
+            CobblemonRaidDens.CONFIG = prepared.config();
+            active = prepared.config();
+            // Keep the native selector and its tier-presence filtering. Readers use this same
+            // reentrant monitor, so they cannot observe updateRandom's clear/repopulate window.
+            RaidTier.updateRandom();
+            acceptedRaw = prepared.raw();
+        });
     }
 
-    private record PreparedConfig(RaidConfig config, ConfigHolder<RaidConfig> holder) {}
+    private record PreparedConfig(RaidConfig config, ConfigHolder<RaidConfig> holder, KeeperValues raw) {}
 
     private static void requireServerThread(MinecraftServer server) {
         if (!server.isSameThread()) throw new IllegalStateException("Settings must be changed on the server thread.");
@@ -224,7 +262,10 @@ public final class KeeperService {
 
     public static JsonObject snapshot(MinecraftServer server, String status, boolean error) throws IOException {
         KeeperValues value = values();
-        JsonObject json = value.toJson();
+        KeeperValues raw = storedValues();
+        KeeperValues defaults = values(new RaidConfig());
+        JsonObject json = raw.toJson();
+        json.add("effectiveControls", value.toJson());
         json.addProperty("revision", revision());
         json.addProperty("restartRequired", value.canBreak() && !startupBreakable);
         json.addProperty("status", status);
@@ -233,6 +274,8 @@ public final class KeeperService {
         TreeSet<String> ids = new TreeSet<>();
         value.spawnRates().keySet().forEach(ids::add);
         value.tierWeights().keySet().forEach(ids::add);
+        raw.spawnRates().keySet().forEach(ids::add);
+        raw.tierWeights().keySet().forEach(ids::add);
         for (ServerLevel level : server.getAllLevels()) {
             if (!RaidUtils.isRaidDimension(level)) ids.add(level.dimension().location().toString());
         }
@@ -242,10 +285,14 @@ public final class KeeperService {
             row.addProperty("id", id);
             row.addProperty("present", level != null);
             row.addProperty("supportedBiomeCount", level == null ? 0 : compatibleBiomes(level));
-            row.addProperty("hasRate", value.spawnRates().containsKey(id));
+            row.addProperty("hasRate", raw.spawnRates().containsKey(id));
             row.addProperty("rate", value.spawnRates().getOrDefault(id, 0));
-            row.addProperty("weightsExplicit", value.tierWeights().containsKey(id));
-            row.add("weights", GSON.toJsonTree(value.tierWeights().getOrDefault(id, KeeperValues.defaultsWeights())));
+            row.addProperty("nativeDefaultRate", defaults.spawnRates().getOrDefault(id, 0));
+            row.addProperty("weightsExplicit", raw.tierWeights().containsKey(id));
+            row.add("weights", GSON.toJsonTree(value.effectiveTierWeights(id)));
+            List<Double> nativeWeights = id.equals("minecraft:overworld")
+                    ? defaults.effectiveTierWeights(id) : value.effectiveTierWeights("minecraft:overworld");
+            row.add("nativeDefaultWeights", GSON.toJsonTree(nativeWeights));
             dimensions.add(row);
         }
         json.add("dimensions", dimensions);

@@ -18,9 +18,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "ci/visual-evidence-source.json"
+REQUIRED_SCENARIO_COUNT = 9
 COMPARED_PATHS = (
-    "src/main", "src/visualtest", "build.gradle", "settings.gradle",
-    "gradle.properties", "gradle/",
+    "src/main", "src/visualtest", "src/verification", "build.gradle", "settings.gradle",
+    "gradle.properties", "gradle/", ".github/workflows/hosted-verification.yml",
 )
 CONCLUSIONS = ("success", "failure", "cancelled", "skipped", "timed_out", "action_required", "neutral", "unknown")
 
@@ -42,7 +43,8 @@ def context() -> tuple[dict, str, str]:
     require(source.get("schema_version") == 1, "Unsupported visual capture source schema.")
     require(tuple(source.get("compared_paths", ())) == COMPARED_PATHS, "The capture comparison must retain every required input path.")
     require(source.get("job_conclusion") == "success", "The pinned capture job must have succeeded.")
-    require(source.get("scenario_count") == 7, "Expected seven pinned screen captures.")
+    require(type(source.get("scenario_count")) is int and source["scenario_count"] > 0,
+            "Pinned screen capture count is missing or invalid.")
     require(re.fullmatch(r"[0-9a-f]{40}", source.get("commit", "")) is not None, "Invalid pinned capture commit.")
     require(re.fullmatch(r"[0-9]+", str(source.get("run_id", ""))) is not None, "Invalid pinned capture run ID.")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -59,6 +61,8 @@ def context() -> tuple[dict, str, str]:
 
 
 def compare_inputs(source: dict) -> tuple[bool, str]:
+    if source["scenario_count"] != REQUIRED_SCENARIO_COUNT:
+        return False, f"The current visual fixture requires {REQUIRED_SCENARIO_COUNT} scenarios; the pinned capture has {source['scenario_count']}, so capture again."
     exists = git("cat-file", "-e", source["commit"] + "^{commit}")
     if exists.returncode != 0:
         return False, "Pinned capture commit is unavailable; full history is required, so capture again."
@@ -141,7 +145,7 @@ def provenance(args: argparse.Namespace) -> None:
     conclusion = source["job_conclusion"] if reused else args.job_conclusion
     validated = False
     if conclusion == "success":
-        verify_capture(capture_dir, source["scenario_count"])
+        verify_capture(capture_dir, REQUIRED_SCENARIO_COUNT)
         validated = True
     capture_run = str(source["run_id"]) if reused else run_id
     result = {
@@ -153,6 +157,7 @@ def provenance(args: argparse.Namespace) -> None:
         "ui_paths_unchanged": unchanged,
         "source_artifact": source["source_artifact"],
         "capture_validated": validated,
+        "required_scenario_count": REQUIRED_SCENARIO_COUNT,
         "comparison_reason": reason,
     }
     temporary = destination.with_suffix(".json.tmp")

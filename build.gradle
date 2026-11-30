@@ -15,12 +15,10 @@ repositories {
 
 sourceSets {
     gametest {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
+        java.srcDir 'src/verification/java'
     }
     visualtest {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
+        java.srcDir 'src/verification/java'
     }
 }
 configurations {
@@ -28,6 +26,60 @@ configurations {
     gametestRuntimeOnly.extendsFrom runtimeOnly
     visualtestImplementation.extendsFrom implementation
     visualtestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+// Verification compiles against and loads the shipped archive, never main.output.
+// Other hosted jobs download the base job's exact archive and supply its path/hash.
+def suppliedPackagedJar = providers.gradleProperty('keeperPackagedJar')
+def packagedJar = suppliedPackagedJar.isPresent()
+        ? layout.file(suppliedPackagedJar.map { file(it) })
+        : tasks.named('jar', Jar).flatMap { it.archiveFile }
+def packagedManifest = layout.buildDirectory.file('reports/packaged-runtime-target.json')
+def sha256File = { File target ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    target.withInputStream { stream ->
+        byte[] buffer = new byte[65536]
+        int count
+        while ((count = stream.read(buffer)) != -1) digest.update(buffer, 0, count)
+    }
+    digest.digest().encodeHex().toString()
+}
+def preparePackagedRuntime = tasks.register('preparePackagedRuntime') {
+    if (!suppliedPackagedJar.isPresent()) dependsOn tasks.named('jar')
+    inputs.file(packagedJar)
+    outputs.file(packagedManifest)
+    outputs.upToDateWhen { false }
+    doLast {
+        File product = packagedJar.get().asFile.canonicalFile
+        if (!product.isFile() || !product.name.endsWith('.jar')) {
+            throw new GradleException("Packaged verification requires an existing JAR: ${product}")
+        }
+        def mainOutput = sourceSets.main.output.files.collect { it.canonicalFile }.toSet()
+        [sourceSets.gametest, sourceSets.visualtest].each { fixture ->
+            def runtimeFiles = fixture.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
+            if (!runtimeFiles.contains(product) || runtimeFiles.any { mainOutput.contains(it) }) {
+                throw new GradleException("${fixture.name} must load the production JAR without main output directories")
+            }
+        }
+        String actual = sha256File(product)
+        String expected = providers.gradleProperty('keeperExpectedSha256').getOrElse(actual)
+        if (!(expected ==~ /[0-9a-f]{64}/) || actual != expected) {
+            throw new GradleException('The supplied production JAR does not match the expected SHA-256')
+        }
+        if (suppliedPackagedJar.isPresent() && !providers.gradleProperty('keeperExpectedSha256').isPresent()) {
+            throw new GradleException('An externally supplied JAR requires keeperExpectedSha256')
+        }
+        File evidence = packagedManifest.get().asFile
+        evidence.parentFile.mkdirs()
+        evidence.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                jar_path: product.absolutePath,
+                sha256: expected,
+                bytes: product.length(),
+                version: project.version.toString(),
+                main_output_absent: true,
+                external_archive: suppliedPackagedJar.isPresent()
+        ])) + '\n'
+    }
 }
 
 neoForge {
@@ -43,8 +95,10 @@ neoForge {
         gameTestServer {
             type = 'gameTestServer'
             sourceSet = sourceSets.gametest
-            loadedMods = [mods.raidkeeper, mods.raidkeeper_tests]
+            loadedMods = [mods.raidkeeper_tests]
             gameDirectory = file('run-gametest')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
             systemProperty 'neoforge.enabledGameTestNamespaces', 'raidkeeper_tests'
             systemProperty 'raidkeeper.gametest.phase', providers.gradleProperty('keeperTestPhase').getOrElse('full')
             systemProperty 'raidkeeper.gametest.requireOptionalDimensions', providers.gradleProperty('keeperOptionalDimensions').getOrElse('false')
@@ -59,8 +113,10 @@ neoForge {
         visualClient {
             client()
             sourceSet = sourceSets.visualtest
-            loadedMods = [mods.raidkeeper, mods.raidkeeper_visualtest]
+            loadedMods = [mods.raidkeeper_visualtest]
             gameDirectory = file('run-visualtest')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
             systemProperty 'raidkeeper.visualtest', 'true'
             jvmArgument '-Xmx4G'
         }
@@ -68,26 +124,31 @@ neoForge {
 }
 
 dependencies {
-    // Exact CurseForge file IDs from the supplied Unyielding 1.0.15 manifest.
+    // Exact live target supplied by Anya; the preserved pack references are not installed here.
     implementation 'curse.maven:cobblemon-687131:9341850'
-    implementation 'curse.maven:cobblemonraiddens-1349231:9807498'
+    implementation 'curse.maven:cobblemonraiddens-1349231:9523022'
     implementation 'curse.maven:cloth-config-348521:5729127'
     implementation 'curse.maven:geckolib-388172:8893490'
     runtimeOnly 'curse.maven:kotlin-for-forge-351264:8335665'
-    runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9807398'
+    runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9524450'
+    runtimeOnly 'curse.maven:cobblemon-mega-showdown-1189523:9343427'
     runtimeOnly 'curse.maven:architectury-419699:8492726'
+    runtimeOnly 'curse.maven:accessories-938917:7583320'
+    runtimeOnly 'curse.maven:owo-lib-532610:6785734'
     runtimeOnly 'curse.maven:carry-on-274259:8512888'
     runtimeOnly 'curse.maven:building-wands-363392:7527071'
     // Separate hosted matrix member: absent by default, exact supplied pack files when requested.
     if (providers.gradleProperty('keeperOptionalDimensions').getOrElse('false').toBoolean()) {
         runtimeOnly 'curse.maven:aether-255308:7043502'
         runtimeOnly 'curse.maven:eternal-starlight-1080592:8931080'
-        runtimeOnly 'curse.maven:accessories-938917:7583320'
-        runtimeOnly 'curse.maven:owo-lib-532610:6785734'
+        runtimeOnly 'curse.maven:open-parties-and-claims-636608:9221991'
     }
+    gametestImplementation files(packagedJar)
+    visualtestImplementation files(packagedJar)
     gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
     gametestCompileOnly 'curse.maven:carry-on-274259:8512888'
     gametestCompileOnly 'curse.maven:building-wands-363392:7527071'
+    gametestCompileOnly 'curse.maven:open-parties-and-claims-636608:9221991'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -111,9 +172,7 @@ tasks.register('dependencyEvidence') {
         def output = file('build/reports/dependencies.sha256')
         output.parentFile.mkdirs()
         output.text = configurations.runtimeClasspath.files.findAll { it.name.endsWith('.jar') }.sort { it.name }.collect { f ->
-            def md = java.security.MessageDigest.getInstance('SHA-256')
-            f.withInputStream { stream -> byte[] b = new byte[65536]; int n; while ((n = stream.read(b)) != -1) md.update(b, 0, n) }
-            "${md.digest().encodeHex()}  ${f.name} (${f.length()} bytes)"
+            "${sha256File(f)}  ${f.name} (${f.length()} bytes)"
         }.join('\n') + '\n'
     }
 }

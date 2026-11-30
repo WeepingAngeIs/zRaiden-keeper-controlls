@@ -11,9 +11,11 @@
   "compared_paths": [
     "src/main",
     "src/visualtest",
+    "src/verification",
     "build.gradle",
     "settings.gradle",
     "gradle.properties",
-    "gradle/"
+    "gradle/",
+    ".github/workflows/hosted-verification.yml"
   ]
 }

@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.anya.raidkeeper.client.KeeperSettingsScreen;
+import dev.anya.raidkeeper.verification.PackagedRuntimeProbe;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -35,16 +36,19 @@ import java.util.concurrent.atomic.AtomicReference;
 @EventBusSubscriber(modid = KeeperVisualTestMod.ID, value = Dist.CLIENT)
 public final class KeeperVisualFixtures {
     private static final boolean ENABLED = Boolean.getBoolean("raidkeeper.visualtest");
+    private static final List<Integer> NATIVE_WEIGHTS = List.of(9, 15, 25, 25, 20, 5, 1);
     private static final List<Scenario> SCENARIOS = List.of(
-            new Scenario("01-roomy-overworld-top", 960, 600, 2, 2, "minecraft:overworld", View.TOP, false),
-            new Scenario("02-roomy-overworld-weights", 960, 600, 2, 2, "minecraft:overworld", View.BOTTOM, false),
+            new Scenario("01-roomy-overworld-top", 960, 600, 2, 2, "minecraft:overworld", View.TOP, false, false),
+            new Scenario("02-roomy-overworld-weights", 960, 600, 2, 2, "minecraft:overworld", View.BOTTOM, false, false),
             // Vanilla clamps a requested scale of 3 to 2 at 640x480 (320x240 minimum GUI).
-            new Scenario("03-compact-end-controls", 640, 480, 3, 2, "minecraft:the_end", View.CONTROLS, false),
-            new Scenario("04-compact-absent-aether-controls", 640, 480, 3, 2, "aether:the_aether", View.CONTROLS, false),
-            new Scenario("05-compact-absent-aether-weights", 640, 480, 3, 2, "aether:the_aether", View.BOTTOM, false),
+            new Scenario("03-compact-end-controls", 640, 480, 3, 2, "minecraft:the_end", View.CONTROLS, false, false),
+            new Scenario("04-compact-absent-aether-controls", 640, 480, 3, 2, "aether:the_aether", View.CONTROLS, false, false),
+            new Scenario("05-compact-absent-aether-weights", 640, 480, 3, 2, "aether:the_aether", View.BOTTOM, false, false),
             // This window is large enough to exercise an actual effective scale of 3.
-            new Scenario("06-scale3-absent-starlight-controls", 960, 720, 3, 3, "eternal_starlight:starlight", View.CONTROLS, false),
-            new Scenario("07-scale3-native-weights-error", 960, 720, 3, 3, "eternal_starlight:starlight", View.BOTTOM, true));
+            new Scenario("06-scale3-absent-starlight-controls", 960, 720, 3, 3, "eternal_starlight:starlight", View.CONTROLS, false, false),
+            new Scenario("07-scale3-native-weights-error", 960, 720, 3, 3, "eternal_starlight:starlight", View.BOTTOM, true, false),
+            new Scenario("08-scale3-overworld-native-rate", 960, 720, 3, 3, "minecraft:overworld", View.CONTROLS, false, true),
+            new Scenario("09-scale3-overworld-native-weights", 960, 720, 3, 3, "minecraft:overworld", View.BOTTOM, false, true));
     private static final JsonArray RESULTS = new JsonArray();
     private static final AtomicBoolean CAPTURE_FINISHED = new AtomicBoolean();
     private static final AtomicReference<Throwable> CAPTURE_FAILURE = new AtomicReference<>();
@@ -71,6 +75,7 @@ public final class KeeperVisualFixtures {
             switch (stage) {
                 case 0 -> {
                     if (minecraft.getOverlay() != null || minecraft.screen == null) return;
+                    PackagedRuntimeProbe.capture("visual", KeeperSettingsScreen.class);
                     minecraft.getTutorial().setStep(TutorialSteps.NONE);
                     // A fresh options directory may show accessibility onboarding first.
                     // Establish a normal title parent after resource loading has completed.
@@ -111,7 +116,13 @@ public final class KeeperVisualFixtures {
                         return;
                     }
                     if (frames < 12) return;
-                    minecraft.setScreen(new KeeperSettingsScreen(snapshot(scenario.error), new TitleScreen()));
+                    JsonObject snapshot = snapshot(scenario.error, scenario.nativeOverworldDefaults);
+                    if (scenario.nativeOverworldDefaults) {
+                        require(!snapshot.getAsJsonObject("spawnRates").has("minecraft:overworld")
+                                        && !snapshot.getAsJsonObject("tierWeights").has("minecraft:overworld"),
+                                "Native Overworld visual fixture must omit both raw Overworld entries");
+                    }
+                    minecraft.setScreen(new KeeperSettingsScreen(snapshot, new TitleScreen()));
                     advance(3);
                 }
                 case 3 -> {
@@ -209,9 +220,36 @@ public final class KeeperVisualFixtures {
                 EditBox weight = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast)
                         .filter(box -> box.getMessage().getString().equals(label)).findFirst().orElseThrow();
                 require(weight.visible, "Tier weight is unreachable at the bottom: " + tier);
-                require(weight.active == !scenario.dimension.equals("eternal_starlight:starlight"),
+                require(weight.active == (!scenario.nativeOverworldDefaults
+                                && !scenario.dimension.equals("eternal_starlight:starlight")),
                         "Native/override input state is incorrect");
+                if (scenario.dimension.equals("eternal_starlight:starlight"))
+                    require(Double.parseDouble(weight.getValue()) == 8 - tier,
+                            "Native weights must display the customized 0.14.2 Overworld fallback");
             }
+        }
+        boolean nativeRateVisible = false;
+        boolean nativeWeightsVisible = true;
+        if (scenario.nativeOverworldDefaults) {
+            Button nativeRate = screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                    .filter(button -> button.getMessage().getString().equals("Native: 1 in 256"))
+                    .findFirst().orElseThrow(() -> new IllegalStateException("Omitted Overworld rate did not display Native: 1 in 256"));
+            nativeRateVisible = nativeRate.visible;
+            require(!rate.active && rate.getValue().equals("256"), "Native Overworld rate must be read-only and show 256");
+            if (scenario.view == View.CONTROLS)
+                require(nativeRate.visible && rate.visible, "Native Overworld rate controls are not visible in their capture");
+            for (int tier = 1; tier <= 7; tier++) {
+                String label = "Tier " + tier + " weight for minecraft:overworld";
+                EditBox weight = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast)
+                        .filter(box -> box.getMessage().getString().equals(label)).findFirst().orElseThrow();
+                require(!weight.active && Double.parseDouble(weight.getValue()) == NATIVE_WEIGHTS.get(tier - 1),
+                        "Omitted Overworld weights must display native defaults without editable inputs: tier " + tier);
+                nativeWeightsVisible &= weight.visible;
+            }
+            if (scenario.view == View.BOTTOM)
+                require(screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                                .anyMatch(button -> button.visible && button.getMessage().getString().equals("Native")),
+                        "Native weight mode is not visible in the native-default weights capture");
         }
         double scroll = number(screen, "scroll").doubleValue();
         require(scenario.view == View.TOP ? scroll == 0 : scroll > 0, "Requested scroll view was not reached");
@@ -233,6 +271,15 @@ public final class KeeperVisualFixtures {
         result.addProperty("visibleInputs", visibleInputs);
         result.addProperty("footerStayedFixed", true);
         result.addProperty("syntheticErrorAndRestartWarning", scenario.error);
+        result.addProperty("nativeOverworldEntriesOmitted", scenario.nativeOverworldDefaults);
+        if (scenario.nativeOverworldDefaults) {
+            result.addProperty("nativeDefaultRate", 256);
+            result.addProperty("nativeRateCaption", "Native: 1 in 256");
+            result.addProperty("nativeRateCaptionVisible", nativeRateVisible);
+            result.addProperty("nativeDefaultWeightsReadOnly", true);
+            result.addProperty("allNativeDefaultWeightsVisible", nativeWeightsVisible);
+            result.add("nativeDefaultWeights", nativeWeights());
+        }
         return result;
     }
 
@@ -314,6 +361,7 @@ public final class KeeperVisualFixtures {
         result.addProperty("worldOpened", false);
         result.addProperty("serverConnected", false);
         result.addProperty("networkActionsInvoked", 0);
+        result.add("runtime_identity", PackagedRuntimeProbe.latest());
         result.addProperty("scope", "Production screen layout only; not evidence of permissions, persistence, generation, protection or raid behavior.");
         result.add("scenarios", RESULTS);
         return result;
@@ -337,7 +385,7 @@ public final class KeeperVisualFixtures {
         Files.writeString(path, new GsonBuilder().setPrettyPrinting().create().toJson(result) + "\n");
     }
 
-    private static JsonObject snapshot(boolean error) {
+    private static JsonObject snapshot(boolean error, boolean nativeOverworldDefaults) {
         JsonObject snapshot = new JsonObject();
         snapshot.addProperty("revision", "synthetic-visual-fixture-not-a-server-revision");
         snapshot.addProperty("enableSpawning", true);
@@ -348,12 +396,12 @@ public final class KeeperVisualFixtures {
                 ? "Layout fixture: example server validation error. No setting was saved; review this dimension and reload saved values before trying again."
                 : "Layout fixture only · disconnected · synthetic settings");
         JsonObject rates = new JsonObject();
-        rates.addProperty("minecraft:overworld", 37);
+        if (!nativeOverworldDefaults) rates.addProperty("minecraft:overworld", 37);
         rates.addProperty("minecraft:the_end", 0);
         rates.addProperty("aether:the_aether", 83);
         snapshot.add("spawnRates", rates);
         JsonObject weights = new JsonObject();
-        weights.add("minecraft:overworld", weights(7, 6, 5, 4, 3, 2, 1));
+        if (!nativeOverworldDefaults) weights.add("minecraft:overworld", weights(7, 6, 5, 4, 3, 2, 1));
         weights.add("aether:the_aether", weights(1, 2, 3, 4, 5, 6, 7));
         snapshot.add("tierWeights", weights);
         JsonArray dimensions = new JsonArray();
@@ -370,10 +418,14 @@ public final class KeeperVisualFixtures {
         dimension.addProperty("id", id);
         dimension.addProperty("present", present);
         dimension.addProperty("supportedBiomeCount", biomes);
+        int nativeRate = id.equals("minecraft:overworld") ? 256 : 0;
+        dimension.addProperty("nativeDefaultRate", nativeRate);
+        dimension.add("nativeDefaultWeights", nativeWeights());
         dimension.addProperty("hasRate", rates.has(id));
-        dimension.addProperty("rate", rates.has(id) ? rates.get(id).getAsInt() : 0);
+        dimension.addProperty("rate", rates.has(id) ? rates.get(id).getAsInt() : nativeRate);
         dimension.addProperty("weightsExplicit", weights.has(id));
-        dimension.add("weights", weights.has(id) ? weights.get(id).deepCopy() : weights(9, 15, 25, 25, 20, 5, 1));
+        dimension.add("weights", weights.has(id) ? weights.get(id).deepCopy()
+                : weights.has("minecraft:overworld") ? weights.get("minecraft:overworld").deepCopy() : nativeWeights());
         return dimension;
     }
 
@@ -383,11 +435,17 @@ public final class KeeperVisualFixtures {
         return array;
     }
 
+    private static JsonArray nativeWeights() {
+        JsonArray array = new JsonArray();
+        NATIVE_WEIGHTS.forEach(array::add);
+        return array;
+    }
+
     private static void advance(int next) { stage = next; frames = 0; }
     private static void require(boolean value, String message) { if (!value) throw new IllegalStateException(message); }
     private enum View { TOP, CONTROLS, BOTTOM }
     private record Scenario(String name, int windowWidth, int windowHeight, int requestedScale,
-                            int effectiveScale, String dimension, View view, boolean error) {}
+                            int effectiveScale, String dimension, View view, boolean error, boolean nativeOverworldDefaults) {}
     private record Rectangle(int x, int y, int right, int bottom, String label) {
         boolean intersects(Rectangle other) {
             return x < other.right && right > other.x && y < other.bottom && bottom > other.y;

@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "source_kind": "user-supplied current dedicated-server log, read-only version inspection",
+  "source_file": {
+    "name": "latest(6).log",
+    "bytes": 744831,
+    "supplied_at_utc": "2026-11-30T23:00:29.003565Z",
+    "raw_log_published": false
+  },
+  "startup_utc": "2026-11-30T21:13:34Z",
+  "user_verification": "User matched supplied startup to the live bridge file size and 22:54 UTC tail; this is the current live target, not an archived baseline.",
+  "versions": {
+    "minecraft": "1.21.1",
+    "neoforge": "21.1.249",
+    "java_major": 21,
+    "java_runtime": "21.0.13.1+2-LTS",
+    "java_vendor": "Eclipse Adoptium",
+    "cobblemon": "1.8.4+1.21.1",
+    "cobblemonraiddens": "0.14.2+1.21.1",
+    "asymmetricbattles": "1.4.2+1.21.1",
+    "carryon": "2.2.6",
+    "openpartiesandclaims": "0.33.0",
+    "cloth_config": "15.0.140",
+    "geckolib": "4.9.3",
+    "architectury": "13.0.11",
+    "kotlinforforge": "5.12.0",
+    "wands": "2.14",
+    "aether": "1.5.10",
+    "eternal_starlight_file": "0.9.1+1.21.1+neoforge",
+    "accessories": "1.1.0-beta.53+1.21.1",
+    "owo_file": "0.12.15.5-beta.1+1.21",
+    "mega_showdown_file": "1.3.3+1.8.4+1.21.1-release"
+  },
+  "custom_live_binary": {
+    "mod": "carryon",
+    "discovered_filename": "carryon-neoforge-1.21.1-2.2.6.13-player-stacking-portal-fix.jar",
+    "limitation": "Version equality with the official release does not establish binary equality. Exact custom fixture provenance must be reported separately."
+  },
+  "active_preset": {
+    "available": false,
+    "reason": "Startup/version evidence does not contain the current config/cobblemonraiddens files or active datapacks.",
+    "behavior": "Inherit installed native values; never auto-apply an archive or infer live rates, dimensions, tier weights or other active rules.",
+    "needed_for_exact_current_preset": "Current config/cobblemonraiddens directory and active raid-related datapack/config overrides, or an exact known-good export."
+  },
+  "archived_presets": {
+    "versions": [
+      "1.0.14",
+      "1.0.15"
+    ],
+    "provenance": "preset-provenance.json",
+    "bytes_changed": false,
+    "current_active_claim": false
+  },
+  "historical_beta1": {
+    "commit": "c2ef6e5de9ed764a19ee92532fd00dfe727dea60",
+    "run": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46524438133",
+    "raid_dens": "0.14.4+1.21.1",
+    "asymmetric_battles": "1.5.0+1.21.1",
+    "verifies_current_target": false
+  },
+  "hosted_verification_rule": "Every runtime report must record actual versions and JVM plus product JAR origin, size and SHA-256; old screenshots retain their original run/commit/scope.",
+  "hosted_jvm_source": {
+    "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+    "release": "jdk-21.0.13.1+2",
+    "asset_id": 765010280,
+    "bytes": 207869899,
+    "sha256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e",
+    "scope": "Downloaded only by standard free hosted jobs; actual runtime identity must be asserted."
+  }
+}
