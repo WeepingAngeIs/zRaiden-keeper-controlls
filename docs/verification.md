@@ -20,6 +20,12 @@ The original artifact is **`Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.
 
 The optional fixture now supplies native profile services before GameTestServer's superclass constructor runs. That **test-only repair awaits hosted verification** at this checkpoint. A later consolidated artifact and its individual reports determine the final optional outcome; this document does not promote the pending repair to a pass.
 
+### Follow-up: native OPAC player lifecycle
+
+[Continuation 46539213780](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46539213780), commit `f9dcd82cf352fd7c52cfd684d033e1034faff16c`, validated reuse of the original JAR, base/restart results and nine captures. Its optional server initialized native profile services successfully. The log records a successful real OPAC owner/outsider claim check and enabled/excluded/globally-disabled fresh-chunk checks in the actual Aether and Eternal Starlight dimensions. The job then failed in OPAC's party scheduler when the disconnected raid host was added to the native player list without normal OPAC login initialization. Those individual log observations do not make the failed sequential job a complete optional-suite pass.
+
+The next test-only repair performs OPAC 0.33.0's own pre-world-join, world-join and post-world-join initialization, in its native order, for that owned FakePlayer registration, with native logout during cleanup. It preserves the absent network channel, unnegotiated client capabilities and non-admin claim policy; no OPAC scheduler or claim handler is suppressed. This is explicit disposable fixture setup, not a client login or packet-transport test. The production JAR, original evidence pins and real claim assertions remain unchanged. The next hosted result must establish completion before the optional suite can be reported as passed.
+
 ## Hosted jobs and evidence
 
 | Job | Scope | Evidence |

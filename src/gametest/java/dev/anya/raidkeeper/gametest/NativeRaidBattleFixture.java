@@ -26,6 +26,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.level.ChunkPos;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.util.FakePlayer;
 
 import java.util.ArrayList;
@@ -44,6 +45,8 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
             + "a test-only capability probe returns false while native packet sends remain no-ops. "
             + "An owned temporary chunk ticket enables ordinary entity ticks around the boss and nearby send-out; "
             + "the fixture never ticks entities directly or writes their active state. "
+            + "When OPAC is installed, its native server login handlers initialize the registered fixture player's "
+            + "real scheduler tasks, paired with native logout during cleanup; no client handshake is supplied. "
             + "No client login, packet transport, victory or reward is claimed.";
     private static final int MAX_START_TICKS = 600;
     private static final int MAX_BOSS_READY_TICKS = 200;
@@ -63,6 +66,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
     private ChunkPos tickingCentre;
     private boolean ownsUuidEntry;
     private boolean ownsListEntry;
+    private Runnable opacLogout;
     private boolean begun;
     private boolean done;
     private boolean closed;
@@ -100,9 +104,13 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
             require(fixture.server.getPlayerList().getPlayer(player.getUUID()) == player
                             && fixture.server.getPlayerList().getPlayers().contains(player),
                     "Native player UUID lookup or public player view does not resolve the battle fixture");
+            if (ModList.get().isLoaded("openpartiesandclaims")) {
+                fixture.opacLogout = OpacPlayerLifecycleFixture.initialize(player);
+            }
             return fixture;
         } catch (RuntimeException | Error failure) {
-            fixture.unregisterPlayer();
+            try { fixture.unregisterPlayer(); }
+            catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
     }
@@ -273,10 +281,16 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
     }
 
     private void unregisterPlayer() {
-        if (ownsUuidEntry) playersByUuid.remove(player.getUUID(), player);
-        if (ownsListEntry) players.remove(player);
-        ownsUuidEntry = false;
-        ownsListEntry = false;
+        Runnable logout = opacLogout;
+        opacLogout = null;
+        try {
+            if (logout != null) logout.run();
+        } finally {
+            if (ownsUuidEntry) playersByUuid.remove(player.getUUID(), player);
+            if (ownsListEntry) players.remove(player);
+            ownsUuidEntry = false;
+            ownsListEntry = false;
+        }
     }
 
     private void ensureEntityTickingTicket(PokemonEntity boss) {
