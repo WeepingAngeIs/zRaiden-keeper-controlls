@@ -22,7 +22,7 @@ jobs:
         with:
           cache-read-only: false
       - name: Build and unit tests
-        run: ./gradlew --no-daemon test jar sourcesJar dependencyEvidence
+        run: ./gradlew --no-daemon test jar dependencyEvidence
       - name: Verify archive and preserved reference presets
         run: python3 ci/verify_artifact.py
       - name: Prepare disposable game configuration
@@ -63,4 +63,77 @@ jobs:
             run-gametest/logs/
             run-gametest/crash-reports/
             run-gametest/raidkeeper-gametest-results.json
+          if-no-files-found: warn
+  optional-dimensions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Prepare separate disposable server
+        run: |
+          mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
+          cp src/main/resources/presets/unyielding-1.0.15/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
+          printf 'eula=true\n' > run-gametest/eula.txt
+      - name: Verify actual optional worlds using the exact pack versions
+        run: |
+          ./gradlew --no-daemon runGameTestServer dependencyEvidence -PkeeperOptionalDimensions=true
+          cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/optional-dimensions.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Raid-Den-Keeper-Controls-optional-world-evidence
+          path: |
+            build/reports/dependencies.sha256
+            build/runtime-evidence/
+            run-gametest/logs/
+            run-gametest/crash-reports/
+            run-gametest/raidkeeper-gametest-results.json
+          if-no-files-found: warn
+  visual-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LIBGL_ALWAYS_SOFTWARE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Render the actual settings screen in a disconnected hosted client
+        timeout-minutes: 12
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' ./gradlew --no-daemon runVisualClient
+      - name: Verify captured layout evidence
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('run-visualtest')
+          result = json.loads((root / 'visual-fixtures-result.json').read_text())
+          assert result['passed'] is True
+          assert result['worldOpened'] is False and result['serverConnected'] is False
+          assert result['networkActionsInvoked'] == 0
+          assert len(result['scenarios']) == 7
+          for scenario in result['scenarios']:
+              assert (root / 'screenshots' / scenario['screenshot']).stat().st_size > 0
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Raid-Den-Keeper-Controls-screen-evidence
+          path: |
+            run-visualtest/visual-fixtures-result.json
+            run-visualtest/screenshots/
+            run-visualtest/logs/
+            run-visualtest/crash-reports/
           if-no-files-found: warn

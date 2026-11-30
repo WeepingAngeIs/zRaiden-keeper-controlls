@@ -1,0 +1,183 @@
+[
+  {
+    "name": "cobblemonraiddens",
+    "version": "0.14.4+1.21.1",
+    "cf_project": 1349231,
+    "cf_file": 9807498,
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/cobblemonraiddens/files/9807498",
+    "download_url": "https://www.cursemaven.com/curse/maven/cobblemonraiddens-1349231/9807498/cobblemonraiddens-1349231-9807498.jar",
+    "size": 2979258,
+    "sha256": "cc38fe913e412c2c8b380c18cddb0ec8a2a7f77604b1e7ea3c07216c4ad857f8",
+    "sha1": "216678c0641150ef794ce6951fd8e398eaaa3653"
+  },
+  {
+    "name": "cloth-config",
+    "version": "15.0.140",
+    "cf_project": 348521,
+    "cf_file": 5729127,
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/cloth-config/files/5729127",
+    "download_url": "https://www.cursemaven.com/curse/maven/cloth-config-348521/5729127/cloth-config-348521-5729127.jar",
+    "size": 1163890,
+    "sha256": "65e722e0d98431a07c45f8bdd8d529a217cc8c175fde1740248bd5c1b4f3c0d4",
+    "sha1": "c3e5733ba4503b102589a026000fd5ce0212f6f2"
+  },
+  {
+    "name": "geckolib",
+    "version": "4.9.3",
+    "cf_project": 388172,
+    "cf_file": 8893490,
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/geckolib/files/8893490",
+    "download_url": "https://www.cursemaven.com/curse/maven/geckolib-388172/8893490/geckolib-388172-8893490.jar",
+    "size": 634531,
+    "sha256": "20a1995e4074f387ff549e2c57ea79dd7d41ee83c6afb9dd6a6e840e592d1c47",
+    "sha1": "5cfe835472a5c5457ae9ac192d9d7b317454d5ac"
+  },
+  {
+    "name": "kotlin-for-forge",
+    "version": "5.12.0",
+    "cf_project": 351264,
+    "cf_file": 8335665,
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/kotlin-for-forge/files/8335665",
+    "download_url": "https://www.cursemaven.com/curse/maven/kotlin-for-forge-351264/8335665/kotlin-for-forge-351264-8335665.jar",
+    "size": 7279276,
+    "sha256": "095aed94f21b4e55895b21ea957750ae3ab829fbcfc6d3c66a3489f5f1128d46",
+    "sha1": "a2032c921e93a0ccb0db5d742167e3139c2de01b"
+  },
+  {
+    "name": "asymmetric-battles-api",
+    "version": "1.5.0+1.21.1",
+    "cf_project": 1717490,
+    "cf_file": 9807398,
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/asymmetric-battles-api/files/9807398",
+    "download_url": "https://www.cursemaven.com/curse/maven/asymmetric-battles-api-1717490/9807398/asymmetric-battles-api-1717490-9807398.jar",
+    "size": 1373520,
+    "sha256": "94c720405ada3b40fc98c8dea09ca0acfc74adbdea6ccbefb8e8993c0a5eb827",
+    "sha1": "e71d78493e45d9922d0fb4af071aedd7936176e6"
+  },
+  {
+    "name": "architectury-api",
+    "version": "13.0.11",
+    "cf_project": 419699,
+    "cf_file": 8492726,
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/architectury-api/files/8492726",
+    "download_url": "https://www.cursemaven.com/curse/maven/architectury-api-419699/8492726/architectury-api-419699-8492726.jar",
+    "size": 584734,
+    "sha256": "9cc92f2c09533fc5482c60f993bd891c655a0e32b637037cdcb7c2b23adedeeb",
+    "sha1": "008656a0702801174b8ec245ed7aad1921d6e9f1"
+  },
+  {
+    "name": "aether",
+    "version": "1.5.10",
+    "cf_project": 255308,
+    "cf_file": 7043502,
+    "coordinate": "curse.maven:aether-255308:7043502",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/aether/files/7043502",
+    "download_url": "https://cursemaven.com/curse/maven/aether-255308/7043502/aether-255308-7043502.jar",
+    "size": 40223909,
+    "sha256": "b19386301560a017a458e9790a7b59999e270f93010def0b61e7cbe4c8630dbf",
+    "sha1": "5b5592989c6d2aabf80a9f100e18c258813db497",
+    "scope": "Optional-world hosted verification; not an addon dependency or bundled output.",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "metadata_source": "Exact artifact META-INF/neoforge.mods.toml; recursively inspected META-INF/jarjar/metadata.json and embedded mod metadata.",
+    "dimension_id": "aether:the_aether",
+    "dimension_source": "data/aether/dimension/the_aether.json",
+    "generator_type": "minecraft:noise",
+    "required_dependencies": [
+      { "mod_id": "neoforge", "version_range": "[21.1.72,)" },
+      { "mod_id": "minecraft", "version_range": "[1.21.1,1.21.2)" }
+    ],
+    "embedded_mods": [
+      { "mod_id": "cumulus_menus", "version": "2.0.7" },
+      { "mod_id": "nitrogen_internals", "version": "1.1.25" },
+      { "mod_id": "accessories", "version": "1.1.0-beta.48+1.21.1" }
+    ],
+    "dependency_notes": [
+      "Embedded Accessories requires external mod owo version [0.12.15.0+1.21,); owo is not embedded by this Aether artifact.",
+      "The supplied pack separately pins Accessories beta.53 and owo-lib; optional-world verification uses those exact entries below instead of relying on Aether's older embedded Accessories build.",
+      "No additional external required mod was found in recursively inspected Cumulus or Nitrogen metadata."
+    ]
+  },
+  {
+    "name": "eternal-starlight",
+    "version": "0.9.1+1.21.1+neoforge",
+    "cf_project": 1080592,
+    "cf_file": 8931080,
+    "coordinate": "curse.maven:eternal-starlight-1080592:8931080",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/eternal-starlight/files/8931080",
+    "download_url": "https://cursemaven.com/curse/maven/eternal-starlight-1080592/8931080/eternal-starlight-1080592-8931080.jar",
+    "size": 59325382,
+    "sha256": "e77369ad1a779036b243ef0f7b24776640a3ff84968e6f3be1931bc953e92b09",
+    "sha1": "5b9235c764787242085de386aaeb02372b1ab03c",
+    "scope": "Optional-world hosted verification; not an addon dependency or bundled output.",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "metadata_source": "Exact artifact META-INF/neoforge.mods.toml.",
+    "dimension_id": "eternal_starlight:starlight",
+    "dimension_source": "data/eternal_starlight/dimension/starlight.json",
+    "generator_type": "eternal_starlight:biome_based",
+    "required_dependencies": [
+      { "mod_id": "neoforge", "version_range": "[21.1.181,)" },
+      { "mod_id": "minecraft", "version_range": "[1.21.1,1.22)" }
+    ],
+    "dependency_notes": [
+      "No additional required mod is declared by the exact NeoForge artifact.",
+      "This dimension uses the mod's custom biome_based generator; verification must not assume NoiseBasedChunkGenerator."
+    ]
+  },
+  {
+    "name": "accessories",
+    "version": "1.1.0-beta.53+1.21.1",
+    "cf_project": 938917,
+    "cf_file": 7583320,
+    "coordinate": "curse.maven:accessories-938917:7583320",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/accessories/files/7583320",
+    "download_url": "https://cursemaven.com/curse/maven/accessories-938917/7583320/accessories-938917-7583320.jar",
+    "size": 1078697,
+    "sha256": "10017a3da78ea63e9ece27a1ca32f8cf490362f348778cf8cb759e7282f3beb0",
+    "sha1": "77d75c2e13cfdf56a45cdd29806c1c97c3d250fc",
+    "scope": "Exact pack dependency for optional-world hosted verification; not an addon dependency or bundled output.",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "metadata_source": "Exact artifact META-INF/neoforge.mods.toml.",
+    "required_dependencies": [
+      { "mod_id": "neoforge", "version_range": "[21,)" },
+      { "mod_id": "minecraft", "version_range": "[1.21,)" },
+      { "mod_id": "owo", "version_range": "[0.12.15.0+1.21,)" }
+    ],
+    "incompatible_dependencies": [
+      { "mod_id": "accessories_compat_layer", "version_range": "(,0.1.9]" }
+    ],
+    "dependency_notes": [
+      "The supplied pack's standalone beta.53 is newer than Aether's embedded beta.48 and is included to match the supplied pack dependency selection."
+    ]
+  },
+  {
+    "name": "owo-lib",
+    "version": "0.12.15.5-beta.1+1.21",
+    "cf_project": 532610,
+    "cf_file": 6785734,
+    "coordinate": "curse.maven:owo-lib-532610:6785734",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/owo-lib/files/6785734",
+    "download_url": "https://cursemaven.com/curse/maven/owo-lib-532610/6785734/owo-lib-532610-6785734.jar",
+    "size": 1221583,
+    "sha256": "de6ed336bd80154b7241a7b3276694befc1c94550add8bcdfe7f82e5172fd13d",
+    "sha1": "48dda11a6710591cf162bdbedf982ea21dd1f2ed",
+    "scope": "Exact pack dependency for optional-world hosted verification; not an addon dependency or bundled output.",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "metadata_source": "Exact artifact META-INF/neoforge.mods.toml; recursively inspected embedded mod metadata.",
+    "mod_id": "owo",
+    "required_dependencies": [
+      { "mod_id": "neoforge", "version_range": "[21,)" },
+      { "mod_id": "minecraft", "version_range": "[1.21,)" }
+    ],
+    "embedded_mods": [
+      {
+        "mod_id": "fabric_api_base",
+        "name": "Forgified Fabric API Base",
+        "artifact_version": "0.4.42+d1308dedd1",
+        "path": "META-INF/jars/fabric-api-base-0.4.42+d1308dedd1.jar"
+      }
+    ],
+    "dependency_notes": [
+      "The embedded Forgified Fabric API Base requires only Minecraft [1.21,1.22) and NeoForge [21.0.133-beta,); no separate Fabric API or Fabric loader is needed for this exact NeoForge artifact."
+    ]
+  }
+]

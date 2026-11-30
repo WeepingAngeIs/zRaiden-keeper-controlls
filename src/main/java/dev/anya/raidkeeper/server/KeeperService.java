@@ -12,6 +12,7 @@ import dev.anya.raidkeeper.RaidKeeper;
 import dev.anya.raidkeeper.config.Json5Patcher;
 import dev.anya.raidkeeper.config.KeeperValues;
 import me.shedaniel.autoconfig.AutoConfig;
+import me.shedaniel.autoconfig.ConfigHolder;
 import me.shedaniel.cloth.clothconfig.shadowed.blue.endless.jankson.Jankson;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
@@ -41,10 +42,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /** An editor for native settings, not a second den generator. */
 public final class KeeperService {
     private static final Gson GSON = new Gson();
+    private static final Pattern REVISION = Pattern.compile("[0-9a-f]{64}");
     private static final ResourceKey<PlacedFeature> SURFACE = ResourceKey.create(Registries.PLACED_FEATURE,
             ResourceLocation.parse("cobblemonraiddens:raid_den_placed"));
     private static final ResourceKey<PlacedFeature> UNDERGROUND = ResourceKey.create(Registries.PLACED_FEATURE,
@@ -71,7 +74,10 @@ public final class KeeperService {
     public static boolean authorized(ServerPlayer player) { return player.hasPermissions(2); }
 
     public static KeeperValues values() {
-        RaidConfig config = configuration();
+        return values(configuration());
+    }
+
+    private static KeeperValues values(RaidConfig config) {
         Map<String, List<Double>> weights = new LinkedHashMap<>();
         config.dimension_tier_weights.forEach((id, list) -> weights.put(id,
                 list == null ? null : Arrays.stream(list).boxed().toList()));
@@ -92,6 +98,14 @@ public final class KeeperService {
 
     public static String revision() throws IOException {
         return digest(read() + "\n--active-controls--\n" + values().toJson());
+    }
+
+    /** Reject malformed revisions before reading or parsing the native configuration. */
+    public static String validateRevision(String revision) {
+        if (revision == null || !REVISION.matcher(revision).matches()) {
+            throw new IllegalArgumentException("A current 64-character SHA-256 settings revision is required. Reload before saving.");
+        }
+        return revision;
     }
 
     private static String digest(String input) {
@@ -116,7 +130,8 @@ public final class KeeperService {
     public static synchronized void apply(MinecraftServer server, KeeperValues next, String expectedRevision)
             throws IOException {
         requireServerThread(server);
-        if (expectedRevision == null || !expectedRevision.equals(revision())) {
+        validateRevision(expectedRevision);
+        if (!expectedRevision.equals(revision())) {
             throw new IllegalArgumentException("Settings changed since you opened them. Reload before saving.");
         }
         validateWorldPolicies(server, next);
@@ -126,6 +141,8 @@ public final class KeeperService {
         }
         String after = Json5Patcher.patch(before, next);
         if (!parseNative(after).equals(next)) throw new IOException("Settings validation failed; nothing was changed.");
+        // Finish serialization, native validation and holder lookup before touching the file.
+        PreparedConfig prepared = prepare(next);
         if (!expectedRevision.equals(revision())) throw new IOException("The config changed during this save. Reload and retry.");
 
         Path path = configPath();
@@ -148,7 +165,7 @@ public final class KeeperService {
                 throw new IOException("Could not verify the saved config; runtime values were not changed.");
             }
         } finally { Files.deleteIfExists(pending); }
-        publish(next);
+        publish(prepared);
         RaidKeeper.LOG.info("Saved Raid Den Keeper controls. Previous config retained as {}.", backup.getFileName());
     }
 
@@ -159,22 +176,38 @@ public final class KeeperService {
         KeeperValues next = parseNative(text);
         Json5Patcher.patch(text, next); // Also reject duplicate controlled keys or malformed field structure.
         validateWorldPolicies(server, next);
-        publish(next);
+        publish(prepare(next));
         RaidKeeper.LOG.info("Reloaded the four Raid Den Keeper controls from the existing native file.");
     }
 
-    private static void publish(KeeperValues next) {
-        RaidConfig copy = GSON.fromJson(GSON.toJson(configuration()), RaidConfig.class);
-        copy.enable_spawning = next.enableSpawning();
-        copy.can_break = next.canBreak();
-        copy.dimension_spawn_rate = Map.copyOf(next.spawnRates());
-        Map<String, double[]> weights = new LinkedHashMap<>();
-        next.tierWeights().forEach((id, list) -> weights.put(id, list.stream().mapToDouble(Double::doubleValue).toArray()));
-        copy.dimension_tier_weights = Map.copyOf(weights);
-        AutoConfig.getConfigHolder(RaidConfig.class).setConfig(copy);
-        CobblemonRaidDens.CONFIG = copy;
-        active = copy;
+    private static PreparedConfig prepare(KeeperValues next) throws IOException {
+        try {
+            RaidConfig copy = GSON.fromJson(GSON.toJson(configuration()), RaidConfig.class);
+            copy.enable_spawning = next.enableSpawning();
+            copy.can_break = next.canBreak();
+            copy.dimension_spawn_rate = Map.copyOf(next.spawnRates());
+            Map<String, double[]> weights = new LinkedHashMap<>();
+            next.tierWeights().forEach((id, list) -> weights.put(id,
+                    list.stream().mapToDouble(Double::doubleValue).toArray()));
+            copy.dimension_tier_weights = Map.copyOf(weights);
+            copy.validatePostLoad();
+            if (!values(copy).equals(next)) throw new IllegalArgumentException("Prepared controls did not match the edit.");
+            ConfigHolder<RaidConfig> holder = AutoConfig.getConfigHolder(RaidConfig.class);
+            if (holder == null) throw new IllegalStateException("The native Raid Dens configuration holder is unavailable.");
+            return new PreparedConfig(copy, holder);
+        } catch (Exception failure) {
+            throw new IOException("Could not prepare raid settings; nothing was changed: " + failure.getMessage(), failure);
+        }
     }
+
+    /** The pinned upstream holder's setConfig is a plain assignment; preparation already completed. */
+    private static void publish(PreparedConfig prepared) {
+        prepared.holder().setConfig(prepared.config());
+        CobblemonRaidDens.CONFIG = prepared.config();
+        active = prepared.config();
+    }
+
+    private record PreparedConfig(RaidConfig config, ConfigHolder<RaidConfig> holder) {}
 
     private static void requireServerThread(MinecraftServer server) {
         if (!server.isSameThread()) throw new IllegalStateException("Settings must be changed on the server thread.");

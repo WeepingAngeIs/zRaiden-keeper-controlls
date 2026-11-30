@@ -8,10 +8,20 @@ version = "1.0.0-test"
 displayName = "Raid Den Keeper Hosted Verification"
 description = "Isolated GameTests for disposable hosted servers; excluded from the production addon JAR."
 
+[[mixins]]
+config = "raidkeeper-tests.mixins.json"
+
 [[dependencies.raidkeeper_tests]]
 modId = "raidkeeper"
 type = "required"
 versionRange = "[0,)"
+ordering = "AFTER"
+side = "SERVER"
+
+[[dependencies.raidkeeper_tests]]
+modId = "carryon"
+type = "required"
+versionRange = "[2.2.6]"
 ordering = "AFTER"
 side = "SERVER"
 

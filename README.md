@@ -26,9 +26,20 @@ The JAR and source include exact raid-config files from the supplied **Cobblemon
 
 The supplied 1.0.14 was reported accepted by CurseForge, whereas 1.0.15 was supplied with a rejection report. These are precise archived sources; neither establishes the current live server's bytes. See [source provenance](docs/preset-provenance.json). Current runtime values always take priority.
 
+| Archived control | Exact value in both supplied archives |
+| --- | --- |
+| `enable_spawning` | `true` |
+| `dimension_spawn_rate` | `{ "minecraft:overworld": 256 }` |
+| `dimension_tier_weights` | `{ "minecraft:overworld": [9, 15, 25, 25, 20, 5, 1] }` |
+| `can_break` | `true` |
+
+The rate is Raid Dens' native 1-in-X feature-attempt setting, not a promise of one den per X chunks. Both archives omit End, Aether and Eternal Starlight from the rate map, so those worlds are disabled by that exact archived policy. The editor can explicitly enable their existing upstream feature when the dimension is installed and compatible; it never enables them implicitly.
+
 ## Packaging
 
 Unyielding's existing Configtopia editor accepts NeoForge `ModConfigSpec` scalar settings. Raid Dens uses Cloth AutoConfig/Jankson JSON5 and compound dimension maps, so a config-only preset cannot provide this screen and protection layer. This separate addon is the smallest packaging supported by the audited hooks. It does not replace Cobblemon Raid Dens or justify removing that JAR. A future approved integration into Unyielding could remove this addon JAR; no such merge is part of this work.
+
+See the [upstream and integration audit](docs/upstream-audit.md) and [exact dependency provenance](docs/dependency-provenance.json). The optional-dimension verification uses the supplied Aether 1.5.10 and Eternal Starlight 0.9.1 files; neither is a required dependency of this addon.
 
 ## Protection integration
 

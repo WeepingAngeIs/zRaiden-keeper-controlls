@@ -1,0 +1,16 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="raidkeeper_visualtest"
+version="1.0.0"
+displayName="Raid Keeper Hosted Visual Fixtures"
+description='''Development-only disconnected layout captures. Synthetic settings are not a pack preset or a server integration test.'''
+
+[[dependencies.raidkeeper_visualtest]]
+modId="raidkeeper"
+type="required"
+versionRange="[0,)"
+ordering="AFTER"
+side="CLIENT"

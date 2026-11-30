@@ -19,6 +19,7 @@ import com.necro.raid.dens.common.raids.helpers.RaidJoinHelper;
 import com.necro.raid.dens.common.raids.helpers.RaidRegionHelper;
 import com.necro.raid.dens.common.registry.CustomRaidRegistries;
 import dev.anya.raidkeeper.config.KeeperValues;
+import dev.anya.raidkeeper.config.Json5Patcher;
 import dev.anya.raidkeeper.server.KeeperProtection;
 import dev.anya.raidkeeper.server.KeeperService;
 import net.minecraft.core.BlockPos;
@@ -27,14 +28,18 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -43,11 +48,15 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -55,6 +64,9 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tschipp.carryon.common.carry.CarryOnData;
+import tschipp.carryon.common.carry.CarryOnDataManager;
+import tschipp.carryon.common.carry.PickupHandler;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -81,10 +93,11 @@ public final class KeeperGameTests {
     private static final String OVERWORLD = "minecraft:overworld";
     private static final String END = "minecraft:the_end";
     private static final String ABSENT = "raidkeeper_tests:absent_dimension";
+    private static final String NOISE_PROBE = "raidkeeper_tests:noise_probe";
     private static final Path RESULT = Path.of("raidkeeper-gametest-results.json");
     private static final Path MARKER = Path.of("raidkeeper-gametest-persistence.json");
 
-    @GameTest(template = "empty", timeoutTicks = 1800, batch = "raidkeeper_serial")
+    @GameTest(template = "empty", timeoutTicks = 3600, batch = "raidkeeper_serial")
     public static void existingRaidDensIntegration(GameTestHelper helper) {
         new Scenario(helper).start();
     }
@@ -97,6 +110,7 @@ public final class KeeperGameTests {
         private final String phase = System.getProperty("raidkeeper.gametest.phase", "full");
         private final JsonArray evidence = new JsonArray();
         private final List<Fixture> fixtures = new ArrayList<>();
+        private final List<DecorationJob> decorationJobs = new ArrayList<>();
         private KeeperValues original;
         private FakePlayer player;
         private RaidCrystalBlockEntity hostCrystal;
@@ -106,6 +120,8 @@ public final class KeeperGameTests {
         private int polls;
         private boolean finished;
         private boolean leavePersistence;
+        private int decorationJobIndex;
+        private DecorationRun decoration;
 
         private Scenario(GameTestHelper helper) {
             this.helper = helper;
@@ -129,17 +145,17 @@ public final class KeeperGameTests {
                 player.setGameMode(GameType.SURVIVAL);
                 player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.NETHERITE_PICKAXE));
                 check(!KeeperService.authorized(player), "An ordinary player must not be authorized to edit server settings");
-                server.getPlayerList().op(player.getGameProfile());
+                opFixture();
                 try {
                     check(KeeperService.authorized(player), "The disposable OP player must be authorized to edit settings");
                 } finally {
                     server.getPlayerList().deop(player.getGameProfile());
                 }
-                pass("permissions", "Ordinary player denied and OP authorized by the production server permission check; packets are not simulated here.");
+                pass("permissions", "Ordinary player denied and a player with an explicit level-2 server op-list entry authorized by the production permission check. GameTestServer's default operator level is not used; packets are not simulated here.");
                 generationAndWeights();
                 configReloadAndRevision();
                 protectionAndClaims();
-                startRaid();
+                startChunkDecoration();
             } catch (Throwable failure) {
                 fail(failure);
             }
@@ -232,6 +248,143 @@ public final class KeeperGameTests {
                 KeeperService.reload(server);
             }
             pass("reload_and_stale_revision", "Saved settings survived production reload; malformed native JSON5 and stale edits were rejected without replacing effective values.");
+
+            String originalText = Files.readString(nativeFile, StandardCharsets.UTF_8);
+            KeeperValues external = new KeeperValues(before.enableSpawning(), before.canBreak(),
+                    Map.of(OVERWORLD, 37, END, 0), before.tierWeights());
+            String editedText = Json5Patcher.patch(originalText, external);
+            try {
+                Files.writeString(nativeFile, editedText, StandardCharsets.UTF_8);
+                // Open the snapshot after the external write: a fresh revision alone must not bless a
+                // file whose controlled settings have not yet been explicitly loaded into the server.
+                JsonObject snapshot = KeeperService.snapshot(server, "External edit conflict probe", false);
+                boolean rejected = false;
+                try { KeeperService.apply(server, before, snapshot.get("revision").getAsString()); }
+                catch (IOException | IllegalArgumentException expected) { rejected = true; }
+                check(rejected, "A valid external controlled edit was silently overwritten by a newly opened snapshot");
+                check(Files.readString(nativeFile, StandardCharsets.UTF_8).equals(editedText),
+                        "Rejected save changed the externally edited file bytes");
+                check(before.equals(KeeperService.values()), "Rejected save changed the still-active settings");
+                KeeperService.reload(server);
+                check(external.equals(KeeperService.values()), "Explicit reload did not adopt the valid external edit");
+                check(Files.readString(nativeFile, StandardCharsets.UTF_8).equals(editedText),
+                        "Explicit reload rewrote the externally edited file");
+            } finally {
+                Files.writeString(nativeFile, originalText, StandardCharsets.UTF_8);
+                KeeperService.reload(server);
+            }
+            pass("external_controlled_edit_conflict", "A valid native file edit made before opening a new snapshot was preserved byte-for-byte when save was rejected; only explicit reload adopted it.");
+        }
+
+        private void startChunkDecoration() throws IOException {
+            ServerLevel probe = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(NOISE_PROBE)));
+            check(probe != null, "The test-only Overworld-noise dimension was not loaded");
+            check(probe.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator,
+                    "The test probe must use the actual vanilla noise generator");
+            check(end.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator,
+                    "The real End must retain its native noise generator");
+            addDecorationJobs(probe, "Vanilla Overworld noise and biomes in the test-only noise_probe dimension; not minecraft:overworld.");
+            addDecorationJobs(end, "The actual minecraft:the_end dimension and its native noise generator.");
+            addOptionalDecorationJobs("aether:the_aether");
+            addOptionalDecorationJobs("eternal_starlight:starlight");
+            nextDecorationJob();
+        }
+
+        private void addOptionalDecorationJobs(String dimension) {
+            ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(dimension)));
+            if (level == null) {
+                check(!Boolean.getBoolean("raidkeeper.gametest.requireOptionalDimensions"),
+                        "The optional-world hosted run requires the actual dimension " + dimension);
+                check(!ModList.get().isLoaded(ResourceLocation.parse(dimension).getNamespace()),
+                        "The optional mod is installed but its expected real dimension is missing: " + dimension);
+                record("optional_world_" + dimension, "skipped", "The actual optional dimension is absent; its generator was not tested.");
+            } else {
+                addDecorationJobs(level, "The actual installed optional dimension " + dimension + " and its existing generator.");
+            }
+        }
+
+        private void addDecorationJobs(ServerLevel level, String scope) {
+            check(KeeperService.compatibleBiomes(level) > 0,
+                    "No native Raid Dens feature is attached to the fixture dimension's possible biomes: " + level.dimension().location());
+            decorationJobs.add(new DecorationJob(level, true, 1, 64, "enabled", scope));
+            decorationJobs.add(new DecorationJob(level, true, 0, 16, "excluded", scope));
+            decorationJobs.add(new DecorationJob(level, false, 1, 16, "global_off", scope));
+        }
+
+        private void nextDecorationJob() throws IOException {
+            if (decorationJobIndex == decorationJobs.size()) {
+                startRaid();
+                return;
+            }
+            DecorationJob job = decorationJobs.get(decorationJobIndex);
+            set(job.spawning(), true, Map.of(job.level().dimension().location().toString(), job.rate()));
+            int base = findFreshRegion(job.level(), 16384 + 256 * decorationJobIndex);
+            decoration = new DecorationRun(job, base + 8, base + 8);
+            decorationJobIndex++;
+            helper.runAfterDelay(1, this::generateNextChunk);
+        }
+
+        /** Require an absent region file plus unloaded chunks before requesting any generation. */
+        private int findFreshRegion(ServerLevel level, int candidate) {
+            Path world = server.getWorldPath(LevelResource.ROOT);
+            ResourceLocation dimension = level.dimension().location();
+            Path folder;
+            if (level.dimension().equals(Level.OVERWORLD)) folder = world;
+            else if (level.dimension().equals(Level.NETHER)) folder = world.resolve("DIM-1");
+            else if (level.dimension().equals(Level.END)) folder = world.resolve("DIM1");
+            else folder = world.resolve("dimensions").resolve(dimension.getNamespace()).resolve(dimension.getPath());
+            for (int attempt = 0; attempt < 32; attempt++, candidate += 128) {
+                Path region = folder.resolve("region").resolve("r." + (candidate >> 5) + "." + (candidate >> 5) + ".mca");
+                if (Files.exists(region)) continue;
+                boolean loaded = false;
+                // The 8x8 target and its neighboring generation dependency halo lie inside this region.
+                for (int x = candidate; x < candidate + 24 && !loaded; x++) {
+                    for (int z = candidate; z < candidate + 24; z++) {
+                        if (level.getChunkSource().getChunkNow(x, z) != null) { loaded = true; break; }
+                    }
+                }
+                if (!loaded) return candidate;
+            }
+            throw new GameTestAssertException("Could not find a previously absent region for " + dimension);
+        }
+
+        private void generateNextChunk() {
+            if (finished) return;
+            try {
+                DecorationJob job = decoration.job;
+                int x = decoration.baseX + decoration.chunks % 8;
+                int z = decoration.baseZ + decoration.chunks / 8;
+                // This requests a real FULL chunk through ServerChunkCache/ChunkMap. There is no
+                // call to Feature.place or PlacedFeature.place in this generation verification.
+                var chunk = job.level().getChunk(x, z);
+                for (BlockPos pos : chunk.getBlockEntitiesPos()) {
+                    if (chunk.getBlockState(pos).getBlock() instanceof RaidCrystalBlock) {
+                        check(chunk.getBlockEntity(pos) instanceof RaidCrystalBlockEntity,
+                                "A naturally generated crystal did not have its native block entity");
+                        decoration.crystals++;
+                    }
+                }
+                decoration.chunks++;
+                boolean enabled = job.spawning() && job.rate() > 0;
+                if (!enabled) check(decoration.crystals == 0, "Natural dens generated in a fresh " + job.mode()
+                        + " zone for " + job.level().dimension().location());
+                if ((enabled && decoration.crystals > 0) || decoration.chunks == job.limit()) {
+                    check(!enabled || decoration.crystals > 0, "No native den generated within " + job.limit()
+                            + " fresh chunks with rate 1 in " + job.level().dimension().location());
+                    pass("fresh_chunks_" + job.level().dimension().location() + "_" + job.mode(),
+                            job.scope() + " Previously absent region; requested FULL chunks=" + decoration.chunks
+                                    + ", actual native crystal block entities=" + decoration.crystals
+                                    + ", spawning=" + job.spawning() + ", rate=" + job.rate()
+                                    + ", first chunk=" + decoration.baseX + "," + decoration.baseZ
+                                    + ". Includes natural biome decoration and upstream placement modifiers.");
+                    decoration = null;
+                    nextDecorationJob();
+                } else {
+                    helper.runAfterDelay(1, this::generateNextChunk);
+                }
+            } catch (Throwable failure) {
+                fail(failure);
+            }
         }
 
         private void protectionAndClaims() throws IOException {
@@ -241,7 +394,7 @@ public final class KeeperGameTests {
             check(KeeperProtection.isProtected(overworld, locked.pos(), overworld.getBlockState(locked.pos())), "Unbreakable setting did not protect the crystal");
             check(!player.gameMode.destroyBlock(locked.pos()), "ServerPlayerGameMode accepted protected crystal breaking");
             check(overworld.getBlockEntity(locked.pos()) == beforeEntity, "Failed break altered the crystal block entity");
-            server.getPlayerList().op(player.getGameProfile());
+            opFixture();
             player.setGameMode(GameType.CREATIVE);
             try {
                 check(!player.gameMode.destroyBlock(locked.pos()), "A creative operator bypassed protected crystal breaking");
@@ -249,13 +402,22 @@ public final class KeeperGameTests {
                 player.setGameMode(GameType.SURVIVAL);
                 server.getPlayerList().deop(player.getGameProfile());
             }
+            AABB dropArea = new AABB(locked.pos()).inflate(2);
+            int dropsBefore = overworld.getEntitiesOfClass(ItemEntity.class, dropArea).stream()
+                    .mapToInt(item -> item.getItem().getCount()).sum();
+            check(!overworld.destroyBlock(locked.pos(), true, player, 512),
+                    "The direct world destruction path accepted a protected crystal");
+            int dropsAfter = overworld.getEntitiesOfClass(ItemEntity.class, dropArea).stream()
+                    .mapToInt(item -> item.getItem().getCount()).sum();
+            check(dropsAfter == dropsBefore, "Rejected world destruction emitted duplicate crystal drops");
             overworld.removeBlockEntity(locked.pos());
             check(overworld.getBlockEntity(locked.pos()) == beforeEntity, "Carry-style preliminary block entity removal bypassed protection");
             overworld.removeBlock(locked.pos(), false);
             check(overworld.getBlockState(locked.pos()).getBlock() instanceof RaidCrystalBlock, "Carry-style removeBlock bypassed protection");
             overworld.getChunkAt(locked.pos()).setBlockState(locked.pos(), Blocks.AIR.defaultBlockState(), false);
             check(overworld.getBlockState(locked.pos()).getBlock() instanceof RaidCrystalBlock, "Direct LevelChunk replacement bypassed protection");
-            pass("protected_break_and_relocation", "Actual server destroyBlock (including creative operator), Level.removeBlockEntity, Level.removeBlock and LevelChunk.setBlockState paths preserved the same crystal entity. This is a removal-path fixture, not a Carry On UI test.");
+            pass("protected_break_and_relocation", "Actual player destruction (including creative operator), Level.destroyBlock with drops, Level.removeBlockEntity, Level.removeBlock and LevelChunk.setBlockState preserved the same crystal entity without duplicate drops. This is a removal-path fixture, not a Carry On UI test.");
+            carryOnPickup(locked);
 
             set(true, true, Map.of(OVERWORLD, 1, END, 1));
             check(!KeeperProtection.isProtected(overworld, locked.pos(), overworld.getBlockState(locked.pos())), "Idle ordinary crystal did not become breakable");
@@ -280,6 +442,80 @@ public final class KeeperGameTests {
             check(!player.gameMode.destroyBlock(adventure.pos()), "Adventure crystal broke while ordinary crystals were enabled");
             check(overworld.getBlockState(adventure.pos()).getBlock() instanceof RaidCrystalBlock, "Adventure crystal disappeared");
             pass("adventure_protection", "Actual server destruction was rejected for an adventure-marked crystal while ordinary breaking was enabled.");
+        }
+
+        private void carryOnPickup(Fixture protectedCrystal) throws IOException {
+            check(ModList.get().isLoaded("carryon"), "The exact pinned Carry On dependency must be loaded for this integration test");
+            KeeperValues previous = KeeperService.values();
+            CarryOnData previousCarry = CarryOnDataManager.getCarryData(player).clone();
+            ItemStack mainHand = player.getMainHandItem().copy();
+            ItemStack offHand = player.getOffhandItem().copy();
+            Vec3 previousPosition = player.position();
+            BlockPos chest = testPos(9);
+            BlockEntity originalEntity = overworld.getBlockEntity(protectedCrystal.pos());
+            AABB drops = new AABB(protectedCrystal.pos()).inflate(2);
+            int originalDrops = overworld.getEntitiesOfClass(ItemEntity.class, drops).stream()
+                    .mapToInt(item -> item.getItem().getCount()).sum();
+            try {
+                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                player.setPos(Vec3.atCenterOf(protectedCrystal.pos()).add(0, 0, 1));
+                prepareCarryData();
+                check(PickupHandler.canCarryGeneral(player), "The Carry On fixture does not satisfy its ordinary hand/key/tick conditions");
+                CarryPickupObservation.begin(player, protectedCrystal.pos());
+                check(!PickupHandler.tryPickUpBlock(player, protectedCrystal.pos(), overworld, null),
+                        "Carry On accepted a protected crystal pickup");
+                check(CarryPickupObservation.entries() == 0,
+                        "Protected pickup reached Carry On's original body instead of Keeper's HEAD guard returning first");
+                check(!CarryOnDataManager.getCarryData(player).isCarrying(), "Rejected pickup created a carried clone");
+                check(overworld.getBlockEntity(protectedCrystal.pos()) == originalEntity,
+                        "Rejected Carry On pickup replaced or removed the source entity");
+                check(overworld.getEntitiesOfClass(ItemEntity.class, drops).stream().mapToInt(item -> item.getItem().getCount()).sum() == originalDrops,
+                        "Rejected Carry On pickup created dropped items");
+
+                set(true, true, Map.of(OVERWORLD, 1, END, 1));
+                check(!KeeperProtection.isProtected(overworld, protectedCrystal.pos(), overworld.getBlockState(protectedCrystal.pos())),
+                        "The unprotected Carry On control is still protected by Keeper");
+                prepareCarryData();
+                CarryPickupObservation.begin(player, protectedCrystal.pos());
+                check(!PickupHandler.tryPickUpBlock(player, protectedCrystal.pos(), overworld, null),
+                        "The native relocation exclusion unexpectedly allowed the crystal");
+                check(CarryPickupObservation.entries() == 1,
+                        "The unprotected crystal did not reach the same instrumented original Carry On body");
+                check(!CarryOnDataManager.getCarryData(player).isCarrying() && overworld.getBlockEntity(protectedCrystal.pos()) == originalEntity,
+                        "The native exclusion control altered carried data or the source crystal");
+
+                overworld.setBlock(chest.below(), Blocks.STONE.defaultBlockState(), 3);
+                check(overworld.isEmptyBlock(chest), "The ordinary Carry On control target must start empty");
+                check(overworld.setBlock(chest, Blocks.CHEST.defaultBlockState(), 3), "Could not place the ordinary chest control");
+                player.setPos(Vec3.atCenterOf(chest).add(0, 0, 1));
+                prepareCarryData();
+                CarryPickupObservation.begin(player, chest);
+                check(PickupHandler.tryPickUpBlock(player, chest, overworld, null),
+                        "Carry On's ordinary chest pickup control failed");
+                check(CarryPickupObservation.entries() == 1, "The successful ordinary pickup did not reach the observation point");
+                CarryOnData pickedUp = CarryOnDataManager.getCarryData(player);
+                check(pickedUp.isCarrying() && pickedUp.getBlock().is(Blocks.CHEST) && overworld.isEmptyBlock(chest),
+                        "Ordinary Carry On pickup failed to carry one chest and remove its source");
+                pass("actual_carry_on_head_guard", "Invoked the real pinned PickupHandler with valid empty-hand/key/tick conditions. Protected crystal returned before an observation point at the first original instruction, with no carried clone, source change or extra drops. The same unprotected crystal reached the original body and respected its native exclusion; a chest control was actually picked up. This is server-handler verification, not a client keybind/UI test.");
+            } finally {
+                CarryPickupObservation.end();
+                CarryOnDataManager.setCarryData(player, previousCarry);
+                player.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
+                player.setItemInHand(InteractionHand.MAIN_HAND, mainHand);
+                player.setItemInHand(InteractionHand.OFF_HAND, offHand);
+                player.setPos(previousPosition);
+                overworld.removeBlock(chest, false);
+                KeeperService.apply(server, previous, KeeperService.revision());
+            }
+        }
+
+        private void prepareCarryData() {
+            CarryOnData data = new CarryOnData(new CompoundTag());
+            data.setKeyPressed(true);
+            CarryOnDataManager.setCarryData(player, data);
+            // The setter records the current tick; model a key press from the preceding tick.
+            CarryOnDataManager.getCarryData(player).setTick(player.tickCount - 1);
         }
 
         private void startRaid() throws IOException {
@@ -342,7 +578,7 @@ public final class KeeperGameTests {
             BlockEntity beforeEntity = raidLevel.getBlockEntity(raidHome);
             check(raidLevel.getBlockState(raidHome).getBlock() instanceof RaidHomeBlock && beforeEntity != null,
                     "The real upstream raid did not place its home block and entity");
-            server.getPlayerList().op(player.getGameProfile());
+            opFixture();
             player.setGameMode(GameType.CREATIVE);
             try {
                 check(!player.gameMode.destroyBlock(raidHome), "A creative operator destroyed the real raid home block");
@@ -383,6 +619,12 @@ public final class KeeperGameTests {
                     "Native upstream config did not receive effective booleans");
         }
 
+        private void opFixture() {
+            // GameTestServer may report a zero default op level. Use its actual op list with an explicit
+            // level instead of overriding ServerPlayer.hasPermissions or weakening production checks.
+            server.getPlayerList().getOps().add(new ServerOpListEntry(player.getGameProfile(), 2, false));
+        }
+
         private BlockPos testPos(int index) {
             return helper.absolutePos(new BlockPos(2 + index * 3, 2, 2));
         }
@@ -397,14 +639,13 @@ public final class KeeperGameTests {
             JsonObject marker = JsonParser.parseString(Files.readString(MARKER)).getAsJsonObject();
             KeeperValues expected = KeeperValues.fromJson(marker.getAsJsonObject("expected"));
             KeeperValues restore = KeeperValues.fromJson(marker.getAsJsonObject("original"));
+            original = restore;
             check(expected.equals(KeeperService.values()), "New JVM did not load the persisted native settings");
             check(!CobblemonRaidDens.CONFIG.enable_spawning && !CobblemonRaidDens.CONFIG.can_break,
                     "New JVM native config ignored persisted booleans");
             check(CobblemonRaidDens.CONFIG.dimension_spawn_rate.get(OVERWORLD) == 17,
                     "New JVM native config ignored persisted custom rate");
-            original = restore;
             pass("separate_jvm_persistence", "A new JVM loaded the exact sentinel values saved by the previous successful GameTest process.");
-            Files.delete(MARKER);
         }
 
         private void complete() {
@@ -422,6 +663,7 @@ public final class KeeperGameTests {
                     pass("persistence_written", "Sentinel settings saved for the next separate-JVM persist-read phase; restart verification is still pending.");
                 } else {
                     restoreSettings();
+                    if (phase.equals("persist-read")) Files.delete(MARKER);
                 }
                 writeReport("passed", null);
                 finished = true;
@@ -469,20 +711,28 @@ public final class KeeperGameTests {
         }
 
         private void pass(String check, String scope) {
+            record(check, "passed", scope);
+        }
+
+        private void record(String check, String status, String scope) {
             JsonObject item = new JsonObject();
             item.addProperty("check", check);
-            item.addProperty("status", "passed");
+            item.addProperty("status", status);
             item.addProperty("scope", scope);
             evidence.add(item);
-            LOG.info("RAIDKEEPER_TEST_PASS {} — {}", check, scope);
+            LOG.info("RAIDKEEPER_TEST_{} {} — {}", status.toUpperCase(java.util.Locale.ROOT), check, scope);
         }
 
         private void fail(Throwable failure) {
             if (finished) throw new GameTestAssertException("Raid Keeper integration failed: " + failure);
             finished = true;
+            leavePersistence = false;
             LOG.error("RAIDKEEPER_TEST_FAIL", failure);
             try { cleanupWorld(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
             try { restoreSettings(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            if (phase.equals("persist-write")) {
+                try { Files.deleteIfExists(MARKER); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            }
             try { writeReport("failed", failure.toString()); }
             catch (IOException reporting) { LOG.error("Could not write the GameTest evidence file", reporting); }
             throw new GameTestAssertException("Raid Keeper integration failed: " + failure);
@@ -497,9 +747,9 @@ public final class KeeperGameTests {
             report.add("checks", evidence);
             if (error != null) report.addProperty("error", error);
             JsonArray limits = new JsonArray();
-            limits.add("Feature checks invoke the registered configured feature directly on real levels, not full new-chunk decoration.");
-            limits.add("Claim and relocation checks exercise actual event/removal paths with fixtures, not installed third-party claim or Carry On mods.");
-            limits.add("Aether and Eternal Starlight are not installed by this suite; absent optional dimensions are tested.");
+            limits.add("Direct configured-feature checks are distinct from the fresh-chunk checks. Natural Overworld-biome decoration runs in the test-only noise_probe dimension; GameTestServer's actual minecraft:overworld is flat.");
+            limits.add("Claims use a separate event listener fixture, not an installed claim mod. Carry On is invoked through its real server handler with a test-only observation point; client keybind/UI behavior is not tested.");
+            limits.add("Aether and Eternal Starlight generation is tested only when their actual dimensions are loaded; absent dimensions have explicit skipped records.");
             limits.add("The real raid smoke check covers host/session/boss/teleport, not turn-based battle completion or rewards.");
             report.add("limitations", limits);
             Files.writeString(RESULT, new GsonBuilder().setPrettyPrinting().create().toJson(report));
@@ -527,6 +777,22 @@ public final class KeeperGameTests {
     }
 
     private record Fixture(ServerLevel level, BlockPos pos) {}
+
+    private record DecorationJob(ServerLevel level, boolean spawning, int rate, int limit, String mode, String scope) {}
+
+    private static final class DecorationRun {
+        private final DecorationJob job;
+        private final int baseX;
+        private final int baseZ;
+        private int chunks;
+        private int crystals;
+
+        private DecorationRun(DecorationJob job, int baseX, int baseZ) {
+            this.job = job;
+            this.baseX = baseX;
+            this.baseZ = baseZ;
+        }
+    }
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new GameTestAssertException(message);

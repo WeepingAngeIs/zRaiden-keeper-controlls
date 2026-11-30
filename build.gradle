@@ -18,33 +18,52 @@ sourceSets {
         compileClasspath += sourceSets.main.output
         runtimeClasspath += sourceSets.main.output
     }
+    visualtest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
 }
 configurations {
     gametestImplementation.extendsFrom implementation
     gametestRuntimeOnly.extendsFrom runtimeOnly
+    visualtestImplementation.extendsFrom implementation
+    visualtestRuntimeOnly.extendsFrom runtimeOnly
 }
 
 neoForge {
     version = '21.1.249'
     addModdingDependenciesTo(sourceSets.gametest)
+    addModdingDependenciesTo(sourceSets.visualtest)
+    mods {
+        raidkeeper { sourceSet sourceSets.main }
+        raidkeeper_tests { sourceSet sourceSets.gametest }
+        raidkeeper_visualtest { sourceSet sourceSets.visualtest }
+    }
     runs {
         gameTestServer {
             type = 'gameTestServer'
             sourceSet = sourceSets.gametest
+            loadedMods = [mods.raidkeeper, mods.raidkeeper_tests]
             gameDirectory = file('run-gametest')
             systemProperty 'neoforge.enabledGameTestNamespaces', 'raidkeeper_tests'
             systemProperty 'raidkeeper.gametest.phase', providers.gradleProperty('keeperTestPhase').getOrElse('full')
+            systemProperty 'raidkeeper.gametest.requireOptionalDimensions', providers.gradleProperty('keeperOptionalDimensions').getOrElse('false')
             jvmArgument '-Xmx4G'
         }
         client {
             client()
+            loadedMods = [mods.raidkeeper]
             gameDirectory = file('run-client')
             jvmArgument '-Xmx4G'
         }
-    }
-    mods {
-        raidkeeper { sourceSet sourceSets.main }
-        raidkeeper_tests { sourceSet sourceSets.gametest }
+        visualClient {
+            client()
+            sourceSet = sourceSets.visualtest
+            loadedMods = [mods.raidkeeper, mods.raidkeeper_visualtest]
+            gameDirectory = file('run-visualtest')
+            systemProperty 'raidkeeper.visualtest', 'true'
+            jvmArgument '-Xmx4G'
+        }
     }
 }
 
@@ -58,7 +77,15 @@ dependencies {
     runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9807398'
     runtimeOnly 'curse.maven:architectury-419699:8492726'
     runtimeOnly 'curse.maven:carry-on-274259:8512888'
+    // Separate hosted matrix member: absent by default, exact supplied pack files when requested.
+    if (providers.gradleProperty('keeperOptionalDimensions').getOrElse('false').toBoolean()) {
+        runtimeOnly 'curse.maven:aether-255308:7043502'
+        runtimeOnly 'curse.maven:eternal-starlight-1080592:8931080'
+        runtimeOnly 'curse.maven:accessories-938917:7583320'
+        runtimeOnly 'curse.maven:owo-lib-532610:6785734'
+    }
     gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
+    gametestCompileOnly 'curse.maven:carry-on-274259:8512888'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
