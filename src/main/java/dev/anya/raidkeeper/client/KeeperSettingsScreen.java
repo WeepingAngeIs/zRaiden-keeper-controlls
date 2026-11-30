@@ -33,7 +33,9 @@ public final class KeeperSettingsScreen extends Screen {
     private static final int MUTED = 0xFFACB7CF;
     private static final int ACCENT = 0xFFD6C2FF;
     private static final int BAD = 0xFFFFB5B5;
-    private static final int CONTENT_HEIGHT = 307;
+    // The final note ends at 300; four pixels of padding keep the tier mode
+    // button fully inside the viewport at the compact layout's bottom scroll.
+    private static final int CONTENT_HEIGHT = 304;
     private static final String GENERATION_HELP = "Generation changes apply to future native generation. Existing dens are not removed or moved.";
     private static final String WEIGHTS_HELP = "Native tier selection also runs when an existing den resets. Tier changes can therefore affect future raids at an existing den.";
     private static final String BREAK_HELP = "Controls ordinary raid dens only. Claims and special dungeon protections still apply. Protection turns on immediately. Enabling breaking can need a full client and server restart when native hardness was initialized as unbreakable.";
@@ -62,6 +64,7 @@ public final class KeeperSettingsScreen extends Screen {
     private double scroll;
     private Button saveButton;
     private Button reloadButton;
+    private Label hoveredLabel;
 
     public KeeperSettingsScreen(JsonObject snapshot, Screen parent) {
         super(Component.literal("Raid Den Keeper Controls"));
@@ -319,8 +322,11 @@ public final class KeeperSettingsScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderBackground(graphics, mouseX, mouseY, partialTick);
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // Screen.render in 1.21.1 calls renderBackground before rendering widgets.
+        // Draw the panel and text here, after vanilla's single background blur,
+        // so a later super.render call cannot blur already-drawn screen content.
+        super.renderBackground(graphics, mouseX, mouseY, partialTick);
         graphics.fill(left, 7, right, height - 6, PANEL);
         graphics.fill(left, 7, right, 8, EDGE);
         graphics.fill(left, 7, left + 1, height - 6, EDGE);
@@ -355,9 +361,17 @@ public final class KeeperSettingsScreen extends Screen {
         int statusY = height - 58;
         for (int i = 0; i < Math.min(2, lines.size()); i++)
             graphics.drawString(font, lines.get(i), left + 12, statusY + i * 10, error ? BAD : MUTED, false);
+        hoveredLabel = hovered;
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
+        Label hovered = hoveredLabel;
         if (hovered != null && !hovered.text.equals(font.plainSubstrByWidth(hovered.text, Math.max(1, hovered.maxWidth))))
             graphics.renderTooltip(font, Component.literal(hovered.text), mouseX, mouseY);
+        List<FormattedCharSequence> lines = font.split(Component.literal(status), contentWidth);
+        int statusY = height - 58;
         if (mouseY >= statusY && mouseY < statusY + 23 && mouseX >= left + 12 && mouseX < right - 12 && lines.size() > 2)
             graphics.renderTooltip(font, font.split(Component.literal(status), Math.min(360, width - 30)), mouseX, mouseY);
     }

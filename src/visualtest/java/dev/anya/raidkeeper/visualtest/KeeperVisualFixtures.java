@@ -79,17 +79,35 @@ public final class KeeperVisualFixtures {
                 }
                 case 1 -> {
                     if (++frames < 12 || minecraft.getOverlay() != null) return;
-                    minecraft.options.guiScale().set(scenario.requestedScale);
                     GLFW.glfwSetWindowSize(minecraft.getWindow().getWindow(), scenario.windowWidth, scenario.windowHeight);
                     GLFW.glfwSetCursorPos(minecraft.getWindow().getWindow(), 4, 4);
-                    minecraft.resizeDisplay();
                     advance(2);
                 }
                 case 2 -> {
                     frames++;
+                    // Window resizing is asynchronous. The guiScale option validates against
+                    // the current framebuffer, so setting 3 while the old 640x480 window is
+                    // still active can clamp the stored option to 2 permanently.
+                    if (minecraft.getWindow().getWidth() != scenario.windowWidth
+                            || minecraft.getWindow().getHeight() != scenario.windowHeight) {
+                        require(frames < 180, "Framebuffer did not resize: " + scenario.name + " " + observedViewport(minecraft));
+                        return;
+                    }
+                    if (frames < 12) return;
+                    minecraft.options.guiScale().set(scenario.requestedScale);
+                    minecraft.resizeDisplay();
+                    advance(6);
+                }
+                case 6 -> {
+                    frames++;
                     if (minecraft.getWindow().getGuiScaledWidth() != scenario.windowWidth / scenario.effectiveScale
-                            || minecraft.getWindow().getGuiScaledHeight() != scenario.windowHeight / scenario.effectiveScale) {
-                        require(frames < 180, "Requested viewport did not settle: " + scenario.name);
+                            || minecraft.getWindow().getGuiScaledHeight() != scenario.windowHeight / scenario.effectiveScale
+                            || minecraft.getWindow().getGuiScale() != scenario.effectiveScale) {
+                        require(frames < 180, "GUI scale did not settle: " + scenario.name + " " + observedViewport(minecraft));
+                        if (frames % 12 == 0) {
+                            minecraft.options.guiScale().set(scenario.requestedScale);
+                            minecraft.resizeDisplay();
+                        }
                         return;
                     }
                     if (frames < 12) return;
@@ -182,6 +200,10 @@ public final class KeeperVisualFixtures {
             require(rate.active == expectedEnabled, "Generation input does not match the fixture's enabled/disabled policy");
         }
         if (scenario.view == View.BOTTOM) {
+            Button tierMode = screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                    .filter(button -> button.getMessage().getString().equals("Native")
+                            || button.getMessage().getString().equals("Override")).findFirst().orElseThrow();
+            require(tierMode.visible && tierMode.active, "Native/Override control is clipped at the bottom scroll");
             for (int tier = 1; tier <= 7; tier++) {
                 String label = "Tier " + tier + " weight for " + scenario.dimension;
                 EditBox weight = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast)
@@ -268,6 +290,14 @@ public final class KeeperVisualFixtures {
         result.addProperty("stage", stage);
         result.addProperty("scenarioIndex", scenarioIndex);
         result.addProperty("failure", failure.toString());
+        result.add("observedViewport", observedViewport(minecraft));
+        if (scenarioIndex >= 0 && scenarioIndex < SCENARIOS.size()) {
+            Scenario scenario = SCENARIOS.get(scenarioIndex);
+            result.addProperty("requestedWindowWidth", scenario.windowWidth);
+            result.addProperty("requestedWindowHeight", scenario.windowHeight);
+            result.addProperty("requestedGuiScale", scenario.requestedScale);
+            result.addProperty("expectedEffectiveGuiScale", scenario.effectiveScale);
+        }
         stage = 99;
         System.err.println("RAIDKEEPER_VISUAL_FIXTURES_FAIL " + result);
         failure.printStackTrace();
@@ -287,6 +317,18 @@ public final class KeeperVisualFixtures {
         result.addProperty("scope", "Production screen layout only; not evidence of permissions, persistence, generation, protection or raid behavior.");
         result.add("scenarios", RESULTS);
         return result;
+    }
+
+    private static JsonObject observedViewport(Minecraft minecraft) {
+        JsonObject observed = new JsonObject();
+        observed.addProperty("framebufferWidth", minecraft.getWindow().getWidth());
+        observed.addProperty("framebufferHeight", minecraft.getWindow().getHeight());
+        observed.addProperty("guiWidth", minecraft.getWindow().getGuiScaledWidth());
+        observed.addProperty("guiHeight", minecraft.getWindow().getGuiScaledHeight());
+        observed.addProperty("effectiveGuiScale", minecraft.getWindow().getGuiScale());
+        observed.addProperty("configuredGuiScale", minecraft.options.guiScale().get());
+        observed.addProperty("screen", minecraft.screen == null ? "none" : minecraft.screen.getClass().getName());
+        return observed;
     }
 
     private static void writeResult(Minecraft minecraft, JsonObject result) throws IOException {

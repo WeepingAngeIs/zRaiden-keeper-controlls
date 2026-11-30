@@ -1,5 +1,118 @@
 [
   {
+    "name": "cobblemon",
+    "version": "1.8.4+1.21.1",
+    "cf_project": 687131,
+    "cf_file": 9341850,
+    "coordinate": "curse.maven:cobblemon-687131:9341850",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/cobblemon/files/9341850",
+    "download_url": "https://cursemaven.com/curse/maven/cobblemon-687131/9341850/cobblemon-687131-9341850.jar",
+    "size": 141635727,
+    "sha256": "89306baca7b4332fc4dcc448507b45ca0133254c70f77990a63c500ed9a7b863",
+    "sha1": "33582bdfdf054c64fc114f81a4950bd23f937778",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "hosted_hash_evidence": "GitHub Actions run 46509969031, artifact 15422726453, dependencies.sha256; bytes and SHA-256 observed in the hosted dependencyEvidence output."
+  },
+  {
+    "name": "carry-on",
+    "version": "2.2.6",
+    "file_version": "2.2.6.13",
+    "cf_project": 274259,
+    "cf_file": 8512888,
+    "coordinate": "curse.maven:carry-on-274259:8512888",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/carry-on/files/8512888",
+    "download_url": "https://cursemaven.com/curse/maven/carry-on-274259/8512888/carry-on-274259-8512888.jar",
+    "size": 361486,
+    "sha256": "d4f9576b6593db9486a89d35c1d84c31ee89141d99dbae2aa470350ab53c4e09",
+    "sha1": "2ceb0d9284525b6cb2a214c88cf6511cab91f601",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "hosted_hash_evidence": "GitHub Actions run 46509969031, artifact 15422726453, dependencies.sha256; bytes and SHA-256 observed in the hosted dependencyEvidence output.",
+    "scope": "Optional installed-pack integration and hosted handler verification; not bundled into the addon.",
+    "metadata_notes": [
+      "The exact CurseForge file is named carryon-neoforge-1.21.1-2.2.6.13.jar, while its embedded mod metadata reports 2.2.6.",
+      "The audited pickup handler serializes the block before removal and ignores the removal result; an optional server-side HEAD guard rejects protected dens before copying."
+    ]
+  },
+  {
+    "name": "building-wands",
+    "version": "2.14",
+    "cf_project": 363392,
+    "cf_file": 7527071,
+    "coordinate": "curse.maven:building-wands-363392:7527071",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/building-wands/files/7527071",
+    "download_url": "https://cursemaven.com/curse/maven/building-wands-363392/7527071/building-wands-363392-7527071.jar",
+    "size": 413807,
+    "sha256": "79fa863ebb0822f2a3482c0fdfc98bc30975c2d9509f7ae0f632a28f8f0249e8",
+    "sha1": "15d4c4a1b240daaf040403168041adeaadbcfa52",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "scope": "Optional installed-pack integration and hosted handler verification; not bundled into the addon.",
+    "metadata_source": "Exact artifact META-INF/neoforge.mods.toml and net/nicguzzo/wands/wand/Wand.class bytecode.",
+    "source_commit": "https://github.com/nicguzzo/wands/tree/59adcb92282247a667f320052e64a8e9cd01464e",
+    "audited_handler": "net.nicguzzo.wands.wand.Wand.destroyBlock(Lnet/minecraft/core/BlockPos;Z)Z",
+    "additional_audited_handlers": [
+      "net.nicguzzo.wands.wand.Wand.place_block(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Z",
+      "net.nicguzzo.wands.wand.modes.CopyMode.place_in_buffer(Lnet/nicguzzo/wands/wand/Wand;)V"
+    ],
+    "integration_notes": [
+      "The exact handler awards item drops or places drops into inventory before Level.setBlock attempts removal. A failed lower-level removal alone can therefore leave both drops and the original block.",
+      "The handler does not consult the native c:relocation_not_supported tag. The addon rejects protected dens at this handler's HEAD before drops, statistics or inventory changes.",
+      "The native copy mode copies BlockState values, excluding air, shulker boxes and its configured denied list, but does not consult the relocation tag. The addon presents protected server source positions as air only to that collection read, so the original copy filter skips them.",
+      "The native placement handler calls setPlacedBy after placement. The addon rejects protected destination positions at the handler's HEAD, including same-block replacements that could otherwise reset den data.",
+      "Unprotected blocks continue through the original implementation and its existing claim integration; the addon does not grant claim permissions."
+    ]
+  },
+  {
+    "name": "ars-nouveau",
+    "version": "5.13.1",
+    "cf_project": 401955,
+    "cf_file": 8721482,
+    "coordinate": "curse.maven:ars-nouveau-401955:8721482",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/ars-nouveau/files/8721482",
+    "download_url": "https://cursemaven.com/curse/maven/ars-nouveau-401955/8721482/ars-nouveau-401955-8721482.jar",
+    "size": 20107711,
+    "sha256": "99dff85e8778f7ae21dfd51cdedadf20f555a834fc757c0afe5f03c10eea96f2",
+    "sha1": "02782d071ee5fab3b5c4b8ced67b7e1748277dfd",
+    "scope": "Read-only installed-pack movement audit; not added as an addon dependency or hosted runtime dependency by this audit.",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "metadata_source": "Exact artifact manifest Implementation-Version and class/resource inspection.",
+    "source_commit": "https://github.com/baileyholl/Ars-Nouveau/tree/112920ff774831f204031da75b4c4e73d3765157",
+    "static_audit_findings": [
+      "The inspected 5.13.1 source EnchantedFallingBlock.canFall rejects c:relocation_not_supported and block entities other than MageBlockTile or SkullBlockEntity before spawning a moving copy. Raid Dens 0.14.4 includes both raid_crystal_block and raid_home_block in the relocation tag; both native den block entities are outside those exceptions.",
+      "The inspected Gravity, Launch, Leap, Pull, Knockback and Animate paths use fall/canFall. Intangible separately rejects every position containing a block entity.",
+      "BlockUtil.destroyRespectsClaim posts the real NeoForge BlockEvent.BreakEvent through ANEventBus; breakExtraBlock uses CommonHooks.fireBlockBreak before drops. The inspected Break/Exchange paths retain those checks.",
+      "No additional Ars-specific production guard was justified by these inspected paths."
+    ],
+    "audit_limits": [
+      "This was static inspection of the exact distributed artifact and the upstream commit labelled 5.13.1, not a local build, reproducible-build comparison or runtime spell test.",
+      "Installed Ars Additions 21.3.0 (974408/7646325) and Ars Elemental 0.7.10.1 (561470/8399862) received targeted class/resource scans; that limited inspection is not proof of every addon interaction or future version."
+    ]
+  },
+  {
+    "name": "sophisticated-storage",
+    "version": "1.6.18",
+    "implementation_version": "1.21.1-1.6.18.2229",
+    "cf_project": 619320,
+    "cf_file": 9578283,
+    "coordinate": "curse.maven:sophisticated-storage-619320:9578283",
+    "source_url": "https://www.curseforge.com/minecraft/mc-mods/sophisticated-storage/files/9578283",
+    "download_url": "https://cursemaven.com/curse/maven/sophisticated-storage-619320/9578283/sophisticated-storage-619320-9578283.jar",
+    "size": 2097233,
+    "sha256": "a263cfe0abafea3dd495cd6c7e6fd3c14b5070c35b63960d00c7e58081f4f987",
+    "sha1": "7b6b98482d8f1f7d1f586c601eb4eae652b63bed",
+    "scope": "Read-only installed-pack packing-tool audit; not added as an addon dependency or hosted runtime dependency by this audit.",
+    "pack_source": "Supplied Cobblemon Unyielding-1.0.15.zip manifest.json, SHA-256 a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+    "metadata_source": "Exact artifact mod metadata, manifest and targeted class-reference inspection.",
+    "source_cross_check": "https://github.com/P3pp3rF1y/SophisticatedStorage/tree/87a0a12d07a0174a1a8c1c94a4f62214da27c037",
+    "static_audit_findings": [
+      "PackingTapeItem references in the exact artifact's interaction code were found in its WoodStorageBlockBase and TankBlock handlers, not in a generic block pickup item handler.",
+      "The source cross-check handles packing through type-specific storage block/entity methods; no generic raid-den pickup route was identified in the inspected packing path."
+    ],
+    "audit_limits": [
+      "The source cross-check is an identified 1.21.x branch snapshot, not a proven source match for file 9578283. The exact artifact's complete behavior was not decompiled or exercised at runtime.",
+      "This limited inspection does not certify every upgrade, interaction or other installed mod. No additional Sophisticated-specific production guard was added."
+    ]
+  },
+  {
     "name": "cobblemonraiddens",
     "version": "0.14.4+1.21.1",
     "cf_project": 1349231,
@@ -95,7 +208,9 @@
       "Embedded Accessories requires external mod owo version [0.12.15.0+1.21,); owo is not embedded by this Aether artifact.",
       "The supplied pack separately pins Accessories beta.53 and owo-lib; optional-world verification uses those exact entries below instead of relying on Aether's older embedded Accessories build.",
       "No additional external required mod was found in recursively inspected Cumulus or Nitrogen metadata."
-    ]
+    ],
+    "movement_source_commit": "https://github.com/The-Aether-Team/The-Aether/tree/04875348b64822eb5c5dcd344cbc9dddfb39e06f",
+    "movement_audit_note": "Static inspection of the exact 1.21.1-1.5.10-neoforge release source: GravititeTool.floatBlock requires level.getBlockEntity(pos) == null before creating a FloatingBlockEntity, so intact native den block entities are excluded. This is source evidence, not a runtime Gravitite-tool test."
   },
   {
     "name": "eternal-starlight",

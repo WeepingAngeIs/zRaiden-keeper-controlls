@@ -30,6 +30,7 @@ jobs:
           mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
           cp src/main/resources/presets/unyielding-1.0.15/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
           printf 'eula=true\n' > run-gametest/eula.txt
+          printf 'op-permission-level=2\n' > run-gametest/server.properties
       - name: Runtime integration and save for restart
         run: |
           ./gradlew --no-daemon runGameTestServer -PkeeperTestPhase=persist-write
@@ -81,6 +82,7 @@ jobs:
           mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
           cp src/main/resources/presets/unyielding-1.0.15/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
           printf 'eula=true\n' > run-gametest/eula.txt
+          printf 'op-permission-level=2\n' > run-gametest/server.properties
       - name: Verify actual optional worlds using the exact pack versions
         run: |
           ./gradlew --no-daemon runGameTestServer dependencyEvidence -PkeeperOptionalDimensions=true

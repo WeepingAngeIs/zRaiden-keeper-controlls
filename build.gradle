@@ -77,6 +77,7 @@ dependencies {
     runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9807398'
     runtimeOnly 'curse.maven:architectury-419699:8492726'
     runtimeOnly 'curse.maven:carry-on-274259:8512888'
+    runtimeOnly 'curse.maven:building-wands-363392:7527071'
     // Separate hosted matrix member: absent by default, exact supplied pack files when requested.
     if (providers.gradleProperty('keeperOptionalDimensions').getOrElse('false').toBoolean()) {
         runtimeOnly 'curse.maven:aether-255308:7043502'
@@ -86,6 +87,7 @@ dependencies {
     }
     gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
     gametestCompileOnly 'curse.maven:carry-on-274259:8512888'
+    gametestCompileOnly 'curse.maven:building-wands-363392:7527071'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'

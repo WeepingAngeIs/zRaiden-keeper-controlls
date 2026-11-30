@@ -9,6 +9,9 @@
     "GenerationConfigMixin",
     "TierConfigMixin",
     "CarryOnPickupMixin",
+    "BuildingWandsDestroyMixin",
+    "BuildingWandsCopyMixin",
+    "ProtectedCloneCommandMixin",
     "NativeArenaPlacementMixin"
   ],
   "injectors": { "defaultRequire": 1 }

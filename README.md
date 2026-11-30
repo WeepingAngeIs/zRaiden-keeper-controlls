@@ -4,7 +4,7 @@ A small client/server addon for **Minecraft 1.21.1, NeoForge 21.1.249, Cobblemon
 
 ## Server controls
 
-Use `/raidkeeper` or `/raidkeeper open` as an operator with permission level 2. The server checks permission when opening and saving, including direct network requests. Other players can play without this addon on their client; admins need it on their client for the screen.
+Use `/raidkeeper` or `/raidkeeper open` as an operator with permission level 2. The server checks permission when opening and saving, including direct network requests. Admins need this addon on their client for the screen. Ordinary play is designed to allow clients without the addon: its payloads are optional and it adds no game registries, data maps, extended enums or feature flags. A real client-without-addon join is a separate runtime verification item.
 
 One screen edits natural generation, each dimension's native 1-in-X rate, seven native tier weights, and ordinary crystal breakability. Dimension identifiers come from the running server registry and existing configuration. Missing optional dimensions retain their entries as dormant settings. Compatible-biome counts check whether the existing upstream placed features are actually attached.
 
@@ -43,7 +43,7 @@ See the [upstream and integration audit](docs/upstream-audit.md) and [exact depe
 
 ## Protection integration
 
-Server break events, explosion filtering and ordinary level/chunk removal guards cover protected crystals. The optional Carry On hook rejects a protected den before serialization, because Carry On 2.2.6.13 ignores a failed removal after creating carried data. Existing relocation tags and claim checks remain in place. Arbitrary unrelated mods that bypass normal world APIs are not certified by these checks.
+Server break events, explosion filtering and ordinary level/chunk removal guards cover protected crystals. The optional Carry On hook rejects a protected den before serialization, because Carry On 2.2.6.13 ignores a failed removal after creating carried data. The optional Building Wands 2.14 hooks deny item awards before removal, omit protected sources from its copy buffer, and reject protected destinations before placement effects. Vanilla `/clone` rejects selected protected sources and destinations before copying or overwriting block-entity data, preserving its normal filters. Existing relocation tags and claim checks remain in place. Arbitrary unrelated mods that bypass normal world APIs are not certified by these checks.
 
 ## Verification and development
 

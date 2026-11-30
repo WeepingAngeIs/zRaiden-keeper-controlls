@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.necro.raid.dens.common.CobblemonRaidDens;
 import com.necro.raid.dens.common.blocks.ModBlocks;
 import com.necro.raid.dens.common.blocks.block.RaidCrystalBlock;
@@ -24,7 +25,10 @@ import dev.anya.raidkeeper.server.KeeperProtection;
 import dev.anya.raidkeeper.server.KeeperService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -42,6 +46,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -67,6 +72,8 @@ import org.slf4j.LoggerFactory;
 import tschipp.carryon.common.carry.CarryOnData;
 import tschipp.carryon.common.carry.CarryOnDataManager;
 import tschipp.carryon.common.carry.PickupHandler;
+import net.nicguzzo.wands.wand.Wand;
+import net.nicguzzo.wands.wand.modes.CopyMode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -387,7 +394,7 @@ public final class KeeperGameTests {
             }
         }
 
-        private void protectionAndClaims() throws IOException {
+        private void protectionAndClaims() throws IOException, ReflectiveOperationException, CommandSyntaxException {
             set(true, false, Map.of(OVERWORLD, 1, END, 1));
             Fixture locked = crystal(testPos(6), false);
             BlockEntity beforeEntity = overworld.getBlockEntity(locked.pos());
@@ -418,6 +425,9 @@ public final class KeeperGameTests {
             check(overworld.getBlockState(locked.pos()).getBlock() instanceof RaidCrystalBlock, "Direct LevelChunk replacement bypassed protection");
             pass("protected_break_and_relocation", "Actual player destruction (including creative operator), Level.destroyBlock with drops, Level.removeBlockEntity, Level.removeBlock and LevelChunk.setBlockState preserved the same crystal entity without duplicate drops. This is a removal-path fixture, not a Carry On UI test.");
             carryOnPickup(locked);
+            buildingWandsDrops();
+            buildingWandsCopyAndPlacement();
+            cloneCommands();
 
             set(true, true, Map.of(OVERWORLD, 1, END, 1));
             check(!KeeperProtection.isProtected(overworld, locked.pos(), overworld.getBlockState(locked.pos())), "Idle ordinary crystal did not become breakable");
@@ -516,6 +526,255 @@ public final class KeeperGameTests {
             CarryOnDataManager.setCarryData(player, data);
             // The setter records the current tick; model a key press from the preceding tick.
             CarryOnDataManager.getCarryData(player).setTick(player.tickCount - 1);
+        }
+
+        private void buildingWandsDrops() throws IOException, ReflectiveOperationException {
+            check(ModList.get().isLoaded("wands"), "The pinned Building Wands dependency must be loaded");
+            KeeperValues previous = KeeperService.values();
+            ItemStack savedOffhand = player.getOffhandItem().copy();
+            try {
+                for (int route = 0; route < 2; route++) {
+                    boolean container = route == 1;
+                    set(true, false, Map.of(OVERWORLD, 1, END, 1));
+                    Fixture target = crystal(testPos(11 + route), false);
+                    DenSnapshot original = snapshotDen(target);
+                    player.setItemInHand(InteractionHand.OFF_HAND, container ? new ItemStack(Items.SHULKER_BOX) : ItemStack.EMPTY);
+                    Wand wand = new Wand();
+                    wand.level = overworld;
+                    wand.player = player;
+                    wand.pos = target.pos();
+                    wand.creative = false;
+                    wand.mine_to_inventory = container;
+                    wand.drop_on_player = false;
+                    // This is the exact 2.14 handler's ordinary tool context, which is package-private.
+                    // No validation or protection method is replaced by the fixture.
+                    var digger = Wand.class.getDeclaredField("digger_item");
+                    digger.setAccessible(true);
+                    digger.set(wand, new ItemStack(Items.NETHERITE_PICKAXE));
+                    int dropsBefore = denDrops(target.pos());
+                    int containedBefore = carriedContainerDens();
+                    WandDestroyObservation.begin(wand, target.pos());
+                    check(!wand.destroyBlock(target.pos(), true), "Building Wands destroyed a protected crystal");
+                    check(WandDestroyObservation.entries() == 0,
+                            "Protected Wand destruction reached the original pre-drop body after Keeper should have denied it");
+                    assertDenUnchanged(original, "Denied Wand destruction");
+                    check(denDrops(target.pos()) == dropsBefore && carriedContainerDens() == containedBefore,
+                            "Denied Wand destruction awarded duplicated world or container items");
+
+                    set(true, true, Map.of(OVERWORLD, 1, END, 1));
+                    WandDestroyObservation.begin(wand, target.pos());
+                    check(wand.destroyBlock(target.pos(), true), "The same unprotected Wand control did not remove its ordinary crystal");
+                    check(WandDestroyObservation.entries() == 1, "The ordinary Wand control did not reach its native pre-drop body");
+                    check(overworld.isEmptyBlock(target.pos()), "The allowed Wand control left its source block in place");
+                    check(denDrops(target.pos()) - dropsBefore == (container ? 0 : 1)
+                                    && carriedContainerDens() - containedBefore == (container ? 1 : 0),
+                            "The allowed Wand control did not produce exactly one crystal through its selected award route");
+                    pass(container ? "actual_building_wands_container_guard" : "actual_building_wands_world_drop_guard",
+                            "Real Building Wands 2.14 destroyBlock handler: protected nonnatural crystal returned before the observed native pre-drop body with no source/NBT loss and no awarded items. The identical unprotected control removed the source and awarded exactly one crystal to "
+                                    + (container ? "the real offhand shulker container." : "the world."));
+                }
+            } finally {
+                WandDestroyObservation.end();
+                player.setItemInHand(InteractionHand.OFF_HAND, savedOffhand);
+                KeeperService.apply(server, previous, KeeperService.revision());
+            }
+        }
+
+        private int denDrops(BlockPos pos) {
+            return overworld.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(2)).stream()
+                    .filter(entity -> entity.getItem().is(ModBlocks.RAID_CRYSTAL_BLOCK.value().asItem()))
+                    .mapToInt(entity -> entity.getItem().getCount()).sum();
+        }
+
+        private int carriedContainerDens() {
+            return player.getOffhandItem().getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).stream()
+                    .filter(stack -> stack.is(ModBlocks.RAID_CRYSTAL_BLOCK.value().asItem())).mapToInt(ItemStack::getCount).sum();
+        }
+
+        private void buildingWandsCopyAndPlacement() throws IOException, ReflectiveOperationException {
+            KeeperValues previous = KeeperService.values();
+            try {
+                set(true, false, Map.of(OVERWORLD, 1, END, 1));
+                BlockPos stone = helper.absolutePos(new BlockPos(2, 6, 4));
+                overworld.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+                Fixture source = crystal(stone.east(), false);
+                ((RaidCrystalBlockEntity) overworld.getBlockEntity(source.pos())).setClears(7);
+                DenSnapshot originalSource = snapshotDen(source);
+                Wand wand = new Wand();
+                wand.level = overworld;
+                wand.player = player;
+                wand.pos = stone;
+                wand.preview = false;
+                wand.setP1(stone);
+                wand.setP2(source.pos());
+                CopyMode copy = new CopyMode();
+                copy.place_in_buffer(wand);
+                check(wand.copy_paste_buffer.size() == 1 && wand.copy_paste_buffer.firstElement().state.is(Blocks.STONE),
+                        "Building Wands copied a protected crystal or lost an ordinary selected block");
+                assertDenUnchanged(originalSource, "Building Wands protected-source copy");
+                set(true, true, Map.of(OVERWORLD, 1, END, 1));
+                copy.place_in_buffer(wand);
+                check(wand.copy_paste_buffer.size() == 2 && wand.copy_paste_buffer.stream()
+                                .anyMatch(entry -> entry.state.getBlock() instanceof RaidCrystalBlock),
+                        "The ordinary same-source Wands copy control did not retain its native behavior");
+                pass("actual_building_wands_copy_guard", "The real CopyMode buffer retained selected stone, omitted the protected crystal, and preserved its original NBT; after enabling ordinary breaking the same source selection copied both native states.");
+
+                set(true, false, Map.of(OVERWORLD, 1, END, 1));
+                Fixture destination = crystal(stone.offset(4, 0, 0), false);
+                ((RaidCrystalBlockEntity) overworld.getBlockEntity(destination.pos())).setClears(19);
+                DenSnapshot originalDestination = snapshotDen(destination);
+                wand.creative = true;
+                wand.destroy = false;
+                wand.use = false;
+                wand.wand_stack = new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("wands:diamond_wand")));
+                check(!wand.wand_stack.isEmpty(), "The real diamond wand item is missing");
+                var placement = Wand.class.getDeclaredMethod("place_block", BlockPos.class, BlockState.class);
+                placement.setAccessible(true);
+                BlockState changedCrystal = originalDestination.state().setValue(RaidCrystalBlock.ACTIVE, true)
+                        .setValue(RaidCrystalBlock.CAN_RESET, true);
+                check(!(Boolean) placement.invoke(wand, destination.pos(), changedCrystal),
+                        "Wands accepted a same-block state reset at a protected destination");
+                assertDenUnchanged(originalDestination, "Building Wands same-block destination reset");
+                check(!(Boolean) placement.invoke(wand, destination.pos(), Blocks.STONE.defaultBlockState()),
+                        "Wands accepted replacement of a protected destination");
+                assertDenUnchanged(originalDestination, "Building Wands destination replacement");
+                BlockPos ordinary = stone.offset(8, 0, 0);
+                check(overworld.isEmptyBlock(ordinary), "The ordinary Wands placement control must begin empty");
+                check((Boolean) placement.invoke(wand, ordinary, Blocks.STONE.defaultBlockState())
+                                && overworld.getBlockState(ordinary).is(Blocks.STONE),
+                        "The real Wands ordinary placement control failed");
+                pass("actual_building_wands_destination_guard", "The real placement handler rejected protected replacement and same-block active/reset-property changes while preserving the same entity and serialized NBT; ordinary stone placement succeeded with a real diamond wand context.");
+            } finally {
+                KeeperService.apply(server, previous, KeeperService.revision());
+            }
+        }
+
+        private void cloneCommands() throws IOException, CommandSyntaxException {
+            KeeperValues previous = KeeperService.values();
+            opFixture();
+            CommandSourceStack commandSource = player.createCommandSourceStack().withLevel(overworld).withSuppressedOutput();
+            try {
+                set(true, false, Map.of(OVERWORLD, 1, END, 1));
+                Fixture protectedSource = crystal(clonePos(0), false);
+                ((RaidCrystalBlockEntity) overworld.getBlockEntity(protectedSource.pos())).setClears(7);
+                DenSnapshot sourceBefore = snapshotDen(protectedSource);
+                BlockPos emptyTarget = clonePos(1);
+                overworld.setBlock(emptyTarget.below(), Blocks.STONE.defaultBlockState(), 3);
+                for (String mode : List.of("normal", "move")) {
+                    denyClone(commandSource, protectedSource.pos(), protectedSource.pos(), emptyTarget, "replace " + mode);
+                    assertDenUnchanged(sourceBefore, "Protected-source clone " + mode);
+                    check(overworld.isEmptyBlock(emptyTarget), "Rejected source clone created a destination copy");
+                }
+                pass("clone_protected_source", "Actual OP-level-2 command dispatcher rejected both normal copy and MOVE of a protected crystal before mutation; original state/entity/NBT stayed identical and the target stayed empty.");
+
+                set(true, true, Map.of(OVERWORLD, 1, END, 1));
+                Fixture ordinarySource = crystal(clonePos(2), false);
+                ((RaidCrystalBlockEntity) overworld.getBlockEntity(ordinarySource.pos())).setClears(3);
+                Fixture protectedTarget = crystal(clonePos(3), true);
+                ((RaidCrystalBlockEntity) overworld.getBlockEntity(protectedTarget.pos())).setClears(23);
+                DenSnapshot ordinaryBefore = snapshotDen(ordinarySource);
+                DenSnapshot destinationBefore = snapshotDen(protectedTarget);
+                check(!KeeperProtection.isProtected(overworld, ordinarySource.pos(), ordinaryBefore.state()),
+                        "Destination-clone fixture source must be unprotected");
+                for (String mode : List.of("normal", "move")) {
+                    denyClone(commandSource, ordinarySource.pos(), ordinarySource.pos(), protectedTarget.pos(), "replace " + mode);
+                    assertDenUnchanged(ordinaryBefore, "Protected-destination clone source " + mode);
+                    assertDenUnchanged(destinationBefore, "Protected-destination clone target " + mode);
+                }
+
+                BlockPos firstSource = clonePos(4);
+                overworld.setBlock(firstSource, Blocks.STONE.defaultBlockState(), 3);
+                overworld.setBlock(firstSource.east(), Blocks.DIRT.defaultBlockState(), 3);
+                BlockPos firstTarget = clonePos(5);
+                overworld.setBlock(firstTarget.below(), Blocks.STONE.defaultBlockState(), 3);
+                Fixture lateProtectedTarget = crystal(firstTarget.east(), true);
+                DenSnapshot lateBefore = snapshotDen(lateProtectedTarget);
+                denyClone(commandSource, firstSource, firstSource.east(), firstTarget, "replace move");
+                check(overworld.getBlockState(firstSource).is(Blocks.STONE)
+                                && overworld.getBlockState(firstSource.east()).is(Blocks.DIRT)
+                                && overworld.isEmptyBlock(firstTarget),
+                        "MOVE mutated an earlier ordinary position before rejecting a later protected destination");
+                assertDenUnchanged(lateBefore, "Late protected clone destination");
+                pass("clone_protected_destination", "Normal and MOVE commands preserved protected target NBT and ordinary sources. A two-block MOVE containing a later protected destination left every earlier source/target untouched.");
+
+                BlockPos normalSource = clonePos(6);
+                BlockPos normalTarget = clonePos(7);
+                overworld.setBlock(normalSource, Blocks.STONE.defaultBlockState(), 3);
+                overworld.setBlock(normalTarget.below(), Blocks.STONE.defaultBlockState(), 3);
+                check(runClone(commandSource, normalSource, normalSource, normalTarget, "replace normal") == 1
+                                && overworld.getBlockState(normalSource).is(Blocks.STONE)
+                                && overworld.getBlockState(normalTarget).is(Blocks.STONE),
+                        "Ordinary native clone control failed");
+
+                BlockPos filteredSource = clonePos(8);
+                overworld.setBlock(filteredSource, Blocks.STONE.defaultBlockState(), 3);
+                Fixture excludedSource = crystal(filteredSource.east(), true);
+                DenSnapshot excludedBefore = snapshotDen(excludedSource);
+                BlockPos filteredTarget = clonePos(9);
+                overworld.setBlock(filteredTarget.below(), Blocks.STONE.defaultBlockState(), 3);
+                check(runClone(commandSource, filteredSource, filteredSource.east(), filteredTarget,
+                        "filtered minecraft:stone normal") == 1, "Native filtered clone did not ignore an unselected protected source");
+                check(overworld.getBlockState(filteredTarget).is(Blocks.STONE) && overworld.isEmptyBlock(filteredTarget.east()),
+                        "Filtered clone copied an excluded protected source");
+                assertDenUnchanged(excludedBefore, "Filtered-out protected source");
+
+                BlockPos maskedSource = clonePos(10);
+                overworld.setBlock(maskedSource, Blocks.STONE.defaultBlockState(), 3);
+                overworld.setBlock(maskedSource.east().below(), Blocks.STONE.defaultBlockState(), 3);
+                check(overworld.isEmptyBlock(maskedSource.east()), "Masked source's second block must be air");
+                BlockPos maskedTarget = clonePos(11);
+                overworld.setBlock(maskedTarget.below(), Blocks.STONE.defaultBlockState(), 3);
+                Fixture ignoredTarget = crystal(maskedTarget.east(), true);
+                DenSnapshot ignoredBefore = snapshotDen(ignoredTarget);
+                check(runClone(commandSource, maskedSource, maskedSource.east(), maskedTarget, "masked normal") == 1,
+                        "Native masked clone was incorrectly denied by an unselected air-to-protected mapping");
+                check(overworld.getBlockState(maskedTarget).is(Blocks.STONE), "Masked ordinary position was not copied");
+                assertDenUnchanged(ignoredBefore, "Masked-out protected destination");
+                pass("clone_ordinary_filter_and_mask_controls", "Actual clone commands copied ordinary stone, honored a native filter that excluded a protected source, and honored masked air without touching its protected mapped destination.");
+            } finally {
+                server.getPlayerList().deop(player.getGameProfile());
+                KeeperService.apply(server, previous, KeeperService.revision());
+            }
+        }
+
+        private BlockPos clonePos(int index) {
+            return helper.absolutePos(new BlockPos(2 + index * 4, 8, 2));
+        }
+
+        private int runClone(CommandSourceStack source, BlockPos first, BlockPos last, BlockPos destination,
+                             String tail) throws CommandSyntaxException {
+            return server.getCommands().getDispatcher().execute("clone " + coordinates(first) + " "
+                    + coordinates(last) + " " + coordinates(destination) + " " + tail, source);
+        }
+
+        private void denyClone(CommandSourceStack source, BlockPos first, BlockPos last, BlockPos destination,
+                               String tail) throws CommandSyntaxException {
+            try {
+                runClone(source, first, last, destination, tail);
+            } catch (CommandSyntaxException denied) {
+                check(denied.getRawMessage().getString().contains("protected raid den"),
+                        "Clone failed for an unrelated native validation reason: " + denied.getMessage());
+                return;
+            }
+            throw new GameTestAssertException("Clone command accepted a protected den: " + tail);
+        }
+
+        private DenSnapshot snapshotDen(Fixture fixture) {
+            BlockEntity entity = fixture.level().getBlockEntity(fixture.pos());
+            check(entity != null, "Cannot snapshot a missing fixture block entity");
+            return new DenSnapshot(fixture.level(), fixture.pos(), fixture.level().getBlockState(fixture.pos()),
+                    entity, entity.saveWithFullMetadata(fixture.level().registryAccess()));
+        }
+
+        private void assertDenUnchanged(DenSnapshot before, String operation) {
+            check(before.level().getBlockState(before.pos()).equals(before.state())
+                            && before.level().getBlockEntity(before.pos()) == before.entity()
+                            && before.entity().saveWithFullMetadata(before.level().registryAccess()).equals(before.nbt()),
+                    operation + " changed a den's state, entity identity or serialized NBT");
+        }
+
+        private String coordinates(BlockPos pos) {
+            return pos.getX() + " " + pos.getY() + " " + pos.getZ();
         }
 
         private void startRaid() throws IOException {
@@ -777,6 +1036,8 @@ public final class KeeperGameTests {
     }
 
     private record Fixture(ServerLevel level, BlockPos pos) {}
+
+    private record DenSnapshot(ServerLevel level, BlockPos pos, BlockState state, BlockEntity entity, CompoundTag nbt) {}
 
     private record DecorationJob(ServerLevel level, boolean spawning, int rate, int limit, String mode, String scope) {}
 

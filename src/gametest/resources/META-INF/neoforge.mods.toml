@@ -26,6 +26,13 @@ ordering = "AFTER"
 side = "SERVER"
 
 [[dependencies.raidkeeper_tests]]
+modId = "wands"
+type = "required"
+versionRange = "[2.14]"
+ordering = "AFTER"
+side = "SERVER"
+
+[[dependencies.raidkeeper_tests]]
 modId = "cobblemonraiddens"
 type = "required"
 versionRange = "[0.14.4+1.21.1]"
