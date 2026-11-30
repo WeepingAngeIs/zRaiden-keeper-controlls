@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
   "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
-  "run_id": "46516861354",
-  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46516861354",
-  "commit": "135197b01869e6d39c56000664501e8199a3bde5",
+  "run_id": "46536710017",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46536710017",
+  "commit": "67e6de6a6c2d775ff58e9ab03c45d949f30e9980",
   "job_name": "visual-layout",
   "job_conclusion": "success",
   "source_artifact": "Raid-Den-Keeper-Controls-screen-evidence",
-  "scenario_count": 7,
+  "source_artifact_id": "15435217662",
+  "scenario_count": 9,
   "compared_paths": [
     "src/main",
     "src/visualtest",
@@ -15,7 +16,12 @@
     "build.gradle",
     "settings.gradle",
     "gradle.properties",
-    "gradle/",
-    ".github/workflows/hosted-verification.yml"
+    "gradle/"
+  ],
+  "workflow_path": ".github/workflows/hosted-verification.yml",
+  "compared_workflow_scalars": [
+    "env.KEEPER_JDK_URL",
+    "env.KEEPER_JDK_SHA256",
+    "jobs.visual-layout.env.LIBGL_ALWAYS_SOFTWARE"
   ]
 }

@@ -11,10 +11,14 @@ Hosted invocation (all input directories are downloaded Actions artifacts)::
 Current identity defaults to GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_SHA;
 --repository, --run-id and --commit override those values. Conclusions are the
 current workflow's needs.<job>.result values, never inferred from old reports.
+The base folder can supply build-evidence-provenance.json for validated reuse of
+an original successful build. Its run/commit remains the identity of those old
+reports and the unchanged JAR; the continuation job has its own conclusion.
 The visual folder supplies capture-provenance.json with run_id, run_url, commit,
 reused, job_conclusion, ui_paths_unchanged, source_artifact and capture_validated.
-That original
-capture identity remains distinct from the current run when screenshots are reused.
+An optional capture-reuse.json sidecar records current validation without changing
+the original metadata. That original capture identity remains distinct from the
+current run when screenshots are reused.
 
 The output must be new or empty. Only allowlisted evidence files are copied;
 worlds, player data, configuration, options and authentication files are excluded.
@@ -30,6 +34,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import xml.etree.ElementTree as ET
 
@@ -54,9 +59,9 @@ BLOCKED_FILES = {
     "credentials.json", "auth.json", "tokens.json",
 }
 RESULT_NAMES = {
-    "visual-fixtures-result.json", "capture-provenance.json", "integration.json",
+    "visual-fixtures-result.json", "capture-provenance.json", "capture-reuse.json", "integration.json",
     "restart.json", "optional-dimensions.json", "raidkeeper-gametest-results.json",
-    "dependencies.sha256",
+    "dependencies.sha256", "build-evidence-provenance.json",
 }
 REPORT_EXTENSIONS = {".json", ".xml", ".html", ".css", ".js", ".png", ".svg", ".txt", ".sha256"}
 
@@ -141,12 +146,76 @@ def unique_named(files, source, name, warnings):
     return matches[0]["path"]
 
 
-def visual_index(files, output, warnings):
+def build_evidence_source(files, output, current, warnings):
+    """Keep original build identity separate from a continuation's reuse job."""
+    matches = [item for item in files if item["source"] == "build"
+               and Path(item["path"]).name == "build-evidence-provenance.json"]
+    if not matches:
+        return {"provenance_path": None, "provenance": None, "validated": None,
+                "identity": {**current, "job_name": "build", "reused": False}}
+    path = matches[0]["path"] if len(matches) == 1 else None
+    provenance = read_json(output / path, warnings) if path else None
+    value = provenance or {}
+    run_id = str(value.get("run_id", ""))
+    expected_url = f"https://github.com/{current['repository']}/actions/runs/{run_id}"
+    valid = (len(matches) == 1 and value.get("schema_version") == 1
+             and value.get("repository") == current["repository"] and run_id.isdigit()
+             and value.get("run_url") == expected_url
+             and re.fullmatch(r"[0-9a-f]{40}", str(value.get("commit", ""))) is not None
+             and value.get("job_name") == "build" and value.get("job_conclusion") == "success"
+             and value.get("reused") is True and value.get("input_comparison_verified") is True
+             and value.get("source_artifact") == "Raid-Den-Keeper-Controls-build-evidence"
+             and str(value.get("source_artifact_id", "")).isdigit()
+             and isinstance(value.get("compared_paths"), list) and bool(value["compared_paths"])
+             and isinstance(value.get("validated_reports"), list) and bool(value["validated_reports"])
+             and isinstance(value.get("jar"), dict)
+             and value.get("current_run_id") == current["run_id"]
+             and value.get("current_commit") == current["commit"]
+             and value.get("current_run_url") == current["run_url"])
+    if not valid:
+        warnings.append("Reused build evidence has invalid or ambiguous provenance; its original run/commit is unestablished.")
+        identity = {"repository": current["repository"], "run_id": "unknown", "run_url": "unknown",
+                    "commit": "unknown", "job_name": "build", "reused": True,
+                    "provenance_validated": False}
+    else:
+        identity = {key: value[key] for key in ("repository", "run_id", "run_url", "commit", "job_name",
+                                               "job_conclusion", "reused", "source_artifact", "source_artifact_id")}
+        identity["provenance_validated"] = True
+    return {"provenance_path": path, "provenance": provenance, "validated": valid, "identity": identity}
+
+
+def visual_index(files, output, current, warnings):
     report_path = unique_named(files, "visual", "visual-fixtures-result.json", warnings)
     provenance_path = unique_named(files, "visual", "capture-provenance.json", warnings)
     report = read_json(output / report_path, warnings) if report_path else None
     provenance = read_json(output / provenance_path, warnings) if provenance_path else None
-    capture = provenance or {}
+    capture = dict(provenance or {})
+    reuse_matches = [item for item in files if item["source"] == "visual"
+                     and Path(item["path"]).name == "capture-reuse.json"]
+    reuse_path = reuse_matches[0]["path"] if len(reuse_matches) == 1 else None
+    reuse = read_json(output / reuse_path, warnings) if reuse_path else None
+    reuse_validated = None
+    if reuse_matches:
+        value = reuse or {}
+        reuse_validated = (len(reuse_matches) == 1 and provenance_path is not None and report_path is not None
+                           and all(value.get(key) == capture.get(key) for key in
+                                   ("run_id", "run_url", "commit", "source_artifact", "job_conclusion"))
+                           and value.get("job_conclusion") == "success"
+                           and all(value.get(key) is True for key in
+                                   ("reused", "ui_paths_unchanged", "capture_validated"))
+                           and value.get("required_scenario_count") == REQUIRED_VISUAL_SCENARIOS
+                           and str(value.get("source_artifact_id", "")).isdigit()
+                           and value.get("verification_run_id") == current["run_id"]
+                           and value.get("verification_run_url") == current["run_url"]
+                           and value.get("verification_commit") == current["commit"]
+                           and value.get("original_provenance") == "capture-provenance.json"
+                           and value.get("original_provenance_sha256") == digest(output / provenance_path)
+                           and value.get("original_report_sha256") == digest(output / report_path))
+        if reuse_validated:
+            capture.update(value)
+        else:
+            warnings.append("Visual reuse provenance is invalid or ambiguous; current reuse validation is unestablished.")
+            capture["capture_validated"] = False
     for field in ("run_id", "run_url", "commit", "reused", "job_conclusion", "ui_paths_unchanged", "source_artifact", "capture_validated"):
         if field not in capture:
             warnings.append(f"Visual capture provenance is missing {field}; it is not inferred from this run.")
@@ -171,7 +240,9 @@ def visual_index(files, output, warnings):
     if not validated:
         warnings.append("The visual gallery is not a validated complete capture set; inspect its original report and provenance.")
     return {"scope": VISUAL_SCOPE, "report_path": report_path,
-            "provenance_path": provenance_path, "capture": capture,
+            "provenance_path": provenance_path, "original_capture_provenance": provenance,
+            "reuse_provenance_path": reuse_path, "reuse_provenance": reuse,
+            "reuse_provenance_validated": reuse_validated, "capture": capture,
             "validated_complete_capture_set": validated,
             "required_scenario_count": REQUIRED_VISUAL_SCENARIOS,
             "reported_passed": (report or {}).get("passed"),
@@ -185,7 +256,7 @@ def visual_index(files, output, warnings):
             "scenarios": scenarios}
 
 
-def headless_index(files, output, jobs, warnings):
+def headless_index(files, output, origins, warnings):
     reports, seen = [], {}
     for item in files:
         if item["source"] not in {"build", "optional-dimensions"} or not item["path"].endswith(".json"):
@@ -197,7 +268,7 @@ def headless_index(files, output, jobs, warnings):
         if key in seen:
             seen[key]["report_paths"].append(item["path"])
             continue
-        report = {"job": item["source"], "job_identity": jobs[item["source"]],
+        report = {"job": item["source"], "job_identity": origins[item["source"]],
                   "report_paths": [item["path"]], "status": value.get("status", "unknown"),
                   "phase": value.get("phase", "unknown"), "checks": value["checks"],
                   "limitations": value.get("limitations", []), "error": value.get("error"),
@@ -274,7 +345,7 @@ def junit_index(files, output, warnings):
     return suites
 
 
-def jar_index(delivery, current_commit, warnings):
+def jar_index(delivery, current, build_source, warnings):
     if delivery is None or not delivery.is_dir():
         return {"available": False, "note": "No exact-JAR delivery folder was available to this collector."}
     def identity_file(name):
@@ -295,11 +366,19 @@ def jar_index(delivery, current_commit, warnings):
             warnings.append(f"Delivery checksum mismatch: {path.name}.")
         jars.append({"filename": path.name, "bytes": path.stat().st_size, "sha256": actual,
                      "declared_sha256": declared.get(path.name), "declared_checksum_matches": matches})
-    commit = identity_file("commit.txt")
-    if commit and current_commit != "unknown" and commit != current_commit:
-        warnings.append("The exact-JAR delivery commit differs from the current server run commit.")
+    commit, run_url = identity_file("commit.txt"), identity_file("run.txt")
+    origin = build_source["identity"]
+    if commit != origin["commit"] or run_url != origin["run_url"]:
+        warnings.append("The exact-JAR delivery commit/run differs from the validated original build evidence identity.")
+    if build_source["provenance"] is not None:
+        expected = build_source["provenance"].get("jar", {})
+        matches = [jar for jar in jars if all(jar[key] == expected.get(key) for key in ("filename", "bytes", "sha256"))]
+        if build_source["validated"] is not True or len(matches) != 1 or len(jars) != 1:
+            warnings.append("The delivery JAR does not uniquely match validated reused-build provenance.")
     return {"available": bool(jars), "artifact": "Raid-Den-Keeper-Controls-test-jar",
-            "commit": commit, "run_url": identity_file("run.txt"), "jars": jars,
+            "commit": commit, "run_url": run_url, "jars": jars,
+            "reused": origin["reused"], "source_provenance_validated": build_source["validated"],
+            "verification_run": current,
             "note": "JAR bytes are in the separate named delivery artifact; this bundle records their exact identity."}
 
 
@@ -366,13 +445,20 @@ def markdown(index):
     current, visual = index["current_run"], index["visual"]
     capture = visual["capture"]
     lines = [f"# {ARTIFACT_NAME}", "", "## Evidence identity", "",
-             f"Current server/build run: {current['run_url']}  ",
-             f"Current server/build commit: `{current['commit']}`", "",
+             f"Current verification/consolidation run: {current['run_url']}  ",
+             f"Current verification/consolidation commit: `{current['commit']}`", "",
              "| Current job | Workflow conclusion |", "| --- | --- |"]
     for name, job in index["jobs"].items():
         lines.append(f"| {name} | {cell(job['conclusion'])} |")
-    lines += ["", "A workflow conclusion and an individual assertion are separate facts. Missing, failed or skipped evidence is not a pass.",
-              "", "## Original screen captures", "", VISUAL_SCOPE, "",
+    lines += ["", "A workflow conclusion and an individual assertion are separate facts. Missing, failed or skipped evidence is not a pass. A successful reuse job validates existing evidence; it does not rerun the original checks.",
+              "", "| Evidence source | Original run | Original commit | Reused |",
+              "| --- | --- | --- | --- |"]
+    for name, origin in index["evidence_origins"].items():
+        lines.append(f"| {cell(name)} | {cell(origin.get('run_url'))} | `{cell(origin.get('commit'))}` | {cell(origin.get('reused'))} |")
+    base_source = index["base_evidence_source"]
+    if base_source["provenance_path"]:
+        lines += ["", f"[Original-build reuse provenance]({base_source['provenance_path']}); identity validated: **{cell(base_source['validated'])}**. Original reports, logs and JAR identity files are copied unchanged."]
+    lines += ["", "## Original screen captures", "", VISUAL_SCOPE, "",
               f"Original capture run: {cell(capture.get('run_url'))}  ",
               f"Original capture commit: `{cell(capture.get('commit'))}`  ",
               f"Reused: **{cell(capture.get('reused'))}**; original job conclusion: **{cell(capture.get('job_conclusion'))}**; UI paths unchanged: **{cell(capture.get('ui_paths_unchanged'))}**.  ",
@@ -397,13 +483,16 @@ def markdown(index):
                      f"{cell(scenario.get('view'))} | {detail} |")
     lines += runtime_markdown(visual.get("runtime_identity"), visual["runtime_identity_comparison"])
     lines += ["", "## Headless server checks", "",
-              "These checks have logs and structured results, **no screenshots**. Each report below belongs to the current server run and commit, not the earlier visual capture."]
+              "These checks have logs and structured results, **no screenshots**. Each report retains its own original run and commit below. Reused base/restart reports are not attributed to the continuation's optional-world run."]
     if not index["headless_reports"]:
         lines += ["", "No structured headless result was available. Inspect the job conclusions and any copied logs; runtime success is unestablished."]
     for report in index["headless_reports"]:
         links = ", ".join(f"[result]({path})" for path in report["report_paths"])
+        origin = report["job_identity"]
         lines += ["", f"### {report['job']} / {cell(report['phase'])}", "",
                   f"Reported status: **{cell(report['status'])}**. Original report: {links}.", "",
+                  f"Original run: {cell(origin.get('run_url'))}  ",
+                  f"Original commit: `{cell(origin.get('commit'))}`; reused: **{cell(origin.get('reused'))}**.", "",
                   "| Check | Recorded status | Actual scope |", "| --- | --- | --- |"]
         for check in report["checks"]:
             lines.append(f"| {cell(check.get('check'))} | {cell(check.get('status'))} | {cell(check.get('scope'))} |")
@@ -416,17 +505,21 @@ def markdown(index):
         lines += runtime_markdown(report.get("runtime_identity"), report["runtime_identity_comparison"])
     if index["runtime_identity_documents"]:
         lines += ["", "## Original runtime identity documents", "",
-                  "These are unchanged probe records from each downloaded job. Visual records belong to the original capture run and commit above, including when reused.", "",
-                  "| Source job | Raw identity record | Reported verified | Exact delivery JAR matches |",
-                  "| --- | --- | --- | --- |"]
+                  "These are unchanged probe records from each downloaded job. Their original identities remain distinct from the current consolidation, including reused base/restart and visual records.", "",
+                  "| Source job | Original run / commit | Raw identity record | Reported verified | Exact delivery JAR matches |",
+                  "| --- | --- | --- | --- | --- |"]
         for item in index["runtime_identity_documents"]:
             comparison = item["runtime_identity_comparison"]
-            lines.append(f"| {cell(item['source'])} | [{item['path']}]({item['path']}) | "
+            origin = item["job_identity"]
+            lines.append(f"| {cell(item['source'])} | {cell(origin.get('run_url'))} / `{cell(origin.get('commit'))}` | [{item['path']}]({item['path']}) | "
                          f"{cell(comparison.get('reported_verified'))} | {cell(comparison.get('delivery_jar_matches_runtime'))} |")
     lines += ["", "## Unit-test reports", "",
               "Unit tests are headless and have no screenshots. The tables reproduce JUnit outcomes; they do not establish Minecraft runtime behavior."]
     for suite in index["junit_suites"]:
+        origin = suite["job_identity"]
         lines += ["", f"### {cell(suite['name'])}", "", f"[Original JUnit XML]({suite['report_path']})", "",
+                  f"Original run: {cell(origin.get('run_url'))}  ",
+                  f"Original commit: `{cell(origin.get('commit'))}`; reused: **{cell(origin.get('reused'))}**.", "",
                   "| Test | Recorded status |", "| --- | --- |"]
         lines += [f"| {cell(case['name'])} | {cell(case['status'])} |" for case in suite["cases"]]
     lines += ["", "## Exact test JAR", "", index["jar_delivery"]["note"]]
@@ -473,15 +566,20 @@ def main():
     jobs = {"build": {"conclusion": args.build_conclusion, **current},
             "optional-dimensions": {"conclusion": args.optional_conclusion, **current},
             "visual-layout": {"conclusion": args.visual_conclusion, **current}}
-    index = {"schema_version": 2, "artifact_name": ARTIFACT_NAME,
+    base_source = build_evidence_source(files, output, current, warnings)
+    visual = visual_index(files, output, current, warnings)
+    origins = {"build": base_source["identity"],
+               "optional-dimensions": {**current, "job_name": "optional-dimensions", "reused": False},
+               "visual": visual["capture"]}
+    index = {"schema_version": 3, "artifact_name": ARTIFACT_NAME,
              "generated_at_utc": datetime.now(timezone.utc).isoformat(), "current_run": current, "jobs": jobs,
-             "visual": visual_index(files, output, warnings),
-             "headless_reports": headless_index(files, output, jobs, warnings),
+             "base_evidence_source": base_source, "evidence_origins": origins,
+             "visual": visual,
+             "headless_reports": headless_index(files, output, origins, warnings),
              "runtime_identity_documents": runtime_documents(files, output, warnings),
              "junit_suites": junit_index(files, output, warnings),
-             "jar_delivery": jar_index(args.delivery, args.commit, warnings),
+             "jar_delivery": jar_index(args.delivery, current, base_source, warnings),
              "files": files, "warnings": warnings}
-    visual = index["visual"]
     visual["runtime_identity_comparison"] = compare_runtime(visual.get("runtime_identity"), index["jar_delivery"],
                                                              "Original visual capture", warnings)
     for report in index["headless_reports"]:
@@ -491,7 +589,9 @@ def main():
         value = item["document"]
         identity = value.get("runtime_identity", value) if isinstance(value, dict) else None
         item["runtime_identity_comparison"] = compare_runtime(identity, index["jar_delivery"], item["path"], warnings)
-        item["job_identity"] = visual["capture"] if item["source"] == "visual" else jobs[item["source"]]
+        item["job_identity"] = origins[item["source"]]
+    for suite in index["junit_suites"]:
+        suite["job_identity"] = origins["build"]
     (output / "EVIDENCE.md").write_text(markdown(index), encoding="utf-8")
     (output / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     manifest = [f"{digest(path)}  {path.relative_to(output).as_posix()}"

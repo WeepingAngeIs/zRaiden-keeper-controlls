@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46536710017",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46536710017",
+  "commit": "67e6de6a6c2d775ff58e9ab03c45d949f30e9980",
+  "job_name": "build",
+  "job_conclusion": "success",
+  "source_artifact": "Raid-Den-Keeper-Controls-build-evidence",
+  "source_artifact_id": "15434787797",
+  "jar_artifact": "Raid-Den-Keeper-Controls-test-jar",
+  "jar_artifact_id": "15435535252",
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.2.jar",
+    "bytes": 104618,
+    "sha256": "8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b"
+  },
+  "compared_paths": [
+    "src/main", "src/test", "src/verification", "build.gradle", "settings.gradle",
+    "gradle.properties", "gradle/", "gradlew", "gradlew.bat",
+    "ci/verify_artifact.py", "docs/preset-provenance.json"
+  ],
+  "scope": "Reuse the original successful production build, unit tests, base integration and restart evidence. Changed GameTest fixtures run only in the current optional job; original base reports retain their original commit and run."
+}
