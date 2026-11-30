@@ -111,6 +111,7 @@ public final class KeeperGameTests {
     private static final String END = "minecraft:the_end";
     private static final String ABSENT = "raidkeeper_tests:absent_dimension";
     private static final String NOISE_PROBE = "raidkeeper_tests:noise_probe";
+    private static final int MAX_NATIVE_HOST_TICKS = 600;
     private static final Path RESULT = Path.of("raidkeeper-gametest-results.json");
     private static final Path MARKER = Path.of("raidkeeper-gametest-persistence.json");
 
@@ -132,10 +133,12 @@ public final class KeeperGameTests {
         private FakePlayer player;
         private RaidCrystalBlockEntity hostCrystal;
         private CompletableFuture<Optional<RaidBoss>> bossRequest;
+        private ResourceLocation hostedBossId;
         private RaidSession session;
         private NativeRaidBattleFixture battleFixture;
         private BlockPos raidHome;
         private int polls;
+        private int hostPolls;
         private boolean finished;
         private boolean leavePersistence;
         private int decorationJobIndex;
@@ -911,6 +914,7 @@ public final class KeeperGameTests {
                 check(!boss.isAdventure(), "The chosen upstream baseline raid unexpectedly became an adventure");
                 check(!CobblemonRaidDens.TIER_CONFIG.get(boss.getTier()).requiresKey() && boss.getKey().isEmpty(),
                         "This smoke fixture requires a no-key upstream baseline raid");
+                hostedBossId = boss.getId();
                 hostCrystal.generateRaidBoss(boss, overworld, hostCrystal.getBlockPos(), hostCrystal.getBlockState(), false);
                 player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                 player.setPos(hostCrystal.getBlockPos().getX() + 0.5, hostCrystal.getBlockPos().getY() + 1,
@@ -923,11 +927,47 @@ public final class KeeperGameTests {
                 check(interaction.consumesAction(), "Ordinary crystal interaction did not start the raid");
                 check(session != null && !session.isFinished(), "No real active upstream RaidSession was created");
                 check(session.getHost().equals(player.getUUID()), "The real raid host was not the test player");
-                check(session.getActive() != null && session.getActive().getBossEntity() != null, "The upstream raid did not spawn its real boss entity");
-                check(RaidJoinHelper.isParticipating(player, false), "The upstream participant registry did not register the host");
-                check(player.serverLevel() == ModDimensions.getRaidDimension(server), "The host was not teleported to the actual raid dimension");
-                check(hostCrystal.getRaidBoss().getId().equals(boss.getId()), "The control addon changed the raid definition");
-                pass("real_raid_host_and_session", "Normal server crystal interaction created a real upstream session, spawned its Magikarp boss, registered the host and teleported to the upstream raid dimension while spawning=false and can_break=false. This record covers hosting; native battle initialization is checked separately.");
+                // Native RaidNode.run schedules even a single ordinary boss after 40 ticks, then
+                // resolves it through the registry callback. Do not repeat hosting or spawn it here.
+                hostPolls = 0;
+                helper.runAfterDelay(1, this::awaitHostedRaidReady);
+            } catch (Throwable failure) {
+                fail(failure);
+            }
+        }
+
+        private void awaitHostedRaidReady() {
+            if (finished) return;
+            try {
+                hostPolls++;
+                check(session != null && RaidHelper.ACTIVE_RAIDS.get(hostCrystal.getUuid()) == session,
+                        "The original native hosted session disappeared before its boss became ready");
+                check(!session.isFinished(), "The native session ended before its boss became ready: " + session.getRaidState());
+                check(session.getHost().equals(player.getUUID()), "The native session changed its host while starting");
+                ServerLevel raidLevel = ModDimensions.getRaidDimension(server);
+                var active = session.getActive();
+                var bossEntity = active == null ? null : active.getBossEntity();
+                boolean participating = RaidJoinHelper.isParticipating(player, session.getRaid())
+                        && session.getPlayers().contains(player);
+                boolean teleported = raidLevel != null && player.serverLevel() == raidLevel;
+                boolean bossPresent = raidLevel != null && bossEntity != null && !bossEntity.isRemoved()
+                        && bossEntity.level() == raidLevel && raidLevel.getEntity(bossEntity.getId()) == bossEntity;
+                if (!participating || !teleported || !bossPresent) {
+                    check(hostPolls < MAX_NATIVE_HOST_TICKS,
+                            "Timed out waiting for the native scheduled host lifecycle: polls=" + hostPolls
+                                    + ", activeInstance=" + (active != null) + ", bossEntity=" + (bossEntity != null)
+                                    + ", bossRegistered=" + bossPresent + ", participant=" + participating
+                                    + ", teleported=" + teleported + ", playerDimension=" + player.level().dimension().location());
+                    helper.runAfterDelay(1, this::awaitHostedRaidReady);
+                    return;
+                }
+                check(hostCrystal.getRaidBoss() != null && hostCrystal.getRaidBoss().getId().equals(hostedBossId),
+                        "The control addon changed the raid definition");
+                pass("real_raid_host_and_session", "One normal server crystal interaction created a real upstream session. "
+                        + "After " + hostPolls + " readiness polls, the upstream scheduled lifecycle had registered its "
+                        + "Magikarp boss in the actual raid level, retained the host participant and teleported the host "
+                        + "while spawning=false and can_break=false. No direct boss spawning was called. "
+                        + "This record covers hosting; native battle initialization is checked separately.");
                 set(false, true, Map.of(OVERWORLD, 0, END, 0));
                 FakePlayer outside = new FakePlayer(overworld, new GameProfile(UUID.fromString("23ba5791-54b7-4f92-b2fc-e296ed5b4924"), "KeeperBreakProbe"));
                 outside.setGameMode(GameType.SURVIVAL);
