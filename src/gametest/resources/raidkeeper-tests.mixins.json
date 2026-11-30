@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.anya.raidkeeper.gametest.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["CarryPickupObservationMixin", "WandDestroyObservationMixin", "GameTestDimensionsMixin", "PlayerListAccessor"],
+  "mixins": ["CarryPickupObservationMixin", "WandDestroyObservationMixin", "GameTestDimensionsMixin", "PlayerListAccessor", "FakePlayerChannelProbeMixin"],
   "injectors": {"defaultRequire": 1}
 }

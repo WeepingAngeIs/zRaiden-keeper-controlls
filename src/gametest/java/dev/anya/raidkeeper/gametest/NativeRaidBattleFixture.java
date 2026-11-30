@@ -19,6 +19,7 @@ import com.necro.raid.dens.common.util.RaidUtils;
 import dev.anya.raidkeeper.gametest.mixin.PlayerListAccessor;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -35,8 +36,11 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
     public static final String SCOPE = "The native RaidChallengePacket handler accepted a real party Pokemon, "
             + "registered the same battle in RaidInstance and BattleRegistry with a resolvable PlayerBattleActor, "
             + "and reached started/not-ended plus a first turn or player request and a real Pokemon send-out. "
-            + "This is a registered FakePlayer server/Showdown fixture; no client login, packet transport, victory or reward is claimed.";
+            + "This is a registered FakePlayer server/Showdown fixture with no negotiated client channels; "
+            + "a test-only capability probe returns false while native packet sends remain no-ops. "
+            + "No client login, packet transport, victory or reward is claimed.";
     private static final int MAX_START_TICKS = 600;
+    private static final ResourceLocation CHANNEL_PROBE = ResourceLocation.fromNamespaceAndPath("raidkeeper_tests", "no_transport");
 
     private final FakePlayer player;
     private final MinecraftServer server;
@@ -68,6 +72,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
     public static NativeRaidBattleFixture register(FakePlayer player) {
         NativeRaidBattleFixture fixture = new NativeRaidBattleFixture(player);
         fixture.requireServerThread();
+        fixture.requireDisconnectedFixture();
         require(!fixture.playersByUuid.containsKey(player.getUUID())
                         && fixture.players.stream().noneMatch(existing -> existing.getUUID().equals(player.getUUID())),
                 "The battle fixture refuses to replace an existing player registration");
@@ -96,8 +101,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
         try {
             require(server.getPlayerList().getPlayer(player.getUUID()) == player,
                     "The fixture player was unregistered before the native challenge");
-            require(player.connection == originalConnection && !player.hasDisconnected(),
-                    "The fixture must retain its native FakePlayer packet handler");
+            requireDisconnectedFixture();
             RaidInstance active = session.getActive();
             require(active != null && active.getBattles().isEmpty(), "Expected a fresh native raid instance");
             require(BattleRegistry.getBattleByParticipatingPlayer(player) == null,
@@ -232,6 +236,15 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
 
     private void requireServerThread() {
         require(server.isSameThread(), "Native battle fixture must run on the server thread");
+    }
+
+    private void requireDisconnectedFixture() {
+        require(player.connection == originalConnection && !player.hasDisconnected(),
+                "The fixture must retain its native FakePlayer packet handler");
+        require(originalConnection.getConnection().channel() == null,
+                "The server-only fixture must not create a client transport channel");
+        require(!originalConnection.hasChannel(CHANNEL_PROBE),
+                "A disconnected FakePlayer must not advertise negotiated payload channels");
     }
 
     private static void cleanupStep(List<Throwable> failures, Runnable action) {
