@@ -25,6 +25,7 @@ import dev.anya.raidkeeper.server.KeeperProtection;
 import dev.anya.raidkeeper.server.KeeperService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -48,12 +49,18 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
@@ -80,9 +87,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -331,14 +341,16 @@ public final class KeeperGameTests {
             }
             DecorationJob job = decorationJobs.get(decorationJobIndex);
             set(job.spawning(), true, Map.of(job.level().dimension().location().toString(), job.rate()));
-            int base = findFreshRegion(job.level(), 16384 + 256 * decorationJobIndex);
+            // Freshness is established from storage and loaded chunks, not by choosing extreme coordinates.
+            int base = findFreshRegion(job, 1024 + 256 * decorationJobIndex);
             decoration = new DecorationRun(job, base + 8, base + 8);
             decorationJobIndex++;
             helper.runAfterDelay(1, this::generateNextChunk);
         }
 
         /** Require an absent region file plus unloaded chunks before requesting any generation. */
-        private int findFreshRegion(ServerLevel level, int candidate) {
+        private int findFreshRegion(DecorationJob job, int candidate) {
+            ServerLevel level = job.level();
             Path world = server.getWorldPath(LevelResource.ROOT);
             ResourceLocation dimension = level.dimension().location();
             Path folder;
@@ -346,19 +358,94 @@ public final class KeeperGameTests {
             else if (level.dimension().equals(Level.NETHER)) folder = world.resolve("DIM-1");
             else if (level.dimension().equals(Level.END)) folder = world.resolve("DIM1");
             else folder = world.resolve("dimensions").resolve(dimension.getNamespace()).resolve(dimension.getPath());
+            int rejectedTerrain = 0;
+            String lastTerrain = "No fresh candidate was available";
             for (int attempt = 0; attempt < 32; attempt++, candidate += 128) {
                 Path region = folder.resolve("region").resolve("r." + (candidate >> 5) + "." + (candidate >> 5) + ".mca");
                 if (Files.exists(region)) continue;
-                boolean loaded = false;
-                // The 8x8 target and its neighboring generation dependency halo lie inside this region.
-                for (int x = candidate; x < candidate + 24 && !loaded; x++) {
-                    for (int z = candidate; z < candidate + 24; z++) {
-                        if (level.getChunkSource().getChunkNow(x, z) != null) { loaded = true; break; }
-                    }
+                if (!unloadedFootprint(level, candidate)) continue;
+                TerrainProbe terrain = sampleNativeTerrain(job, candidate + 8);
+                lastTerrain = terrain.describe();
+                check(!Files.exists(region) && unloadedFootprint(level, candidate),
+                        "Native base-terrain inspection unexpectedly loaded or saved real chunks for " + dimension);
+                if (terrain.suitable()) {
+                    pass("terrain_admission_" + dimension + "_" + job.mode(),
+                            "Existing generator base columns and biome source inspected before FULL chunk requests; "
+                                    + "first chunk=" + (candidate + 8) + "," + (candidate + 8)
+                                    + ", rejected fresh terrain candidates=" + rejectedTerrain + "; " + lastTerrain
+                                    + ". Admission only: actual native decoration is verified separately.");
+                    return candidate;
                 }
-                if (!loaded) return candidate;
+                rejectedTerrain++;
+                LOG.info("RAIDKEEPER_TERRAIN_REJECT {} {} firstChunk={},{} {}", dimension, job.mode(),
+                        candidate + 8, candidate + 8, lastTerrain);
             }
-            throw new GameTestAssertException("Could not find a previously absent region for " + dimension);
+            throw new GameTestAssertException("Could not find a previously absent region with sampled native ground and "
+                    + "Raid Dens biome attachment for " + dimension + " after 32 candidates; " + lastTerrain);
+        }
+
+        private boolean unloadedFootprint(ServerLevel level, int candidate) {
+            // The 8x8 target and its neighboring generation dependency halo lie inside this region.
+            for (int x = candidate; x < candidate + 24; x++) {
+                for (int z = candidate; z < candidate + 24; z++) {
+                    if (level.getChunkSource().getChunkNow(x, z) != null) return false;
+                }
+            }
+            return true;
+        }
+
+        private TerrainProbe sampleNativeTerrain(DecorationJob job, int firstChunk) {
+            ServerLevel level = job.level();
+            NativeBaseColumns columns = new NativeBaseColumns(level);
+            TerrainProbe result = new TerrainProbe();
+            var featureKey = ResourceKey.create(Registries.PLACED_FEATURE,
+                    ResourceLocation.parse("cobblemonraiddens:raid_den_placed"));
+            var spawnable = TagKey.create(Registries.BIOME, ResourceLocation.parse("cobblemonraiddens:raid_spawnable"));
+            int rows = (job.limit() + 7) / 8;
+            for (int row = 0; row < rows; row += Math.max(1, rows / 4)) {
+                for (int column = 0; column < 8; column += 2) {
+                    int x = (firstChunk + column) * 16 + 8;
+                    int z = (firstChunk + row) * 16 + 8;
+                    int reportedHeight = columns.generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG,
+                            level, columns.random);
+                    // Some real mod generators report the last ground Y from getBaseHeight rather
+                    // than vanilla's first-air Y. Derive the surface from their actual native column.
+                    int height = columns.firstAirAboveSurface(x, z);
+                    var biome = columns.generator.getBiomeSource().getNoiseBiome(QuartPos.fromBlock(x),
+                            QuartPos.fromBlock(Math.max(height, level.getMinBuildHeight() + 1)), QuartPos.fromBlock(z),
+                            columns.random.sampler());
+                    boolean attached = biome.value().getGenerationSettings().features().stream()
+                            .flatMap(set -> set.stream()).anyMatch(feature -> feature.is(featureKey));
+                    String biomeId = biome.unwrapKey().map(key -> key.location().toString()).orElse("<unkeyed>");
+                    result.biomes.add(biomeId + ":attached=" + attached);
+                    result.samples++;
+                    boolean voidColumn = height <= level.getMinBuildHeight() || height >= level.getMaxBuildHeight();
+                    BlockPos target = new BlockPos(x, height, z);
+                    BlockState ground = columns.getBlockState(target.below());
+                    BlockState above = columns.getBlockState(target);
+                    boolean fluid = !ground.getFluidState().isEmpty();
+                    boolean clear = above.isAir();
+                    boolean sturdy = !ground.isAir() && ground.isFaceSturdy(columns, target.below(), Direction.UP);
+                    boolean compatible = attached && biome.is(spawnable);
+                    boolean viable = !voidColumn && !fluid && clear && sturdy && compatible;
+                    if (voidColumn) result.voidColumns++;
+                    if (fluid) result.fluidColumns++;
+                    if (!clear) result.headroomRejected++;
+                    if (!sturdy) result.supportRejected++;
+                    if (!compatible) result.biomeRejected++;
+                    String detail = "(" + x + "," + height + "," + z + ") biome=" + biomeId
+                            + " ground=" + BuiltInRegistries.BLOCK.getKey(ground.getBlock())
+                            + " reportedBaseHeight=" + reportedHeight + " airAbove=" + clear
+                            + " sturdy=" + sturdy + " attached=" + attached;
+                    if (viable) {
+                        result.viable++;
+                        result.rows.add(row);
+                        result.columns.add(column);
+                        if (result.validExamples.size() < 4) result.validExamples.add(detail);
+                    } else if (result.invalidExamples.size() < 2) result.invalidExamples.add(detail);
+                }
+            }
+            return result;
         }
 
         private void generateNextChunk() {
@@ -1095,6 +1182,67 @@ public final class KeeperGameTests {
     private record DenSnapshot(ServerLevel level, BlockPos pos, BlockState state, BlockEntity entity, CompoundTag nbt) {}
 
     private record DecorationJob(ServerLevel level, boolean spawning, int rate, int limit, String mode, String scope) {}
+
+    /** Read-only native base columns, without consulting actual world blocks or requesting chunks. */
+    private static final class NativeBaseColumns implements BlockGetter {
+        private final ServerLevel level;
+        private final ChunkGenerator generator;
+        private final RandomState random;
+        private final Map<Long, NoiseColumn> columns = new HashMap<>();
+
+        private NativeBaseColumns(ServerLevel level) {
+            this.level = level;
+            this.generator = level.getChunkSource().getGenerator();
+            this.random = level.getChunkSource().randomState();
+        }
+
+        @Override
+        public BlockState getBlockState(BlockPos pos) {
+            return column(pos.getX(), pos.getZ()).getBlock(pos.getY());
+        }
+
+        private NoiseColumn column(int x, int z) {
+            long key = ((long) x << 32) ^ (z & 0xffffffffL);
+            return columns.computeIfAbsent(key, ignored -> generator.getBaseColumn(x, z, level, random));
+        }
+
+        private int firstAirAboveSurface(int x, int z) {
+            NoiseColumn nativeColumn = column(x, z);
+            for (int y = level.getMaxBuildHeight() - 1; y >= level.getMinBuildHeight(); y--) {
+                if (!nativeColumn.getBlock(y).isAir()) return y + 1;
+            }
+            return level.getMinBuildHeight();
+        }
+
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+        @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+        @Override public int getHeight() { return level.getHeight(); }
+        @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
+    }
+
+    private static final class TerrainProbe {
+        private int samples;
+        private int viable;
+        private int voidColumns;
+        private int fluidColumns;
+        private int headroomRejected;
+        private int supportRejected;
+        private int biomeRejected;
+        private final Set<Integer> rows = new LinkedHashSet<>();
+        private final Set<Integer> columns = new LinkedHashSet<>();
+        private final Set<String> biomes = new LinkedHashSet<>();
+        private final List<String> validExamples = new ArrayList<>();
+        private final List<String> invalidExamples = new ArrayList<>();
+
+        private boolean suitable() { return viable >= 4 && rows.size() >= 2 && columns.size() >= 2; }
+
+        private String describe() {
+            return "samples=" + samples + ", viable=" + viable + ", viableRows=" + rows.size()
+                    + ", viableColumns=" + columns.size() + ", rejects[void=" + voidColumns + ", fluid=" + fluidColumns
+                    + ", headroom=" + headroomRejected + ", support=" + supportRejected + ", biome=" + biomeRejected
+                    + "], biomes=" + biomes + ", supportedExamples=" + validExamples + ", rejectedExamples=" + invalidExamples;
+        }
+    }
 
     private static final class DecorationRun {
         private final DecorationJob job;

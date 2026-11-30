@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
@@ -105,37 +106,94 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether the production screen needs new captures
+        id: visual-plan
+        run: python3 ci/visual_capture_plan.py plan
+      - name: Reuse original captures from the verified source run
+        if: steps.visual-plan.outputs.reuse == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.visual-plan.outputs.source_artifact }}
+          run-id: ${{ steps.visual-plan.outputs.capture_run }}
+          github-token: ${{ github.token }}
+          path: run-visualtest
       - uses: actions/setup-java@v4
+        if: steps.visual-plan.outputs.reuse != 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.visual-plan.outputs.reuse != 'true'
         with:
           cache-read-only: false
       - name: Render the actual settings screen in a disconnected hosted client
+        if: steps.visual-plan.outputs.reuse != 'true'
         timeout-minutes: 12
         run: xvfb-run -a -s '-screen 0 1280x1024x24' ./gradlew --no-daemon runVisualClient
-      - name: Verify captured layout evidence
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          root = Path('run-visualtest')
-          result = json.loads((root / 'visual-fixtures-result.json').read_text())
-          assert result['passed'] is True
-          assert result['worldOpened'] is False and result['serverConnected'] is False
-          assert result['networkActionsInvoked'] == 0
-          assert len(result['scenarios']) == 7
-          for scenario in result['scenarios']:
-              assert (root / 'screenshots' / scenario['screenshot']).stat().st_size > 0
-          PY
+      - name: Record the actual capture run and scope
+        if: always() && steps.visual-plan.outcome == 'success'
+        run: >-
+          python3 ci/visual_capture_plan.py provenance
+          --capture-dir run-visualtest
+          --reused '${{ steps.visual-plan.outputs.reuse }}'
+          --job-conclusion '${{ job.status }}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Raid-Den-Keeper-Controls-screen-evidence
           path: |
+            run-visualtest/capture-provenance.json
             run-visualtest/visual-fixtures-result.json
             run-visualtest/screenshots/
             run-visualtest/logs/
             run-visualtest/crash-reports/
           if-no-files-found: warn
+  evidence-batch:
+    if: always()
+    needs: [build, optional-dimensions, visual-layout]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download headless base and restart evidence
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Raid-Den-Keeper-Controls-build-evidence
+          path: build/evidence-input/base
+      - name: Download optional-world headless evidence
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Raid-Den-Keeper-Controls-optional-world-evidence
+          path: build/evidence-input/optional
+      - name: Download original client captures and their provenance
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Raid-Den-Keeper-Controls-screen-evidence
+          path: build/evidence-input/visual
+      - name: Download exact JAR identity when the base checks passed
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: Raid-Den-Keeper-Controls-test-jar
+          path: build/evidence-input/delivery
+      - name: Consolidate this batch without rerunning checks
+        run: >-
+          python3 ci/collect_evidence.py
+          --build-evidence build/evidence-input/base
+          --optional-evidence build/evidence-input/optional
+          --visual-evidence build/evidence-input/visual
+          --delivery build/evidence-input/delivery
+          --output build/test-evidence
+          --build-conclusion '${{ needs.build.result }}'
+          --optional-conclusion '${{ needs.optional-dimensions.result }}'
+          --visual-conclusion '${{ needs.visual-layout.result }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Raid-Den-Keeper-Controls-test-evidence
+          path: build/test-evidence/
+          if-no-files-found: error

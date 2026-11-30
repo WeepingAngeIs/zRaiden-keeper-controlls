@@ -10,9 +10,12 @@ Results belong to the exact Actions run and commit. Compilation alone is not run
 | --- | --- | --- |
 | `build` | Product compilation; 18 config-validation/lossless-JSON5 unit tests; archive and 23 preserved reference-file hashes; runtime suite with optional worlds absent; a second server JVM for saved-config persistence | JUnit reports, `integration.json`, `restart.json`, Minecraft logs, dependency hashes, exact test JAR and checksum |
 | `optional-dimensions` | The same server controls with the actual supplied Aether 1.5.10 and Eternal Starlight 0.9.1 files and their exact required pack dependencies; both real dimensions are required to be present | `optional-dimensions.json`, Minecraft logs, dependency hashes |
-| `visual-layout` | A disconnected Minecraft client renders the production settings screen with clearly labeled synthetic values at 960×600/scale 2, 640×480/effective scale 2, and 960×720/scale 3 | Seven PNGs and `visual-fixtures-result.json` |
+| `visual-layout` | A disconnected Minecraft client renders the production settings screen with clearly labeled synthetic values at 960×600/scale 2, 640×480/effective scale 2, and 960×720/scale 3; unchanged production/fixture/build inputs reuse the completed original captures | Seven original PNGs, `visual-fixtures-result.json`, and actual capture provenance |
+| `evidence-batch` | Consolidates the existing job outputs without executing tests again | One `Raid-Den-Keeper-Controls-test-evidence` artifact containing `EVIDENCE.md`, `index.json`, original captures, headless reports/logs, exact JAR identity when available, and SHA-256 checksums |
 
 The runtime and visual harnesses are separate source sets. Their classes, passive observation mixins, test dimensions and bootstrap modification are excluded from the product JAR. The product archive check also rejects bundled upstream classes and additional world-generation/biome-modifier data.
+
+Capture reuse preserves the original run and commit; it never labels an older screenshot as captured against the current JAR. The index explicitly distinguishes the disconnected visual demo from headless checks, which have no screenshot. Copying is allowlisted to evidence files, and original PNG bytes are hash-checked during consolidation. Player saves, worlds, options, account/credential files and unrelated asset directories are excluded.
 
 ## What runtime checks establish
 

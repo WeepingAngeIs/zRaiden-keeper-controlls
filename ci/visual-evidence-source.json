@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46516861354",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46516861354",
+  "commit": "135197b01869e6d39c56000664501e8199a3bde5",
+  "job_name": "visual-layout",
+  "job_conclusion": "success",
+  "source_artifact": "Raid-Den-Keeper-Controls-screen-evidence",
+  "scenario_count": 7,
+  "compared_paths": [
+    "src/main",
+    "src/visualtest",
+    "build.gradle",
+    "settings.gradle",
+    "gradle.properties",
+    "gradle/"
+  ]
+}
