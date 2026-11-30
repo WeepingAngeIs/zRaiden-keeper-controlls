@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.anya.raidkeeper.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ProtectedChunkMixin",
+    "ProtectedBlockEntityMixin",
+    "GenerationConfigMixin",
+    "TierConfigMixin",
+    "CarryOnPickupMixin",
+    "NativeArenaPlacementMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

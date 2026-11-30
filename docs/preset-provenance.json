@@ -1,0 +1,196 @@
+{
+  "sources": [
+    {
+      "archive": "Cobblemon Unyielding-1.0.14.zip",
+      "archive_bytes": 315700449,
+      "archive_sha256": "e8ca8063be848a7e7658eb7bc8cd0dc08da06cf5b8e33f7fe7e3ddac23f5e0a0",
+      "minecraft": {
+        "version": "1.21.1",
+        "modLoaders": [
+          {
+            "id": "neoforge-21.1.249",
+            "primary": true
+          }
+        ],
+        "recommendedRam": 8192
+      },
+      "pack_version": "1.0.14",
+      "source_status": "User-supplied archive. 1.0.14 was reported accepted by CurseForge; 1.0.15 was supplied with a rejection report. Neither proves current live/server file identity.",
+      "files": [
+        {
+          "path": "config/cobblemonraiddens/blacklist.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/blacklist.json5",
+          "bytes": 870,
+          "sha256": "61245aa75e8e02952033ae2ac9e9da686d3d9f6a6a38fbab8c171f7826bf69dd"
+        },
+        {
+          "path": "config/cobblemonraiddens/client.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/client.json5",
+          "bytes": 1057,
+          "sha256": "94983af4333ec51dc273b0420272eed392ecd12fa9a1104772c9b9ced245f76a"
+        },
+        {
+          "path": "config/cobblemonraiddens/common.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/common.json5",
+          "bytes": 2367,
+          "sha256": "3aaa0f0fa99f58a6ce6d33ca14363d80ad9478c98bf4555784dde2eabf62bd13"
+        },
+        {
+          "path": "config/cobblemonraiddens/conditions.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/conditions.json5",
+          "bytes": 459,
+          "sha256": "ddc73b1a539e1f78e8daed69e4795734a19dc5fc511d5309e8b34b4585baed49"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_five.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_five.json5",
+          "bytes": 2288,
+          "sha256": "b9085845292cafea44a1eac591baba50bcfe8c9a27651aa870a2c21a42db7173"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_four.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_four.json5",
+          "bytes": 2285,
+          "sha256": "b608aa007eb82555392e45d7de43d4a9b9466b031f22031474e5882481b3b897"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_one.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_one.json5",
+          "bytes": 2281,
+          "sha256": "6d76a4b606efb96fd9e1c91ac7f42959cc4611a50454266d7a3ee15bb1ff0f80"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_seven.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_seven.json5",
+          "bytes": 2324,
+          "sha256": "4aab90da41873e33e961bfe906fd785c59b10ca318db0c6f4b649d62d4f47fd2"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_six.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_six.json5",
+          "bytes": 2287,
+          "sha256": "d355d8d2bd9d70d1b50f95a01c37f821ee7bd1b96df10b76252a0321680b1cef"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_three.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_three.json5",
+          "bytes": 2281,
+          "sha256": "8a3c3a3f938e0d8f01003070b9cb0266c2658257c7f09dbd48dedb0362277afe"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_two.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_two.json5",
+          "bytes": 2281,
+          "sha256": "8979d8b31279df8d6b2ae744bc74d81f930481108070e373369d60ff55ffb9da"
+        }
+      ]
+    },
+    {
+      "archive": "Cobblemon Unyielding-1.0.15.zip",
+      "archive_bytes": 315728085,
+      "archive_sha256": "a8675046c89baef05428269218160e121f1452e7bf6c7ce07f1cb1b171dcc27e",
+      "minecraft": {
+        "version": "1.21.1",
+        "modLoaders": [
+          {
+            "id": "neoforge-21.1.249",
+            "primary": true
+          }
+        ],
+        "recommendedRam": 8192
+      },
+      "pack_version": "1.0.15",
+      "source_status": "User-supplied archive. 1.0.14 was reported accepted by CurseForge; 1.0.15 was supplied with a rejection report. Neither proves current live/server file identity.",
+      "files": [
+        {
+          "path": "config/cobblemonraiddens/blacklist.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/blacklist.json5",
+          "bytes": 870,
+          "sha256": "61245aa75e8e02952033ae2ac9e9da686d3d9f6a6a38fbab8c171f7826bf69dd"
+        },
+        {
+          "path": "config/cobblemonraiddens/client.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/client.json5",
+          "bytes": 1057,
+          "sha256": "94983af4333ec51dc273b0420272eed392ecd12fa9a1104772c9b9ced245f76a"
+        },
+        {
+          "path": "config/cobblemonraiddens/common.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/common.json5",
+          "bytes": 2504,
+          "sha256": "5072638869906d021c8156fbfe5f33ee5d24b177256f3ef9431ab351ac8e71c3"
+        },
+        {
+          "path": "config/cobblemonraiddens/conditions.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/conditions.json5",
+          "bytes": 459,
+          "sha256": "ddc73b1a539e1f78e8daed69e4795734a19dc5fc511d5309e8b34b4585baed49"
+        },
+        {
+          "path": "config/cobblemonraiddens/generator.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/generator.json5",
+          "bytes": 872,
+          "sha256": "2b4ac03fbad6269eed8e56d359cdbd4501faaaca597a29b7d3ac0dcea5549256"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_five.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_five.json5",
+          "bytes": 2467,
+          "sha256": "0cd4a8c865028ecd4da787d2a990a99665d89d4b0c9982b4f7d2259e80b7cb11"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_four.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_four.json5",
+          "bytes": 2464,
+          "sha256": "3911f878d4d0f475d64c4a9d632c68c2eb582d11847533b02a653ce407886152"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_one.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_one.json5",
+          "bytes": 2460,
+          "sha256": "9a34aee24d643d3eae06f429b5832f44d2732d346e56f79021611238daae0d23"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_seven.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_seven.json5",
+          "bytes": 2503,
+          "sha256": "7111a107046700a76dade2fa14ab9ab98ac9d56f3f9b3a80d52ce361117219a7"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_six.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_six.json5",
+          "bytes": 2466,
+          "sha256": "877531f9a5ac657360de037de4749f35f6e2aa5768fbbbd88bca72b516faec1c"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_three.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_three.json5",
+          "bytes": 2460,
+          "sha256": "c3586d2d0363d70a0074e5dc012ba292409d26f31a11c61865b05fe67554167a"
+        },
+        {
+          "path": "config/cobblemonraiddens/tier_two.json5",
+          "archive_path": "overrides/config/cobblemonraiddens/tier_two.json5",
+          "bytes": 2460,
+          "sha256": "41430d1105d86767e9acbffa86a1c016dc41ff01215364e9c921c136a94fccc4"
+        }
+      ]
+    }
+  ],
+  "active_behavior": "Always inherit installed runtime configuration. Bundled reference presets are never automatically applied.",
+  "pinned_mods": {
+    "cobblemon": {
+      "projectID": 687131,
+      "fileID": 9341850,
+      "version": "1.8.4+1.21.1"
+    },
+    "cobblemonraiddens": {
+      "projectID": 1349231,
+      "fileID": 9807498,
+      "version": "0.14.4+1.21.1"
+    },
+    "neoforge": "21.1.249"
+  },
+  "upstream_source_commit": "fd5dc614e0e2f7e49f47e9440f2e7ac60204385d",
+  "mdk_commit": "82b1a8d55938b8209e09848c626e5b8d0f9caaf9"
+}

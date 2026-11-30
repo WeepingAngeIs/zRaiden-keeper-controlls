@@ -1,0 +1,85 @@
+{
+  "archive": "Cobblemon Unyielding-1.0.14.zip",
+  "archive_bytes": 315700449,
+  "archive_sha256": "e8ca8063be848a7e7658eb7bc8cd0dc08da06cf5b8e33f7fe7e3ddac23f5e0a0",
+  "minecraft": {
+    "version": "1.21.1",
+    "modLoaders": [
+      {
+        "id": "neoforge-21.1.249",
+        "primary": true
+      }
+    ],
+    "recommendedRam": 8192
+  },
+  "pack_version": "1.0.14",
+  "source_status": "User-supplied archive. 1.0.14 was reported accepted by CurseForge; 1.0.15 was supplied with a rejection report. Neither proves current live/server file identity.",
+  "files": [
+    {
+      "path": "config/cobblemonraiddens/blacklist.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/blacklist.json5",
+      "bytes": 870,
+      "sha256": "61245aa75e8e02952033ae2ac9e9da686d3d9f6a6a38fbab8c171f7826bf69dd"
+    },
+    {
+      "path": "config/cobblemonraiddens/client.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/client.json5",
+      "bytes": 1057,
+      "sha256": "94983af4333ec51dc273b0420272eed392ecd12fa9a1104772c9b9ced245f76a"
+    },
+    {
+      "path": "config/cobblemonraiddens/common.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/common.json5",
+      "bytes": 2367,
+      "sha256": "3aaa0f0fa99f58a6ce6d33ca14363d80ad9478c98bf4555784dde2eabf62bd13"
+    },
+    {
+      "path": "config/cobblemonraiddens/conditions.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/conditions.json5",
+      "bytes": 459,
+      "sha256": "ddc73b1a539e1f78e8daed69e4795734a19dc5fc511d5309e8b34b4585baed49"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_five.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_five.json5",
+      "bytes": 2288,
+      "sha256": "b9085845292cafea44a1eac591baba50bcfe8c9a27651aa870a2c21a42db7173"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_four.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_four.json5",
+      "bytes": 2285,
+      "sha256": "b608aa007eb82555392e45d7de43d4a9b9466b031f22031474e5882481b3b897"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_one.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_one.json5",
+      "bytes": 2281,
+      "sha256": "6d76a4b606efb96fd9e1c91ac7f42959cc4611a50454266d7a3ee15bb1ff0f80"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_seven.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_seven.json5",
+      "bytes": 2324,
+      "sha256": "4aab90da41873e33e961bfe906fd785c59b10ca318db0c6f4b649d62d4f47fd2"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_six.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_six.json5",
+      "bytes": 2287,
+      "sha256": "d355d8d2bd9d70d1b50f95a01c37f821ee7bd1b96df10b76252a0321680b1cef"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_three.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_three.json5",
+      "bytes": 2281,
+      "sha256": "8a3c3a3f938e0d8f01003070b9cb0266c2658257c7f09dbd48dedb0362277afe"
+    },
+    {
+      "path": "config/cobblemonraiddens/tier_two.json5",
+      "archive_path": "overrides/config/cobblemonraiddens/tier_two.json5",
+      "bytes": 2281,
+      "sha256": "8979d8b31279df8d6b2ae744bc74d81f930481108070e373369d60ff55ffb9da"
+    }
+  ]
+}

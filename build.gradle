@@ -1,0 +1,88 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+group = 'dev.anya.raidkeeper'
+version = mod_version
+base { archivesName = 'Raid-Den-Keeper-Controls-1.21.1-neoforge' }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://cursemaven.com'; content { includeGroup 'curse.maven' } }
+}
+
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    gametestImplementation.extendsFrom implementation
+    gametestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+neoForge {
+    version = '21.1.249'
+    addModdingDependenciesTo(sourceSets.gametest)
+    runs {
+        gameTestServer {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.gametest
+            gameDirectory = file('run-gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'raidkeeper_tests'
+            jvmArgument '-Xmx4G'
+        }
+        client {
+            client()
+            gameDirectory = file('run-client')
+            jvmArgument '-Xmx4G'
+        }
+    }
+    mods {
+        raidkeeper { sourceSet sourceSets.main }
+        raidkeeper_tests { sourceSet sourceSets.gametest }
+    }
+}
+
+dependencies {
+    // Exact CurseForge file IDs from the supplied Unyielding 1.0.15 manifest.
+    implementation 'curse.maven:cobblemon-687131:9341850'
+    implementation 'curse.maven:cobblemonraiddens-1349231:9807498'
+    implementation 'curse.maven:cloth-config-348521:5729127'
+    runtimeOnly 'curse.maven:geckolib-388172:8893490'
+    runtimeOnly 'curse.maven:kotlin-for-forge-351264:8335665'
+    runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9807398'
+    runtimeOnly 'curse.maven:architectury-419699:8492726'
+    runtimeOnly 'curse.maven:carry-on-274259:8512888'
+    gametestImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 21 }
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+tasks.named('test', Test) { useJUnitPlatform(); maxHeapSize = '768m' }
+tasks.named('processResources') {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
+}
+tasks.named('jar') { from('LICENSE') }
+
+tasks.register('dependencyEvidence') {
+    doLast {
+        def output = file('build/reports/dependencies.sha256')
+        output.parentFile.mkdirs()
+        output.text = configurations.runtimeClasspath.files.findAll { it.name.endsWith('.jar') }.sort { it.name }.collect { f ->
+            def md = java.security.MessageDigest.getInstance('SHA-256')
+            f.withInputStream { stream -> byte[] b = new byte[65536]; int n; while ((n = stream.read(b)) != -1) md.update(b, 0, n) }
+            "${md.digest().encodeHex()}  ${f.name} (${f.length()} bytes)"
+        }.join('\n') + '\n'
+    }
+}
