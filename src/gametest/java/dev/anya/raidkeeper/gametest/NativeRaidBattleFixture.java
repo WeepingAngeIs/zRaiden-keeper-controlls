@@ -33,13 +33,15 @@ import java.util.function.Consumer;
 
 /** Real native battle code with a registered fake player; no logged-in client or packet transport is simulated. */
 public final class NativeRaidBattleFixture implements AutoCloseable {
-    public static final String SCOPE = "The native RaidChallengePacket handler accepted a real party Pokemon, "
+    public static final String SCOPE = "After the native boss entity tick established its sent-out state, "
+            + "the native RaidChallengePacket handler accepted a real party Pokemon, "
             + "registered the same battle in RaidInstance and BattleRegistry with a resolvable PlayerBattleActor, "
             + "and reached started/not-ended plus a first turn or player request and a real Pokemon send-out. "
             + "This is a registered FakePlayer server/Showdown fixture with no negotiated client channels; "
             + "a test-only capability probe returns false while native packet sends remain no-ops. "
             + "No client login, packet transport, victory or reward is claimed.";
     private static final int MAX_START_TICKS = 600;
+    private static final int MAX_BOSS_READY_TICKS = 200;
     private static final ResourceLocation CHANNEL_PROBE = ResourceLocation.fromNamespaceAndPath("raidkeeper_tests", "no_transport");
 
     private final FakePlayer player;
@@ -58,6 +60,7 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
     private PokemonBattle battle;
     private RaidSession session;
     private int waitedTicks;
+    private int bossReadyTicks;
 
     private NativeRaidBattleFixture(FakePlayer player) {
         this.player = player;
@@ -98,6 +101,11 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
         require(!begun && !closed, "The native battle fixture can only begin once");
         begun = true;
         this.session = session;
+        awaitNativeBossState(helper, onStarted, onFailure);
+    }
+
+    private void awaitNativeBossState(GameTestHelper helper, Runnable onStarted, Consumer<Throwable> onFailure) {
+        if (done || closed) return;
         try {
             require(server.getPlayerList().getPlayer(player.getUUID()) == player,
                     "The fixture player was unregistered before the native challenge");
@@ -107,6 +115,25 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
             require(BattleRegistry.getBattleByParticipatingPlayer(player) == null,
                     "The fixture player was already participating in a battle");
             require(!RaidStoreFactory.hasPlayerParty(player.getUUID()), "The fixture already has a raid party override");
+
+            PokemonEntity boss = active.getBossEntity();
+            require(boss != null && boss.level() == player.level() && !boss.isRemoved()
+                            && player.serverLevel().getEntity(boss.getId()) == boss,
+                    "The real registered boss and player must share the raid dimension");
+            require(boss.isAlive(), "The real raid boss died before the native challenge");
+            // Raid Dens registers a freshly constructed entity before Cobblemon's
+            // PokemonServerDelegate.tick establishes its SentOutState. The normal
+            // battle actor resolves its world/position through Pokemon.entity, so
+            // challenging before that native tick would create an unresolved actor.
+            // Wait for the real tick; never assign the state or bypass flee checks.
+            if (boss.tickCount == 0 || boss.getPokemon().getEntity() != boss) {
+                require(++bossReadyTicks <= MAX_BOSS_READY_TICKS,
+                        "Native boss activation timed out: entityTicks=" + boss.tickCount
+                                + ", pokemonState=" + boss.getPokemon().getState().getClass().getSimpleName()
+                                + ", pokemonResolvesBoss=" + (boss.getPokemon().getEntity() == boss));
+                helper.runAfterDelay(1, () -> awaitNativeBossState(helper, onStarted, onFailure));
+                return;
+            }
 
             originalParty = PlayerExtensionsKt.party(player);
             require(originalParty.isEmpty(), "Expected an empty disposable player party; existing Pokemon are left untouched");
@@ -119,8 +146,6 @@ public final class NativeRaidBattleFixture implements AutoCloseable {
             require(originalParty.add(ownedPokemon) && originalParty.get(ownedPokemon.getUuid()) == ownedPokemon,
                     "The fixture Pokemon was not added to the native player party");
 
-            PokemonEntity boss = active.getBossEntity();
-            require(boss != null && boss.level() == player.level(), "The real boss and player must share the raid dimension");
             player.setPos(boss.getX(), boss.getY(), boss.getZ() + 3.0);
             player.lookAt(EntityAnchorArgument.Anchor.EYES, boss.getBoundingBox().getCenter());
             require(PlayerExtensionsKt.canInteractWith(player, boss, Cobblemon.config.getBattleWildMaxDistance() * 4.0F),
