@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
   actions: read
+defaults:
+  run:
+    shell: bash
 concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
@@ -27,6 +30,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15434464842'
+          merge-multiple: true
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
@@ -34,6 +38,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15437260157'
+          merge-multiple: true
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
@@ -41,7 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/live_evidence_plan.py verify --prior build/prior-green-evidence --delivery build/verified-product
+          python3 ci/live_evidence_plan.py verify --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
           keeper_jars=(build/verified-product/*.jar)
           test "${#keeper_jars[@]}" -eq 1
           keeper_jar="$(realpath "${keeper_jars[0]}")"
@@ -72,7 +77,7 @@ jobs:
         if: always()
         run: |
           mkdir -p build/live-evidence/diagnostics/build build/live-evidence/diagnostics/server build/live-evidence/diagnostics/client
-          for keeper_file in build/live-compile.log build/reports/live-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+          for keeper_file in build/prior-reuse.log build/live-compile.log build/reports/live-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
             if test -f "$keeper_file"; then cp "$keeper_file" build/live-evidence/diagnostics/build/; fi
           done
           for keeper_side in server client; do
@@ -104,6 +109,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15437260157'
+          merge-multiple: true
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
@@ -111,6 +117,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15434464842'
+          merge-multiple: true
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
