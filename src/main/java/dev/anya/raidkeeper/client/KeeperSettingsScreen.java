@@ -28,7 +28,7 @@ import java.util.Map;
 /** A server snapshot editor; opening and browsing the screen never writes a setting. */
 @OnlyIn(Dist.CLIENT)
 public final class KeeperSettingsScreen extends Screen {
-    private static final int PANEL = 0xF0161B28;
+    private static final int PANEL = 0xE6161B28;
     private static final int EDGE = 0xFF596486;
     private static final int TEXT = 0xFFE7EAF5;
     private static final int MUTED = 0xFFACB7CF;
@@ -61,6 +61,8 @@ public final class KeeperSettingsScreen extends Screen {
     private int right;
     private int top;
     private int bottom;
+    private int panelTop;
+    private int panelBottom;
     private int contentWidth;
     private double scroll;
     private Button saveButton;
@@ -110,12 +112,16 @@ public final class KeeperSettingsScreen extends Screen {
 
     @Override
     protected void init() {
-        int panelWidth = Math.min(522, Math.max(220, width - 20));
+        // Leave recognizable world visible even at the compact 320px GUI width.
+        int panelWidth = Math.min(420, Math.max(220, width - 96));
+        int panelHeight = Math.min(410, Math.max(156, height - 48));
+        panelTop = (height - panelHeight) / 2;
+        panelBottom = panelTop + panelHeight;
         left = (width - panelWidth) / 2;
         right = left + panelWidth;
         contentWidth = panelWidth - 28;
-        top = 43;
-        bottom = Math.max(top + 36, height - 67);
+        top = panelTop + 36;
+        bottom = panelBottom - 61;
         rebuild();
     }
 
@@ -124,7 +130,7 @@ public final class KeeperSettingsScreen extends Screen {
         contentWidgets.clear();
         labels.clear();
         int x = left + 12;
-        int shortWidth = Math.min(110, Math.max(82, contentWidth / 3));
+        int shortWidth = Math.min(100, Math.max(60, contentWidth / 4));
         label("Natural generation", 0, 6, TEXT);
         place(button(toggleText(enableSpawning), x + contentWidth - shortWidth, 0, shortWidth, b -> {
             enableSpawning = !enableSpawning;
@@ -209,7 +215,7 @@ public final class KeeperSettingsScreen extends Screen {
 
         int gap = 6;
         int buttonWidth = (contentWidth - 2 * gap) / 3;
-        int footerY = height - 27;
+        int footerY = panelBottom - 21;
         saveButton = addRenderableWidget(button(Component.literal("Save"), x, footerY, buttonWidth, b -> submit(),
                 "Validate and save this draft on the server. Every request is checked by the server."));
         reloadButton = addRenderableWidget(button(Component.literal("Reload"), x + buttonWidth + gap, footerY, buttonWidth,
@@ -361,23 +367,25 @@ public final class KeeperSettingsScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Screen.render in 1.21.1 calls renderBackground before rendering widgets.
-        // Draw the panel and text here, after vanilla's single background blur,
-        // so a later super.render call cannot blur already-drawn screen content.
-        super.renderBackground(graphics, mouseX, mouseY, partialTick);
-        graphics.fill(left, 7, right, height - 6, PANEL);
-        graphics.fill(left, 7, right, 8, EDGE);
-        graphics.fill(left, 7, left + 1, height - 6, EDGE);
-        graphics.fill(right - 1, 7, right, height - 6, EDGE);
-        graphics.fill(left, height - 7, right, height - 6, EDGE);
+        // Keep the connected world sharp: vanilla's background applies a full-screen
+        // blur/dim pass. Only a disconnected parent needs that menu background.
+        if (minecraft == null || minecraft.level == null)
+            super.renderBackground(graphics, mouseX, mouseY, partialTick);
+        graphics.fill(left, panelTop, right, panelBottom, PANEL);
+        graphics.fill(left, panelTop, right, panelTop + 1, EDGE);
+        graphics.fill(left, panelTop, left + 1, panelBottom, EDGE);
+        graphics.fill(right - 1, panelTop, right, panelBottom, EDGE);
+        graphics.fill(left, panelBottom - 1, right, panelBottom, EDGE);
         String pinnedId = pinnedDimensionId();
         String heading = pinnedId == null ? title.getString() : pinnedId;
         int headingWidth = Math.max(1, right - left - 24);
         if (font.width(heading) > headingWidth)
             heading = font.plainSubstrByWidth(heading, Math.max(1, headingWidth - font.width("…"))) + "…";
-        graphics.drawCenteredString(font, heading, width / 2, 15, TEXT);
-        String subtitle = serverRestartRequired ? "Hardness change: restart client + server" : "Server settings · draft until saved";
-        graphics.drawCenteredString(font, subtitle, width / 2, 29, serverRestartRequired ? 0xFFFFD28C : MUTED);
+        graphics.drawCenteredString(font, heading, width / 2, panelTop + 8, TEXT);
+        String subtitle = subtitleText();
+        if (font.width(subtitle) > headingWidth)
+            subtitle = font.plainSubstrByWidth(subtitle, Math.max(1, headingWidth - font.width("…"))) + "…";
+        graphics.drawCenteredString(font, subtitle, width / 2, panelTop + 22, serverRestartRequired ? 0xFFFFD28C : MUTED);
         graphics.fill(left + 8, top - 3, right - 8, top - 2, 0xFF303C55);
         graphics.enableScissor(left + 8, top, right - 8, bottom);
         Label hovered = null;
@@ -401,7 +409,7 @@ public final class KeeperSettingsScreen extends Screen {
         }
         graphics.fill(left + 8, bottom + 3, right - 8, bottom + 4, 0xFF303C55);
         List<FormattedCharSequence> lines = font.split(Component.literal(status), contentWidth);
-        int statusY = height - 58;
+        int statusY = panelBottom - 52;
         for (int i = 0; i < Math.min(2, lines.size()); i++)
             graphics.drawString(font, lines.get(i), left + 12, statusY + i * 10, error ? BAD : MUTED, false);
         hoveredLabel = hovered;
@@ -412,15 +420,23 @@ public final class KeeperSettingsScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
         String pinnedId = pinnedDimensionId();
         if (pinnedId != null && font.width(pinnedId) > right - left - 24
-                && mouseY >= 14 && mouseY < 26 && mouseX >= left + 12 && mouseX < right - 12)
+                && mouseY >= panelTop + 7 && mouseY < panelTop + 19 && mouseX >= left + 12 && mouseX < right - 12)
             graphics.renderTooltip(font, font.split(Component.literal(pinnedId), Math.max(1, Math.min(360, width - 30))), mouseX, mouseY);
+        String subtitle = subtitleText();
+        if (font.width(subtitle) > right - left - 24 && mouseY >= panelTop + 20 && mouseY < panelTop + 32
+                && mouseX >= left + 12 && mouseX < right - 12)
+            graphics.renderTooltip(font, font.split(Component.literal(subtitle), Math.min(360, width - 30)), mouseX, mouseY);
         Label hovered = hoveredLabel;
         if (hovered != null && !hovered.text.equals(font.plainSubstrByWidth(hovered.text, Math.max(1, hovered.maxWidth))))
             graphics.renderTooltip(font, Component.literal(hovered.text), mouseX, mouseY);
         List<FormattedCharSequence> lines = font.split(Component.literal(status), contentWidth);
-        int statusY = height - 58;
+        int statusY = panelBottom - 52;
         if (mouseY >= statusY && mouseY < statusY + 23 && mouseX >= left + 12 && mouseX < right - 12 && lines.size() > 2)
             graphics.renderTooltip(font, font.split(Component.literal(status), Math.min(360, width - 30)), mouseX, mouseY);
+    }
+
+    private String subtitleText() {
+        return serverRestartRequired ? "Hardness change: restart client + server" : "Server settings · draft until saved";
     }
 
     @Override

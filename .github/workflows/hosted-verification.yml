@@ -1,4 +1,4 @@
-name: Hosted no-addon normal adventure defeat
+name: Hosted world-visible Keeper settings
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -17,7 +17,7 @@ env:
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
-  defeat-client:
+  ui-client:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -37,23 +37,16 @@ jobs:
       - name: Download the canonical successful evidence without rerunning it
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15595544450'
+          artifact-ids: '15635777262'
           merge-multiple: true
-          run-id: '46867427375'
+          run-id: '46934184397'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Verify original provenance and unchanged production inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/defeat_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
-          keeper_jars=(build/verified-product/*.jar)
-          test "${#keeper_jars[@]}" -eq 1
-          keeper_jar="$(realpath "${keeper_jars[0]}")"
-          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
-          test "$keeper_sha" = '8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b'
-          test "$(stat --format=%s "$keeper_jar")" -eq 104618
-          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
+          python3 ci/ui_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
       - name: Install the exact deployed Temurin runtime
         run: |
           keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
@@ -67,41 +60,50 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Compile only the new normal-defeat fixture
+      - name: Build only the scoped UI candidate and record exact dependencies
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperAdventureContinuation=true -PkeeperAdventureDefeat=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
-      - name: Verify normal defeat, native return and same-den reentry through the real no-addon client
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME jar dependencyEvidence 2>&1 | tee build/ui-build.log
+          python3 ci/ui_product_identity.py --old build/verified-product --candidate build/libs/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar --output build/ui-product
+          keeper_jar="$(realpath build/ui-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
+          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
+          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
+      - name: Compile only the new UI fixture against the packaged candidate
+        run: |
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareUiVerification -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/ui-compile.log
+      - name: Verify normal and compact native settings UI in the real rendered client
         timeout-minutes: 15
-        run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
-      - name: Preserve available launch files and diagnostics
+        run: python3 ci/ui_fixture.py --launches build/reports/ui-launches.json --evidence build/ui-evidence
+      - name: Preserve available original diagnostics
         if: always()
         run: |
-          mkdir -p build/adventure-evidence/diagnostics/build
-          for keeper_file in build/prior-reuse.log build/adventure-compile.log build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
-            if test -f "$keeper_file"; then cp "$keeper_file" build/adventure-evidence/diagnostics/build/; fi
+          mkdir -p build/ui-evidence/diagnostics/build
+          for keeper_file in build/prior-reuse.log build/ui-build.log build/ui-compile.log build/reports/ui-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+            if test -f "$keeper_file"; then cp "$keeper_file" build/ui-evidence/diagnostics/build/; fi
           done
-          for keeper_mode in candidate; do
-            for keeper_side in server client; do
-              mkdir -p "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side"
-              for keeper_folder in logs crash-reports; do
-                if test -d "run-adventure-$keeper_mode-$keeper_side/$keeper_folder"; then
-                  cp -a "run-adventure-$keeper_mode-$keeper_side/$keeper_folder" "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side/"
-                fi
-              done
-              for keeper_identity in run-adventure-$keeper_mode-$keeper_side/runtime-identity-*.json; do
-                if test -f "$keeper_identity"; then cp "$keeper_identity" "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side/"; fi
-              done
+          for keeper_side in server client; do
+            mkdir -p "build/ui-evidence/diagnostics/$keeper_side"
+            for keeper_folder in logs crash-reports; do
+              if test -d "run-ui-$keeper_side/$keeper_folder"; then cp -a "run-ui-$keeper_side/$keeper_folder" "build/ui-evidence/diagnostics/$keeper_side/"; fi
+            done
+            for keeper_identity in run-ui-$keeper_side/runtime-identity-*.json; do
+              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/ui-evidence/diagnostics/$keeper_side/"; fi
             done
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-defeat-client-evidence
-          path: build/adventure-evidence/
+          name: Raid-Den-Keeper-Controls-ui-client-evidence
+          path: build/ui-evidence/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Raid-Den-Keeper-Controls-test-jar
+          path: build/ui-product/
+          if-no-files-found: warn
   evidence-batch:
     if: always()
-    needs: defeat-client
+    needs: ui-client
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -111,9 +113,9 @@ jobs:
       - name: Download the unchanged canonical prior evidence
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15595544450'
+          artifact-ids: '15635777262'
           merge-multiple: true
-          run-id: '46867427375'
+          run-id: '46934184397'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Download the unchanged production JAR and original delivery identity
@@ -124,24 +126,31 @@ jobs:
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
-      - name: Download only the new normal-defeat observations
+      - name: Download only the new UI observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-defeat-client-evidence
-          path: build/adventure-evidence
+          name: Raid-Den-Keeper-Controls-ui-client-evidence
+          path: build/ui-evidence
+      - name: Download the exact new candidate identity
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Raid-Den-Keeper-Controls-test-jar
+          path: build/ui-product
       - name: Verify original evidence independently of the new test outcome
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/defeat_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
+          python3 ci/ui_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
       - name: Consolidate prior and new evidence with their separate provenance
         env:
-          KEEPER_DEFEAT_JOB_CONCLUSION: ${{ needs.defeat-client.result }}
+          KEEPER_UI_JOB_CONCLUSION: ${{ needs.ui-client.result }}
         run: >-
-          python3 ci/collect_defeat_evidence.py
+          python3 ci/collect_ui_evidence.py
           --prior build/prior-green-evidence
-          --new build/adventure-evidence
+          --new build/ui-evidence
+          --product build/ui-product
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
         if: always()

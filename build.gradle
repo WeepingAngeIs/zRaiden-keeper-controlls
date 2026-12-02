@@ -20,6 +20,7 @@ sourceSets {
     visualtest {
         java.srcDir 'src/verification/java'
     }
+    uitest { java.srcDir 'src/verification/java' }
     livetest {
         java.srcDir 'src/verification/java'
     }
@@ -35,6 +36,8 @@ sourceSets {
     adventureclient { java.srcDir 'src/adventurecommon/java' }
 }
 configurations {
+    uitestImplementation.extendsFrom implementation
+    uitestRuntimeOnly.extendsFrom runtimeOnly
     gametestImplementation.extendsFrom implementation
     gametestRuntimeOnly.extendsFrom runtimeOnly
     visualtestImplementation.extendsFrom implementation
@@ -84,7 +87,7 @@ def preparePackagedRuntime = tasks.register('preparePackagedRuntime') {
             throw new GradleException("Packaged verification requires an existing JAR: ${product}")
         }
         def mainOutput = sourceSets.main.output.files.collect { it.canonicalFile }.toSet()
-        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest, sourceSets.coexistserver, sourceSets.adventureserver].each { fixture ->
+        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest, sourceSets.coexistserver, sourceSets.adventureserver, sourceSets.uitest].each { fixture ->
             def runtimeFiles = fixture.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
             if (!runtimeFiles.contains(product) || runtimeFiles.any { mainOutput.contains(it) }) {
                 throw new GradleException("${fixture.name} must load the production JAR without main output directories")
@@ -126,6 +129,7 @@ neoForge {
     addModdingDependenciesTo(sourceSets.gametest)
     addModdingDependenciesTo(sourceSets.visualtest)
     addModdingDependenciesTo(sourceSets.livetest)
+    addModdingDependenciesTo(sourceSets.uitest)
     addModdingDependenciesTo(sourceSets.coexistserver)
     addModdingDependenciesTo(sourceSets.coexistclient)
     addModdingDependenciesTo(sourceSets.adventureserver)
@@ -136,6 +140,7 @@ neoForge {
         raidkeeper_tests { sourceSet sourceSets.gametest }
         raidkeeper_visualtest { sourceSet sourceSets.visualtest }
         raidkeeper_livetest { sourceSet sourceSets.livetest }
+        raidkeeper_uitest { sourceSet sourceSets.uitest }
         raidkeeper_coexistserver { sourceSet sourceSets.coexistserver }
         raidkeeper_coexistclient { sourceSet sourceSets.coexistclient }
         raidkeeper_adventureserver { sourceSet sourceSets.adventureserver }
@@ -143,6 +148,36 @@ neoForge {
         raidkeeper_adventureclient { sourceSet sourceSets.adventureclient }
     }
     runs {
+        uiServer {
+            server()
+            sourceSet = sourceSets.uitest
+            loadedMods = [mods.raidkeeper_uitest]
+            gameDirectory = file('run-ui-server')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.uitest.enabled', 'true'
+            systemProperty 'raidkeeper.uitest.role', 'server'
+            systemProperty 'raidkeeper.uitest.address', '127.0.0.1:25565'
+            systemProperty 'raidkeeper.uitest.evidence', file('build/ui-evidence').absolutePath
+            systemProperty 'raidkeeper.uitest.product_sha', providers.gradleProperty('keeperExpectedSha256').getOrElse('missing')
+            programArgument '--nogui'
+            jvmArgument '-Xmx2G'
+        }
+        uiClient {
+            client()
+            sourceSet = sourceSets.uitest
+            loadedMods = [mods.raidkeeper_uitest]
+            gameDirectory = file('run-ui-client')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.uitest.enabled', 'true'
+            systemProperty 'raidkeeper.uitest.role', 'client'
+            systemProperty 'raidkeeper.uitest.address', '127.0.0.1:25565'
+            systemProperty 'raidkeeper.uitest.evidence', file('build/ui-evidence').absolutePath
+            systemProperty 'raidkeeper.uitest.product_sha', providers.gradleProperty('keeperExpectedSha256').getOrElse('missing')
+            programArguments.addAll('--username', 'KeeperClient', '--width', '1280', '--height', '720')
+            jvmArgument '-Xmx3G'
+        }
         adventureServer {
             server()
             sourceSet = sourceSets.adventureserver
@@ -318,6 +353,7 @@ dependencies {
     gametestImplementation files(packagedJar)
     visualtestImplementation files(packagedJar)
     livetestImplementation files(packagedJar)
+    uitestImplementation files(packagedJar)
     coexistserverImplementation files(packagedJar)
     adventureserverImplementation files(packagedJar)
     adventurebaselineCompileOnly files(packagedJar)
@@ -460,5 +496,33 @@ tasks.register('prepareAdventureVerification') {
                 client_product_absent: true, server_product_present: mode == 'candidate'
             ])) + '\n'
         }
+    }
+}
+
+// Additional UI-only coverage; previous connected game suites are not scheduled.
+def uiScriptNames = ['createUiServerLaunchScript', 'createUiClientLaunchScript']
+uiScriptNames.each { taskName -> tasks.named(taskName).configure { dependsOn preparePackagedRuntime } }
+tasks.register('prepareUiVerification') {
+    group = 'verification'
+    dependsOn uiScriptNames
+    dependsOn preparePackagedRuntime
+    outputs.upToDateWhen { false }
+    doLast {
+        if (!suppliedPackagedJar.isPresent()) throw new GradleException('UI fixture requires the exact supplied hosted candidate archive')
+        File serverScript = file('build/moddev/runUiServer.sh').canonicalFile
+        File clientScript = file('build/moddev/runUiClient.sh').canonicalFile
+        if (!serverScript.isFile() || !clientScript.isFile()) throw new GradleException('Missing native UI launch scripts')
+        File target = file('build/reports/ui-launches.json')
+        target.parentFile.mkdirs()
+        target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+            schema_version: 1, scenario: 'world_visible_settings',
+            server_script: serverScript.absolutePath, client_script: clientScript.absolutePath,
+            server_directory: file('run-ui-server').canonicalPath, client_directory: file('run-ui-client').canonicalPath,
+            evidence_directory: file('build/ui-evidence').canonicalPath,
+            packaged_manifest: packagedManifest.get().asFile.canonicalPath,
+            sha256: providers.gradleProperty('keeperExpectedSha256').get(),
+            server_max_heap_mib: 2048, client_max_heap_mib: 3072,
+            address: '127.0.0.1:25565', username: 'KeeperClient'
+        ])) + '\n'
     }
 }
