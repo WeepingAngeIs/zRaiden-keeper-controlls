@@ -53,6 +53,7 @@ public final class CoexistClient {
     private static JsonObject identity, captureContext;
     private static int phase, frames, actionIndex, actionPhase, stableFrames, chatBoundary, useInputs, fixtureInputs;
     private static long started, connectedAt, stageStarted;
+    private static long observedServerTick, nextCommandTick;
     private static boolean inFrame, connected;
     private static String captureName, captureScope;
     private static int captureFrames;
@@ -87,6 +88,11 @@ public final class CoexistClient {
             if (phase >= 2) require(mc.player != null && mc.level != null && mc.getConnection() != null && !mc.hasSingleplayerServer(),
                     "Actual dedicated connection was lost at phase " + phase + "/" + actionIndex + "/" + actionPhase + " screen=" + screen(mc));
             JsonObject state = CoexistEvidence.read("server-state.json");
+            if (state.has("tick")) observedServerTick = state.get("tick").getAsLong();
+            // Keep the native server spam protection active. Disposable setup and
+            // observation commands must be paced just like ordinary client chat.
+            // The game keeps ticking/rendering while only this input driver waits.
+            if (!result.has("passed") && observedServerTick < nextCommandTick) { bounded(); return; }
             switch (phase) {
                 case 0 -> {
                     if (mc.getOverlay() != null || mc.screen == null) return;
@@ -272,6 +278,7 @@ public final class CoexistClient {
     private static void command(Minecraft mc, String command) {
         chatBoundary = CHATS.size(); mc.setScreen(new ChatScreen("/" + command));
         require(mc.screen.keyPressed(GLFW.GLFW_KEY_ENTER, 0, 0), "Native command Enter was rejected");
+        nextCommandTick = observedServerTick + 30;
     }
     private static boolean chatAfter(String expected, boolean denied) {
         return CHATS.subList(chatBoundary, CHATS.size()).stream().anyMatch(chat -> denied ? chat.denied : chat.text.contains(expected));
@@ -279,6 +286,7 @@ public final class CoexistClient {
     private static void fixture(String command) {
         require(command.matches("[a-z_ ]{1,100}"), "Invalid setup command");
         Minecraft.getInstance().getConnection().sendCommand("keepercoexist " + command); fixtureInputs++;
+        nextCommandTick = observedServerTick + 30;
     }
     private static void close(Minecraft mc) {
         if (mc.screen != null) mc.screen.keyPressed(GLFW.GLFW_KEY_ESCAPE, 0, 0);
