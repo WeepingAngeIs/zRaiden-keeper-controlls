@@ -50,12 +50,17 @@ public final class LiveClientHarness {
     private static int fixtureCommands;
     private static int widgetInputs;
     private static boolean wasConnected;
+    private static boolean executingFrame;
 
     private LiveClientHarness() {}
 
     @SubscribeEvent
     public static void frame(RenderFrameEvent.Post event) {
-        if (!"client".equals(System.getProperty("raidkeeper.livetest.role")) || phase == 99) return;
+        if (!"client".equals(System.getProperty("raidkeeper.livetest.role")) || phase == 99 || executingFrame) return;
+        // Native connection/screen transitions can synchronously render another
+        // frame. Drive at most one input transition at a time without intercepting
+        // Minecraft's own nested rendering or tick behavior.
+        executingFrame = true;
         Minecraft minecraft = Minecraft.getInstance();
         if (start == 0) start = System.nanoTime();
         try {
@@ -89,11 +94,11 @@ public final class LiveClientHarness {
                     // Accessibility onboarding belongs to the fresh disposable launcher profile.
                     // ConnectScreen below is the normal native multiplayer connection entry point.
                     minecraft.setScreen(new TitleScreen());
+                    phase = 1;
                     ConnectScreen.startConnecting(minecraft.screen, minecraft,
                             ServerAddress.parseString(LiveEvidence.ADDRESS),
                             new ServerData("Keeper disposable fixture", LiveEvidence.ADDRESS, ServerData.Type.OTHER),
                             false, null);
-                    phase = 1;
                 }
                 case 1 -> {
                     if (minecraft.level == null || minecraft.player == null || minecraft.getConnection() == null) return;
@@ -145,6 +150,7 @@ public final class LiveClientHarness {
                 default -> throw new IllegalStateException("Unexpected connected fixture phase " + phase);
             }
         } catch (Throwable failure) { fail(minecraft, failure); }
+        finally { executingFrame = false; }
     }
 
     /** Actual user command entry: native chat screen and Enter key. */
