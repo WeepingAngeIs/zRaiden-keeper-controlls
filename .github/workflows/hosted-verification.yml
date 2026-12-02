@@ -1,4 +1,4 @@
-name: Hosted no-addon client and Carry On verification
+name: Hosted native adventure and manual parity verification
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -17,7 +17,7 @@ env:
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
-  coexist-client:
+  adventure-client:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -37,16 +37,16 @@ jobs:
       - name: Download the canonical successful evidence without rerunning it
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15571648167'
+          artifact-ids: '15580864722'
           merge-multiple: true
-          run-id: '46811853236'
+          run-id: '46834768116'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Verify original provenance and unchanged production inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/coexist_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
+          python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
           keeper_jars=(build/verified-product/*.jar)
           test "${#keeper_jars[@]}" -eq 1
           keeper_jar="$(realpath "${keeper_jars[0]}")"
@@ -67,38 +67,44 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Compile only the missing no-addon and native Carry On fixtures
+      - name: Compile only the unfinished native adventure and manual parity fixtures
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareCoexistVerification dependencyEvidence -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/coexist-compile.log
-      - name: Run the rendered client against its disposable loopback server
-        timeout-minutes: 25
-        run: python3 ci/coexist_fixture.py --launches build/reports/coexist-launches.json --evidence build/coexist-evidence
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
+      - name: Observe native manual controls without Keeper on either side
+        timeout-minutes: 10
+        run: python3 ci/adventure_fixture.py --launches build/reports/adventure-baseline-launches.json --evidence build/adventure-evidence/baseline
+      - name: Observe native parity and the no-addon adventure on the packaged Keeper server
+        timeout-minutes: 28
+        run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
       - name: Preserve available launch files and diagnostics
         if: always()
         run: |
-          mkdir -p build/coexist-evidence/diagnostics/build build/coexist-evidence/diagnostics/server build/coexist-evidence/diagnostics/client
-          for keeper_file in build/prior-reuse.log build/coexist-compile.log build/reports/coexist-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
-            if test -f "$keeper_file"; then cp "$keeper_file" build/coexist-evidence/diagnostics/build/; fi
+          mkdir -p build/adventure-evidence/diagnostics/build
+          for keeper_file in build/prior-reuse.log build/adventure-compile.log build/reports/adventure-baseline-launches.json build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+            if test -f "$keeper_file"; then cp "$keeper_file" build/adventure-evidence/diagnostics/build/; fi
           done
-          for keeper_side in server client; do
-            for keeper_folder in logs crash-reports; do
-              if test -d "run-coexist-$keeper_side/$keeper_folder"; then
-                cp -a "run-coexist-$keeper_side/$keeper_folder" "build/coexist-evidence/diagnostics/$keeper_side/"
-              fi
-            done
-            for keeper_identity in run-coexist-$keeper_side/runtime-identity-*.json; do
-              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/coexist-evidence/diagnostics/$keeper_side/"; fi
+          for keeper_mode in baseline candidate; do
+            for keeper_side in server client; do
+              mkdir -p "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side"
+              for keeper_folder in logs crash-reports; do
+                if test -d "run-adventure-$keeper_mode-$keeper_side/$keeper_folder"; then
+                  cp -a "run-adventure-$keeper_mode-$keeper_side/$keeper_folder" "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side/"
+                fi
+              done
+              for keeper_identity in run-adventure-$keeper_mode-$keeper_side/runtime-identity-*.json; do
+                if test -f "$keeper_identity"; then cp "$keeper_identity" "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side/"; fi
+              done
             done
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-coexist-client-evidence
-          path: build/coexist-evidence/
+          name: Raid-Den-Keeper-Controls-adventure-client-evidence
+          path: build/adventure-evidence/
           if-no-files-found: error
   evidence-batch:
     if: always()
-    needs: coexist-client
+    needs: adventure-client
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -108,9 +114,9 @@ jobs:
       - name: Download the unchanged canonical prior evidence
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15571648167'
+          artifact-ids: '15580864722'
           merge-multiple: true
-          run-id: '46811853236'
+          run-id: '46834768116'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Download the unchanged production JAR and original delivery identity
@@ -121,23 +127,23 @@ jobs:
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
-      - name: Download only the new no-addon and Carry On observations
+      - name: Download only the new native parity and adventure observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-coexist-client-evidence
-          path: build/coexist-evidence
+          name: Raid-Den-Keeper-Controls-adventure-client-evidence
+          path: build/adventure-evidence
       - name: Verify original evidence independently of the new test outcome
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/coexist_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
+        run: python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
       - name: Consolidate prior and new evidence with their separate provenance
         env:
-          KEEPER_COEXIST_JOB_CONCLUSION: ${{ needs.coexist-client.result }}
+          KEEPER_ADVENTURE_JOB_CONCLUSION: ${{ needs.adventure-client.result }}
         run: >-
-          python3 ci/collect_coexist_evidence.py
+          python3 ci/collect_adventure_evidence.py
           --prior build/prior-green-evidence
-          --new build/coexist-evidence
+          --new build/adventure-evidence
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,27 @@
+# Native manual parity and no-addon fossil adventure
+
+## Authorized continuation
+
+The hosted-only continuation uses the existing `work/raid-den-keeper-controls` branch and the exact unchanged beta.2 product archive, SHA-256 `8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b`, 104,618 bytes. No product source is changed or compiled. The completed canonical evidence from run 46834768116 is pinned and retained byte for byte; its already-passing scenarios are not run again.
+
+## New scope and native entry points
+
+Two separate fresh loopback fixtures run sequentially on the standard free GitHub-hosted Ubuntu runner. Both rendered clients physically omit Keeper. The native baseline server also omits Keeper; the candidate server loads the exact packaged product. Both use Minecraft 1.21.1, NeoForge 21.1.249, deployed Temurin 21.0.13.1+2-LTS, Cobblemon 1.8.4+1.21.1, Raid Dens 0.14.2+1.21.1 and the previously approved official Carry On 2.2.6 archive. No custom/private Carry On binary is imported.
+
+The real client enters native `/crd dens` and `/crd resetclears` commands through ChatScreen. Independent server observations compare creation, boss replacement, ordinary restoration, manual reset, one automatic block-entity reset, and ordinary-player denials after native OP revocation. Stable state fields must agree across the two servers. Actual den UUID/NBT, one-den counts and native assignment entries are retained in each mode's evidence.
+
+The candidate client then hosts the **unmodified embedded Aerodactyl fossil adventure** with a native Raidite item. It uses the actual two-choice adventure overlays, native send-Pokémon key, Fight/move/target widgets, final Catch and Leave controls, and normal reward-pouch use. The server independently observes all three distinct native battles, damage and victory, the recovery node, catch, reward issuance, party restoration, return and cleanup. A passive choice observer records native packet-handler entry; no fixture method supplies a choice, damage, battle result or reward.
+
+The input driver's strong, legal level-100 Arceus is explicit test setup: modest nature, 31 IVs, 252 HP / 252 special attack / 4 defence EVs, Calm Mind, Recover, Ice Beam and Earth Power. Native boss data, tier rules, random choices, moves and outcomes are unchanged. This is a functional transport/lifecycle check, not a pack-balance claim. If normal combat fails, it is recorded as a failed/incomplete test rather than converted into success.
+
+## Disposable settings and provenance
+
+No live or archived Unyielding preset is read or inferred. Each fresh fixture explicitly sets `enable_spawning=false`, `can_break=false`, `reset_time=3`, `reset_mode=GAME_TIME`, with native defaults elsewhere. Named setup preconditions one idle exhausted den for manual/timer reset observations; the asserted reset/respawn is performed only by native code. The real pack's active configuration and datapacks remain unverified.
+
+Native sources audited at Raid Dens commit [36d4809c2e15847571ad39dd9e0452621f713989](https://github.com/necro50n3/cobblemon-raiddens/tree/36d4809c2e15847571ad39dd9e0452621f713989): `RaidDenCommands`, `RaidAdminCommands`, `RaidCrystalBlockEntity`, `RaidSession`, `RaidNode`, `RecoverNode`, `BossNode`, and embedded `raid/boss/aerodactyl.json` / fossil boss tags. Loaded archive hashes and the three actual embedded resource hashes are recorded at runtime.
+
+## Evidence and limits
+
+Compilation and all runtime assertions execute only in the hosted workflow. Each original screenshot carries its actual mode, run, commit, client absence, server product presence/hash and contemporaneous native server observations. The single canonical `Raid-Den-Keeper-Controls-test-evidence` artifact consolidates prior evidence with new originals; no screenshots are synthesized or altered.
+
+Manual parity is limited to the named native commands and GAME_TIME respawn. It does not establish every cycle mode, arbitrary removal/mod movement path, active-session admin mutation, every possible adventure branch or the running Unyielding preset. Optional dimensions/claims and earlier Carry On interactions retain their existing separate evidence. Headless checks have logs/results and no screenshots; disconnected visual-demo captures retain their original run and limited scope.

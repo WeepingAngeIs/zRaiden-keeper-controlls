@@ -1,0 +1,10 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="raidkeeper_adventureserver"
+version="1.0.0-test"
+displayName="Keeper disposable native adventure adventureserver"
+description='''Hosted disposable fixture only. Native upstream data, no live or archived preset.'''
+[[mixins]]
+config="raidkeeper-adventure.mixins.json"

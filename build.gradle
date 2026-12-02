@@ -30,6 +30,9 @@ sourceSets {
     coexistclient {
         java.srcDir 'src/coexistcommon/java'
     }
+    adventureserver { java.srcDir 'src/adventurecommon/java'; java.srcDir 'src/verification/java' }
+    adventurebaseline { java.srcDir 'src/adventureserver/java'; java.srcDir 'src/adventurecommon/java'; java.srcDir 'src/verification/java'; java.exclude '**/AdventureServerMod.java' }
+    adventureclient { java.srcDir 'src/adventurecommon/java' }
 }
 configurations {
     gametestImplementation.extendsFrom implementation
@@ -42,6 +45,12 @@ configurations {
     coexistserverRuntimeOnly.extendsFrom runtimeOnly
     coexistclientImplementation.extendsFrom implementation
     coexistclientRuntimeOnly.extendsFrom runtimeOnly
+    adventureserverImplementation.extendsFrom implementation
+    adventureserverRuntimeOnly.extendsFrom runtimeOnly
+    adventurebaselineImplementation.extendsFrom implementation
+    adventurebaselineRuntimeOnly.extendsFrom runtimeOnly
+    adventureclientImplementation.extendsFrom implementation
+    adventureclientRuntimeOnly.extendsFrom runtimeOnly
 }
 
 // Verification compiles against and loads the shipped archive, never main.output.
@@ -75,7 +84,7 @@ def preparePackagedRuntime = tasks.register('preparePackagedRuntime') {
             throw new GradleException("Packaged verification requires an existing JAR: ${product}")
         }
         def mainOutput = sourceSets.main.output.files.collect { it.canonicalFile }.toSet()
-        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest, sourceSets.coexistserver].each { fixture ->
+        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest, sourceSets.coexistserver, sourceSets.adventureserver].each { fixture ->
             def runtimeFiles = fixture.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
             if (!runtimeFiles.contains(product) || runtimeFiles.any { mainOutput.contains(it) }) {
                 throw new GradleException("${fixture.name} must load the production JAR without main output directories")
@@ -84,6 +93,12 @@ def preparePackagedRuntime = tasks.register('preparePackagedRuntime') {
         def absentClientFiles = sourceSets.coexistclient.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
         if (absentClientFiles.contains(product) || absentClientFiles.any { mainOutput.contains(it) }) {
             throw new GradleException('The coexistence client must have neither the product archive nor main output')
+        }
+        [sourceSets.adventurebaseline, sourceSets.adventureclient].each { fixture ->
+            def runtimeFiles = fixture.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
+            if (runtimeFiles.contains(product) || runtimeFiles.any { mainOutput.contains(it) }) {
+                throw new GradleException("${fixture.name} must physically omit the product and main output")
+            }
         }
         String actual = sha256File(product)
         String expected = providers.gradleProperty('keeperExpectedSha256').getOrElse(actual)
@@ -113,6 +128,9 @@ neoForge {
     addModdingDependenciesTo(sourceSets.livetest)
     addModdingDependenciesTo(sourceSets.coexistserver)
     addModdingDependenciesTo(sourceSets.coexistclient)
+    addModdingDependenciesTo(sourceSets.adventureserver)
+    addModdingDependenciesTo(sourceSets.adventurebaseline)
+    addModdingDependenciesTo(sourceSets.adventureclient)
     mods {
         raidkeeper { sourceSet sourceSets.main }
         raidkeeper_tests { sourceSet sourceSets.gametest }
@@ -120,8 +138,71 @@ neoForge {
         raidkeeper_livetest { sourceSet sourceSets.livetest }
         raidkeeper_coexistserver { sourceSet sourceSets.coexistserver }
         raidkeeper_coexistclient { sourceSet sourceSets.coexistclient }
+        raidkeeper_adventureserver { sourceSet sourceSets.adventureserver }
+        raidkeeper_adventurebaseline { sourceSet sourceSets.adventurebaseline }
+        raidkeeper_adventureclient { sourceSet sourceSets.adventureclient }
     }
     runs {
+        adventureServer {
+            server()
+            sourceSet = sourceSets.adventureserver
+            loadedMods = [mods.raidkeeper_adventureserver]
+            gameDirectory = file('run-adventure-candidate-server')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.adventure.enabled', 'true'
+            systemProperty 'raidkeeper.adventure.role', 'server'
+            systemProperty 'raidkeeper.adventure.mode', 'candidate'
+            systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
+            systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
+            programArgument '--nogui'
+            jvmArgument '-Xmx2G'
+        }
+        baselineServer {
+            server()
+            sourceSet = sourceSets.adventurebaseline
+            loadedMods = [mods.raidkeeper_adventurebaseline]
+            gameDirectory = file('run-adventure-baseline-server')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.adventure.enabled', 'true'
+            systemProperty 'raidkeeper.adventure.role', 'server'
+            systemProperty 'raidkeeper.adventure.mode', 'baseline'
+            systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
+            systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/baseline').absolutePath
+            programArgument '--nogui'
+            jvmArgument '-Xmx2G'
+        }
+        adventureClient {
+            client()
+            sourceSet = sourceSets.adventureclient
+            loadedMods = [mods.raidkeeper_adventureclient]
+            gameDirectory = file('run-adventure-candidate-client')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.adventure.enabled', 'true'
+            systemProperty 'raidkeeper.adventure.role', 'client'
+            systemProperty 'raidkeeper.adventure.mode', 'candidate'
+            systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
+            systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
+            programArguments.addAll('--username', 'KeeperAdventure', '--width', '960', '--height', '600')
+            jvmArgument '-Xmx3G'
+        }
+        baselineClient {
+            client()
+            sourceSet = sourceSets.adventureclient
+            loadedMods = [mods.raidkeeper_adventureclient]
+            gameDirectory = file('run-adventure-baseline-client')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.adventure.enabled', 'true'
+            systemProperty 'raidkeeper.adventure.role', 'client'
+            systemProperty 'raidkeeper.adventure.mode', 'baseline'
+            systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
+            systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/baseline').absolutePath
+            programArguments.addAll('--username', 'KeeperAdventure', '--width', '960', '--height', '600')
+            jvmArgument '-Xmx3G'
+        }
         gameTestServer {
             type = 'gameTestServer'
             sourceSet = sourceSets.gametest
@@ -232,6 +313,11 @@ dependencies {
     visualtestImplementation files(packagedJar)
     livetestImplementation files(packagedJar)
     coexistserverImplementation files(packagedJar)
+    adventureserverImplementation files(packagedJar)
+    adventurebaselineCompileOnly files(packagedJar)
+    adventureserverCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
+    adventurebaselineCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
+    adventureclientCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
     coexistserverCompileOnly 'curse.maven:carry-on-274259:8512888'
     coexistclientCompileOnly 'curse.maven:carry-on-274259:8512888'
     gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
@@ -338,5 +424,32 @@ tasks.register('dependencyEvidence') {
         output.text = configurations.runtimeClasspath.files.findAll { it.name.endsWith('.jar') }.sort { it.name }.collect { f ->
             "${sha256File(f)}  ${f.name} (${f.length()} bytes)"
         }.join('\n') + '\n'
+    }
+}
+
+// Only the unfinished native parity/adventure cases; all previous fixtures remain immutable.
+tasks.register('prepareAdventureVerification') {
+    group = 'verification'
+    dependsOn 'createAdventureServerLaunchScript', 'createAdventureClientLaunchScript', 'createBaselineServerLaunchScript', 'createBaselineClientLaunchScript', preparePackagedRuntime
+    doLast {
+        if (!suppliedPackagedJar.isPresent()) throw new GradleException('Adventure verification must reuse the exact packaged archive')
+        ['baseline', 'candidate'].each { mode ->
+            String prefix = mode == 'baseline' ? 'Baseline' : 'Adventure'
+            File target = file("build/reports/adventure-${mode}-launches.json")
+            target.parentFile.mkdirs()
+            target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                schema_version: 1, mode: mode,
+                server_script: file("build/moddev/run${prefix}Server.sh").canonicalPath,
+                client_script: file("build/moddev/run${prefix}Client.sh").canonicalPath,
+                server_directory: file("run-adventure-${mode}-server").canonicalPath,
+                client_directory: file("run-adventure-${mode}-client").canonicalPath,
+                evidence_directory: file("build/adventure-evidence/${mode}").canonicalPath,
+                packaged_manifest: packagedManifest.get().asFile.canonicalPath,
+                sha256: providers.gradleProperty('keeperExpectedSha256').get(),
+                server_max_heap_mib: 2048, client_max_heap_mib: 3072,
+                address: '127.0.0.1:25565', username: 'KeeperAdventure',
+                client_product_absent: true, server_product_present: mode == 'candidate'
+            ])) + '\n'
+        }
     }
 }

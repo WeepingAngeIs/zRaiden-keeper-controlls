@@ -1,0 +1,218 @@
+"""Run only the unfinished native manual parity / adventure checks in the hosted runner.
+
+Gradle must already have exited after preparing its native launch scripts. No
+product build, prior GameTest, restart suite or disconnected render is run here.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import time
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PRODUCT_SHA = "8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b"
+PLAYER = "KeeperAdventure"
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
+
+
+def read_json(path: Path) -> dict:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(value, dict), f"Expected an object in {path.name}")
+    return value
+
+
+def write_json(path: Path, value: dict) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def inside_root(value: str, label: str) -> Path:
+    path = Path(value).resolve()
+    require(path.is_relative_to(ROOT) and path != ROOT, f"{label} must stay inside this disposable checkout")
+    return path
+
+
+def stop_group(process: subprocess.Popen | None, graceful_server: bool = False) -> int | None:
+    if process is None:
+        return None
+    if process.poll() is not None:
+        return process.returncode
+    if graceful_server and process.stdin is not None:
+        try:
+            process.stdin.write(b"stop\n")
+            process.stdin.flush()
+            return process.wait(timeout=25)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        return process.wait(timeout=10)
+    except ProcessLookupError:
+        return process.poll()
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        return process.wait(timeout=10)
+
+
+def seed_fixture(server: Path, client: Path, evidence: Path) -> None:
+    # Fresh folders only: never open an existing saved world, profile or user data.
+    for directory in (server, client):
+        directory.mkdir(parents=True, exist_ok=True)
+        require(not any(directory.iterdir()), f"Disposable game directory is not empty: {directory.name}")
+    # Explicit controls for this fresh fixture only. No live or archived preset is read.
+    controls = {"enable_spawning": False, "can_break": False, "reset_time": 3, "reset_mode": "GAME_TIME"}
+    for directory in (server, client):
+        target = directory / "config/cobblemonraiddens/common.json5"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(controls, indent=2) + "\n", encoding="utf-8")
+    write_json(evidence / "fixture-source.json", {
+        "reference": "Inline disposable controls in ci/adventure_fixture.py; all other values come from the exact native mods",
+        "scope": "Fresh synthetic fixture. No live or archived Unyielding config/datapack is imported or inferred. Native generation is disabled for this input test; prior generation evidence is reused.",
+        "explicit_startup_controls": controls,
+        "setup_changes": "Named owned setup commands precondition one exhausted den for reset/timer observations, control the synthetic player OP state and supply a legal strong adventure party, one Raidite key and four ordinary Poke Balls. Bosses, adventure data, weights and native outcomes are unchanged. This is not pack-balance or live-preset evidence.",
+        "player": PLAYER,
+        "identity_scope": "Synthetic offline loopback-only profile, not real player data.",
+        "server_address": "127.0.0.1:25565",
+        "carry_archive": "Official verified 2.2.6/2.2.6.13; the separately observed custom live binary is not imported.",
+    })
+    (server / "eula.txt").write_text("eula=true\n", encoding="utf-8")
+    flat = {"biome": "minecraft:plains", "layers": [
+        {"block": "minecraft:bedrock", "height": 1},
+        {"block": "minecraft:dirt", "height": 2},
+        {"block": "minecraft:grass_block", "height": 1}], "lakes": False, "features": False}
+    properties = {
+        "server-ip": "127.0.0.1", "server-port": "25565", "online-mode": "false",
+        "enforce-secure-profile": "false", "enable-rcon": "false", "enable-query": "false",
+        "level-name": "world", "level-type": "minecraft:flat", "level-seed": "20261202",
+        "generator-settings": json.dumps(flat, separators=(",", ":")),
+        "spawn-protection": "0", "view-distance": "4", "simulation-distance": "4",
+        "max-players": "2", "op-permission-level": "2", "function-permission-level": "2",
+        "gamemode": "survival", "difficulty": "normal", "allow-flight": "true",
+        "enable-command-block": "false", "max-tick-time": "120000",
+        "motd": "Disposable native adventure fixture", "white-list": "false",
+    }
+    (server / "server.properties").write_text("".join(f"{key}={value}\n" for key, value in properties.items()), encoding="utf-8")
+    offline_id = uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + PLAYER).encode()).digest(), version=3)
+    (server / "ops.json").write_text(json.dumps([{
+        "uuid": str(offline_id), "name": PLAYER, "level": 2, "bypassesPlayerLimit": False,
+    }]) + "\n", encoding="utf-8")
+    (client / "options.txt").write_text(
+        "version:3955\nlang:en_us\nguiScale:2\nrenderDistance:4\nsimulationDistance:4\n"
+        "maxFps:30\nenableVsync:false\ngraphicsMode:0\nao:false\nrenderClouds:false\n"
+        "pauseOnLostFocus:false\ntutorialStep:none\nskipMultiplayerWarning:true\n"
+        "onboardAccessibility:false\nsoundCategory_master:0.0\n", encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--launches", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path, required=True)
+    args = parser.parse_args()
+    require(os.environ.get("GITHUB_ACTIONS") == "true", "This runner is restricted to hosted GitHub Actions")
+    launch = read_json(args.launches)
+    require(launch.get("schema_version") == 1 and launch.get("sha256") == PRODUCT_SHA,
+            "Launch manifest does not select the original tested product")
+    require(launch.get("client_product_absent") is True, "Client must genuinely omit the product")
+    require(launch.get("address") == "127.0.0.1:25565" and launch.get("username") == PLAYER,
+            "Unexpected connection endpoint or fixture identity")
+    require(launch.get("server_max_heap_mib") == 2048 and launch.get("client_max_heap_mib") == 3072,
+            "The standard hosted-runner memory limits changed")
+    evidence = inside_root(str(args.evidence), "Evidence")
+    require(evidence == Path(launch["evidence_directory"]).resolve(), "Evidence directory differs from the launch contract")
+    evidence.mkdir(parents=True, exist_ok=True)
+    require(not any(evidence.iterdir()), "New connected evidence must start empty")
+    server_dir = inside_root(launch["server_directory"], "Server directory")
+    client_dir = inside_root(launch["client_directory"], "Client directory")
+    server_script = inside_root(launch["server_script"], "Server script")
+    client_script = inside_root(launch["client_script"], "Client script")
+    require(server_script.is_file() and client_script.is_file(), "Native ModDev launch scripts are missing")
+    require(shutil.which("xvfb-run") is not None, "The standard hosted runner lacks xvfb-run")
+    seed_fixture(server_dir, client_dir, evidence)
+
+    server = client = None
+    result = {"schema_version": 1, "passed": False, "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "commit": os.environ.get("GITHUB_SHA"), "server_address": launch["address"],
+              "mode": launch["mode"], "server_product_present": launch["server_product_present"],
+              "scope": "Only unfinished native manual controls parity and (candidate only) the no-addon native fossil adventure. Prior passing scenarios are not executed.",
+              "product_sha256": PRODUCT_SHA}
+    started = time.monotonic()
+    try:
+        with (evidence / "server-console.log").open("wb") as server_log, (evidence / "client-console.log").open("wb") as client_log:
+            server = subprocess.Popen(["bash", str(server_script)], cwd=server_dir,
+                                      stdin=subprocess.PIPE, stdout=server_log, stderr=subprocess.STDOUT,
+                                      start_new_session=True)
+            deadline = time.monotonic() + 240
+            while True:
+                require(server.poll() is None, f"Dedicated server exited before readiness: {server.returncode}")
+                report = evidence / "server-results.json"
+                if report.is_file():
+                    require(read_json(report).get("passed") is not False, "Dedicated fixture reported a startup failure")
+                state = evidence / "server-state.json"
+                if state.is_file() and read_json(state).get("server", {}).get("dedicated") is True:
+                    break
+                require(time.monotonic() < deadline, "Dedicated-server readiness timed out")
+                time.sleep(0.25)
+            print("Native dedicated server ready; starting one actual rendered client.", flush=True)
+            client = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 1280x1024x24", "bash", str(client_script)],
+                                      cwd=client_dir, stdin=subprocess.DEVNULL, stdout=client_log,
+                                      stderr=subprocess.STDOUT, start_new_session=True)
+            deadline = time.monotonic() + 1560
+            while client.poll() is None:
+                require(server.poll() is None, f"Dedicated server exited while the client was active: {server.returncode}")
+                require(time.monotonic() < deadline, "Connected-client execution timed out")
+                for name in ("server-results.json", "client-results.json"):
+                    path = evidence / name
+                    if path.is_file():
+                        value = read_json(path)
+                        require(value.get("passed") is not False, f"{name} reported failure: {value.get('error')}")
+                time.sleep(0.25)
+            result["client_exit_code"] = client.returncode
+            require(client.returncode == 0, f"Rendered client exited with {client.returncode}")
+            for name in ("client-results.json", "server-results.json"):
+                value = read_json(evidence / name)
+                require(value.get("passed") is True, f"The complete {name} did not pass")
+                identity = value.get("runtime_identity", {})
+                require(identity.get("verified") is True, f"{name} did not verify runtime identity")
+                if name == "server-results.json" and launch["server_product_present"]:
+                    require(identity.get("packaged_jar", {}).get("sha256") == PRODUCT_SHA,
+                            "Server did not load the original product archive")
+                else:
+                    require(identity.get("keeper_absent") is True and "raidkeeper" not in identity.get("loaded_mods", {}),
+                            "No-addon client unexpectedly has Keeper installed")
+            result["server_exit_code"] = stop_group(server, graceful_server=True)
+            require(result["server_exit_code"] == 0, "Native dedicated-server shutdown did not complete normally")
+            result["passed"] = True
+            print("Connected client/server verification passed; prior successful jobs were not rerun.", flush=True)
+    except BaseException as failure:
+        result["error"] = f"{type(failure).__name__}: {failure}"
+        print(result["error"], flush=True)
+        for name in ("server-console.log", "client-console.log"):
+            path = evidence / name
+            if path.is_file():
+                print(f"Recent {name}:", flush=True)
+                print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-100:]), flush=True)
+        raise
+    finally:
+        if client is not None and client.poll() is None:
+            result["client_cleanup_exit_code"] = stop_group(client)
+        if server is not None and server.poll() is None:
+            result["server_cleanup_exit_code"] = stop_group(server, graceful_server=True)
+        result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        write_json(evidence / "launch-result.json", result)
+
+
+if __name__ == "__main__":
+    main()
