@@ -83,7 +83,7 @@ public final class LiveClientHarness {
                     minecraft.options.guiScale().set(2);
                     minecraft.options.renderDistance().set(4);
                     minecraft.options.simulationDistance().set(4);
-                    minecraft.options.maxFps().set(30);
+                    minecraft.options.framerateLimit().set(30);
                     minecraft.resizeDisplay();
                     GLFW.glfwSetCursorPos(minecraft.getWindow().getWindow(), 4, 4);
                     // Accessibility onboarding belongs to the fresh disposable launcher profile.
