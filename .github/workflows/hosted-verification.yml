@@ -1,4 +1,4 @@
-name: Hosted no-addon active-battle exit
+name: Hosted no-addon normal adventure defeat
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -17,7 +17,7 @@ env:
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
-  exit-client:
+  defeat-client:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -37,16 +37,16 @@ jobs:
       - name: Download the canonical successful evidence without rerunning it
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15593140779'
+          artifact-ids: '15595544450'
           merge-multiple: true
-          run-id: '46858252110'
+          run-id: '46867427375'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Verify original provenance and unchanged production inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/exit_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
+          python3 ci/defeat_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
           keeper_jars=(build/verified-product/*.jar)
           test "${#keeper_jars[@]}" -eq 1
           keeper_jar="$(realpath "${keeper_jars[0]}")"
@@ -67,10 +67,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Compile only the new active-battle exit fixture
+      - name: Compile only the new normal-defeat fixture
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperAdventureContinuation=true -PkeeperAdventureExit=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
-      - name: Verify active-battle Leave and same-den reentry through the real no-addon client
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperAdventureContinuation=true -PkeeperAdventureDefeat=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
+      - name: Verify normal defeat, native return and same-den reentry through the real no-addon client
         timeout-minutes: 15
         run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
       - name: Preserve available launch files and diagnostics
@@ -96,12 +96,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-exit-client-evidence
+          name: Raid-Den-Keeper-Controls-defeat-client-evidence
           path: build/adventure-evidence/
           if-no-files-found: error
   evidence-batch:
     if: always()
-    needs: exit-client
+    needs: defeat-client
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -111,9 +111,9 @@ jobs:
       - name: Download the unchanged canonical prior evidence
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15593140779'
+          artifact-ids: '15595544450'
           merge-multiple: true
-          run-id: '46858252110'
+          run-id: '46867427375'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Download the unchanged production JAR and original delivery identity
@@ -124,22 +124,22 @@ jobs:
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
-      - name: Download only the new voluntary-exit observations
+      - name: Download only the new normal-defeat observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-exit-client-evidence
+          name: Raid-Den-Keeper-Controls-defeat-client-evidence
           path: build/adventure-evidence
       - name: Verify original evidence independently of the new test outcome
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/exit_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
+          python3 ci/defeat_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
       - name: Consolidate prior and new evidence with their separate provenance
         env:
-          KEEPER_EXIT_JOB_CONCLUSION: ${{ needs.exit-client.result }}
+          KEEPER_DEFEAT_JOB_CONCLUSION: ${{ needs.defeat-client.result }}
         run: >-
-          python3 ci/collect_exit_evidence.py
+          python3 ci/collect_defeat_evidence.py
           --prior build/prior-green-evidence
           --new build/adventure-evidence
           --output build/test-evidence

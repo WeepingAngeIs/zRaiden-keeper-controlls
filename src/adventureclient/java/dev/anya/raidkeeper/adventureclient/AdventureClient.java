@@ -93,7 +93,7 @@ public final class AdventureClient {
                         if(AdventureEvidence.candidate())advance(3);else {fixture("finish");advance(4);}
                     }
                 }
-                case 3 -> { if(AdventureEvidence.exitPath() ? AdventureExitFlow.tick(mc,object(state,"raid")) : AdventureFlow.tick(mc,object(state,"raid"))){fixture("finish");advance(4);} }
+                case 3 -> { if(AdventureEvidence.defeatPath() ? AdventureDefeatFlow.tick(mc,object(state,"raid")) : AdventureEvidence.exitPath() ? AdventureExitFlow.tick(mc,object(state,"raid")) : AdventureFlow.tick(mc,object(state,"raid"))){fixture("finish");advance(4);} }
                 case 4 -> {
                     if(!result.has("passed")){bounded();return;}
                     require(flag(result,"passed"),"Server completion failed");pass("independent_server_completion","The native server independently certified this mode before both game processes exited normally.");

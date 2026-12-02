@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46867427375",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46867427375",
+  "commit": "84aae566ffc7533f6a1d9d3ecd43f39d9ab916ad",
+  "artifact": {
+    "id": "15595544450",
+    "name": "Raid-Den-Keeper-Controls-test-evidence",
+    "digest": "sha256:defd3654ff76f2fd1da95071f6db426e477dc0006ceba6a903c6a8f1f6d828b4"
+  },
+  "prior_index_sha256": "72560165aed91da45e4085af5597c58062d2cf0d9d4d7bdcfdcf4e4446ced151",
+  "prior_checksums_sha256": "09a56c6d693dc612602163d025e5746a97d524836252be1f3c7914050562d039",
+  "prior_file_count": 249,
+  "old_source_contract": "ci/live-evidence-source.json"
+}

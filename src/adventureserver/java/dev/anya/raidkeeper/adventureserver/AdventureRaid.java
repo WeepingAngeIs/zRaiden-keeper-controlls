@@ -61,6 +61,13 @@ public final class AdventureRaid {
     private AdventureRaid() {}
 
     public static void prepare(ServerPlayer player) throws Exception {
+        prepare(player, false);
+    }
+    public static void prepareDefeat(ServerPlayer player) throws Exception {
+        AdventureServer.require(AdventureEvidence.defeatPath(), "Weak-party setup is restricted to the normal-defeat scenario");
+        prepare(player, true);
+    }
+    private static void prepare(ServerPlayer player, boolean defeat) throws Exception {
         AdventureServer.real(player);
         AdventureServer.require(AdventureEvidence.candidate() && !prepared && player.hasPermissions(2), "Owned adventure preparation only once");
         var den = AdventureServer.crystal(); RaidBoss boss = den.getRaidBoss();
@@ -71,9 +78,11 @@ public final class AdventureRaid {
         AdventureServer.require(PlayerExtensionsKt.party(player).isEmpty() && BattleRegistry.getBattleByParticipatingPlayer(player) == null
                 && !RaidJoinHelper.isParticipatingOrInQueue(player,false), "Refusing to replace existing party/session data");
         owner=player.getUUID();raidId=den.getUuid();home=player.position();originalParty=PlayerExtensionsKt.party(player).getUuid();
-        Pokemon pokemon=PokemonProperties.Companion.parse("arceus level=100 nature=modest moves=calmmind,recover,icebeam,earthpower shiny=false").create(player);
-        for (var stat : List.of(Stats.HP, Stats.ATTACK, Stats.DEFENCE, Stats.SPECIAL_ATTACK, Stats.SPECIAL_DEFENCE, Stats.SPEED)) pokemon.getIvs().set(stat,31);
-        pokemon.getEvs().set(Stats.HP,252);pokemon.getEvs().set(Stats.SPECIAL_ATTACK,252);pokemon.getEvs().set(Stats.DEFENCE,4);
+        Pokemon pokemon=PokemonProperties.Companion.parse(defeat ? "magikarp level=1 nature=hardy moves=splash shiny=false" : "arceus level=100 nature=modest moves=calmmind,recover,icebeam,earthpower shiny=false").create(player);
+        if (!defeat) {
+            for (var stat : List.of(Stats.HP, Stats.ATTACK, Stats.DEFENCE, Stats.SPECIAL_ATTACK, Stats.SPECIAL_DEFENCE, Stats.SPEED)) pokemon.getIvs().set(stat,31);
+            pokemon.getEvs().set(Stats.HP,252);pokemon.getEvs().set(Stats.SPECIAL_ATTACK,252);pokemon.getEvs().set(Stats.DEFENCE,4);
+        }
         pokemon.heal();
         AdventureServer.require(!RaidUtils.isPokemonBlacklisted(pokemon) && !RaidUtils.isAbilityBlacklisted(pokemon.getAbility()), "Native rules reject the legal fixture party");
         AdventureServer.require(PlayerExtensionsKt.party(player).add(pokemon), "Native party add failed");pokemonId=pokemon.getUuid();
@@ -107,7 +116,7 @@ public final class AdventureRaid {
         result.addProperty("ordinary_dens_protected",!CobblemonRaidDens.CONFIG.can_break);result.addProperty("raid_id",raidId.toString());
         result.addProperty("fixture_pokemon",pokemonId.toString());result.addProperty("dimension",player.level().dimension().location().toString());
         result.addProperty("in_raid_dimension",RaidUtils.isRaidDimension(player.level()));result.add("native_resource_provenance",resources.deepCopy());
-        result.addProperty("party_setup","Native level-100 modest Arceus, legal 31 IVs / 252 HP + 252 SpA + 4 Def EVs; Calm Mind, Recover, Ice Beam and Earth Power. Native bosses, weights, moves, tiers and outcomes are unchanged; no balance claim.");
+        result.addProperty("party_setup", AdventureEvidence.defeatPath() ? "One fully healed native level-1 hardy Magikarp with Splash supplied before deop. Native legal stats, bosses, AI, damage, moves and outcomes are unchanged. Defeat must occur through normal combat; a native healer is used through the client between visits." : "Native level-100 modest Arceus, legal 31 IVs / 252 HP + 252 SpA + 4 Def EVs; Calm Mind, Recover, Ice Beam and Earth Power. Native bosses, weights, moves, tiers and outcomes are unchanged; no balance claim.");
         RaidSession current=RaidHelper.ACTIVE_RAIDS.get(raidId);
         if(current!=null) {
             session=current;hosted|=current.isAdventure() && owner.equals(current.getHost()) && current.isPlayerIn(player)

@@ -27,6 +27,7 @@ public final class AdventureEvidence {
     public static boolean candidate() { return "candidate".equals(mode()); }
     public static boolean continuation() { return "46850491235".equals(System.getProperty("raidkeeper.adventure.manual_source_run")); }
     public static boolean exitPath() { return "active_battle_exit".equals(System.getProperty("raidkeeper.adventure.scenario")); }
+    public static boolean defeatPath() { return "normal_defeat".equals(System.getProperty("raidkeeper.adventure.scenario")); }
 
     public static void requireHosted() {
         require("candidate".equals(mode()) || "baseline".equals(mode()), "Unknown fixture mode");
@@ -34,7 +35,7 @@ public final class AdventureEvidence {
                 "Adventure fixtures are restricted to the authorized hosted workflow");
         require(ADDRESS.equals(System.getProperty("raidkeeper.adventure.address")), "Only the fixed disposable loopback endpoint is allowed");
         require(System.getProperty("raidkeeper.adventure.manual_source_run") == null || candidate() && continuation(), "Unknown manual-evidence continuation");
-        require(System.getProperty("raidkeeper.adventure.scenario") == null || candidate() && continuation() && exitPath(), "Unknown adventure failure-path scenario");
+        require(System.getProperty("raidkeeper.adventure.scenario") == null || candidate() && continuation() && (exitPath() || defeatPath()), "Unknown adventure failure-path scenario");
     }
 
     public static Path directory() throws Exception {
@@ -83,6 +84,7 @@ public final class AdventureEvidence {
         value.addProperty("client_product_present", false);
         if (continuation()) value.addProperty("manual_checks_reused_from_run", "46850491235");
         if (exitPath()) value.addProperty("scenario", "active_battle_exit");
+        if (defeatPath()) value.addProperty("scenario", "normal_defeat");
         value.addProperty("scope", scope);
         return value;
     }
