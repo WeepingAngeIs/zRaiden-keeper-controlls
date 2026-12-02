@@ -13,6 +13,7 @@ import dev.anya.raidkeeper.server.KeeperService;
 import dev.anya.raidkeeper.verification.PackagedRuntimeProbe;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -128,7 +129,9 @@ public final class CoexistServer {
         require(level.setBlock(DEN, crystal, 3) && level.setBlock(ADVENTURE, crystal.setValue(RaidCrystalBlock.IS_ADVENTURE, true), 3), "Could not place disposable inactive native crystals");
         require(level.setBlock(CHEST, Blocks.CHEST.defaultBlockState(), 3), "Could not place positive chest control");
         ChestBlockEntity chest = (ChestBlockEntity) level.getBlockEntity(CHEST);
-        chest.setCustomName(Component.literal("Carry fixture sentinel"));
+        ItemStack namedChest = new ItemStack(Items.CHEST);
+        namedChest.set(DataComponents.CUSTOM_NAME, Component.literal("Carry fixture sentinel"));
+        chest.applyComponentsFromItemStack(namedChest);
         chest.setItem(0, new ItemStack(Items.EMERALD, 13));
         chest.setItem(5, new ItemStack(Items.DIAMOND, 2));
         chest.setChanged();
