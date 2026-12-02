@@ -1,5 +1,11 @@
 # Verification scope
 
+## Current completed evidence
+
+The original checkpoint notes below are historical. The optional suite subsequently passed in [canonical run 46540400962](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46540400962), commit `71d274447bacd0b0463190d4495c4392ebe562f1`, with 58 optional-world checks passed. The connected-client continuation then passed in [run 46811853236](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46811853236), tested fixture commit `fbf85401a553fc10bd70768f10bdaf481aa1de07`: 17 client checks, 9 independent server checks and 14 original screenshots. It reused every prior successful headless/restart/layout result and the unchanged 104,618-byte beta.2 JAR.
+
+See [the current connected result and scope](connected-client-verification.md) and [the canonical consolidated artifact](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46811853236/artifacts/15571648167). The live active Unyielding preset remains unverified. These results establish only the recorded exact-version fixtures; historical limitations below are superseded only where the connected result explicitly supplies new evidence.
+
 All compilation, unit tests, Minecraft execution and runtime assertions run on standard free GitHub-hosted `ubuntu-24.04` runners. Local work is source editing and read-only source/artifact inspection. The workflow does not deploy or install into an existing server, merge the default branch, or publish a release.
 
 Results belong to the exact Actions run and commit. Compilation alone is not runtime evidence, and an earlier assertion passing in a failed sequential suite does not establish that later assertions ran. The final deliverable must be identified by its run, commit, filename, byte size and SHA-256.

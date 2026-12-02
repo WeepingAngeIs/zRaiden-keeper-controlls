@@ -1,5 +1,13 @@
 # Connected-client continuation
 
+## Recorded result
+
+[Hosted run 46811853236](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46811853236) completed successfully at tested fixture commit **`fbf85401a553fc10bd70768f10bdaf481aa1de07`**. The actual client passed **17 named checks**, and the actual dedicated server passed **9 independent checks**. The unchanged production permission guard recorded **3 authorized and 2 denied requests**. All **14 original connected screenshots** are present. The final native raid report records the ordinary player's real turn, victory, Magikarp in PC storage, ball count 4 to 3, issued/used pouch, native loot, home return, preserved den with clear count 1, restored party and normal cleanup.
+
+The canonical [Raid-Den-Keeper-Controls-test-evidence artifact](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46811853236/artifacts/15571648167) is **4,358,469 bytes**, ZIP SHA-256 **`0a5fb1b4fed1ef707594897d8a70401958a9899ce73fd24dcc23f078b810d89d`**. Its collector reports `connected_complete=true` with no warnings; all 86 entries in its outer checksum manifest were verified after download. The 50 prior canonical files are preserved byte for byte under `prior-green/` with their own provenance.
+
+All 14 original connected PNGs were visually inspected after download. The End rate, Save acknowledgement, permission denials, battle controls, native success prompt and inventory changes are readable. Native first-join notifications cover part of the upper-right settings title/toggle area, and tier inputs lie below the captured scroll viewport. Early raid images retain the expected permission-error chat and normal advancement toasts; the return image places the den partly behind the hotbar. These original frames remain unedited. Global toggle values, revision/disk persistence, PC contents and exact cleanup are independently established by structured server observations, not inferred from the images. No completed job was rerun to improve presentation.
+
 This continuation addresses the previously unverified real client settings round trip and native raid lifecycle. It compiles only disposable test fixtures and reuses the existing production archive:
 
 - `Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.2.jar`
