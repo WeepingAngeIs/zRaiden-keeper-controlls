@@ -81,7 +81,7 @@ public final class AdventureServer {
                     else if (action.equals("exhaust_timer")) exhaust(true);
                     else if (action.equals("deop")) { server.getPlayerList().deop(player.getGameProfile()); deniedTag = tag(); }
                     else if (action.equals("adventure_operator")) { require(AdventureEvidence.candidate() && MARKS.keySet().equals(MANUAL), "Manual controls incomplete"); server.getPlayerList().op(player.getGameProfile()); }
-                    else if (action.equals("raid_prepare")) { AdventureRaid.prepare(player); server.getPlayerList().deop(player.getGameProfile()); }
+                    else if (action.equals("raid_prepare")) { if (AdventureEvidence.exitPath()) AdventureExit.prepare(player); else AdventureRaid.prepare(player); server.getPlayerList().deop(player.getGameProfile()); }
                     else if (action.equals("finish")) finish(player);
                     else throw new IllegalArgumentException("Unknown owned fixture action");
                     publish();
@@ -177,7 +177,7 @@ public final class AdventureServer {
     }
     @SubscribeEvent public static void tick(ServerTickEvent.Post event) {
         if(server == null || finished || failed) return;
-        try { tick++; AdventureRaid.observe(player()); if(tick % 2 == 0) publish(); }
+        try { tick++; observeRaid(player()); if(tick % 2 == 0) publish(); }
         catch(Throwable failure) { fail(failure); }
     }
     private static ServerPlayer player() { return server == null ? null : server.getPlayerList().getPlayerByName(AdventureEvidence.PLAYER); }
@@ -188,13 +188,15 @@ public final class AdventureServer {
         ServerPlayer player = player(); JsonObject p = new JsonObject(); p.addProperty("present", player != null);
         if(player != null) { real(player); p.addProperty("operator", player.hasPermissions(2)); p.addProperty("dimension",player.level().dimension().location().toString()); p.addProperty("real_connection",true); p.addProperty("keeper_channels_absent",true); }
         result.add("player",p); result.add("den",denState()); result.add("marks",MARKS.deepCopy());
-        result.add("raid", AdventureRaid.observe(player));
+        result.add("raid", observeRaid(player));
         return result;
     }
+    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
     private static void publish() throws Exception { AdventureEvidence.write("server-state.json", state()); }
     private static void finish(ServerPlayer player) throws Exception {
         require((AdventureEvidence.continuation() ? MARKS.isEmpty() : MARKS.keySet().equals(MANUAL)) && !player.hasPermissions(2), "Unexpected manual execution or ordinary permissions incomplete");
-        if (AdventureEvidence.candidate()) require(AdventureRaid.completed(), "Native adventure lifecycle is incomplete");
+        if (AdventureEvidence.candidate()) require(AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Native adventure lifecycle is incomplete");
+        if (AdventureEvidence.exitPath()) pass("active_battle_exit_and_reentry", "Two actual ordinary-player Leave packets ended distinct native battles; both returns retained the original den and party, with no rewards and 100 consecutive clean server ticks. Same-den native reentry required no reset or repair.");
         JsonObject result = AdventureEvidence.provenance("Native command parity and, only on candidate server, genuine no-addon client adventure.");
         result.addProperty("passed", true); result.add("runtime_identity", identity); result.add("checks",CHECKS.deepCopy());
         result.add("manual_parity", MARKS.deepCopy()); result.add("final_state",state());

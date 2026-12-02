@@ -154,6 +154,7 @@ neoForge {
             systemProperty 'raidkeeper.adventure.role', 'server'
             systemProperty 'raidkeeper.adventure.mode', 'candidate'
             if (providers.gradleProperty('keeperAdventureContinuation').isPresent()) systemProperty 'raidkeeper.adventure.manual_source_run', '46850491235'
+            if (providers.gradleProperty('keeperAdventureExit').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'active_battle_exit'
             systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
             programArgument '--nogui'
@@ -185,6 +186,7 @@ neoForge {
             systemProperty 'raidkeeper.adventure.role', 'client'
             systemProperty 'raidkeeper.adventure.mode', 'candidate'
             if (providers.gradleProperty('keeperAdventureContinuation').isPresent()) systemProperty 'raidkeeper.adventure.manual_source_run', '46850491235'
+            if (providers.gradleProperty('keeperAdventureExit').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'active_battle_exit'
             systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
             programArguments.addAll('--username', 'KeeperAdventure', '--width', '960', '--height', '600')
@@ -442,6 +444,7 @@ tasks.register('prepareAdventureVerification') {
             target.parentFile.mkdirs()
             target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
                 schema_version: 1, mode: mode,
+                scenario: providers.gradleProperty('keeperAdventureExit').isPresent() ? 'active_battle_exit' : null,
                 manual_evidence_source_run: providers.gradleProperty('keeperAdventureContinuation').isPresent() ? '46850491235' : null,
                 server_script: file("build/moddev/run${prefix}Server.sh").canonicalPath,
                 client_script: file("build/moddev/run${prefix}Client.sh").canonicalPath,
