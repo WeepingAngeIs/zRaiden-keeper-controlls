@@ -75,6 +75,8 @@ public final class UiEvidence {
         return identity;
     }
 
+    public static boolean compactVisual() { return Boolean.getBoolean("raidkeeper.uitest.compact_visual"); }
+
     public static JsonObject provenance(String scope) {
         JsonObject result = new JsonObject();
         result.addProperty("schema_version", 1);
@@ -83,7 +85,7 @@ public final class UiEvidence {
         result.addProperty("commit", System.getenv("GITHUB_SHA"));
         result.addProperty("run_url", "https://github.com/" + System.getenv("GITHUB_REPOSITORY")
                 + "/actions/runs/" + System.getenv("GITHUB_RUN_ID"));
-        result.addProperty("scenario", "world_visible_settings");
+        result.addProperty("scenario", compactVisual() ? "compact_scroll_unhovered" : "world_visible_settings");
         result.addProperty("product_sha256", PRODUCT_SHA);
         result.addProperty("scope", scope);
         return result;

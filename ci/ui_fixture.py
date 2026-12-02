@@ -137,18 +137,19 @@ def main() -> None:
     client_script = inside_root(launch["client_script"], "Client script")
     require(server_script.is_file() and client_script.is_file(), "Native ModDev launch scripts are missing")
     require(shutil.which("xvfb-run") is not None, "The standard hosted runner lacks xvfb-run")
-    reuse=read_json(ROOT/"build/ui-prior-reuse.json")
-    require(reuse.get("verified") is True and reuse.get("source",{}).get("run_id")=="46934184397", "Previous evidence must be verified without rerunning it")
+    visual=launch.get("scenario")=="compact_scroll_unhovered"
+    reuse=read_json(ROOT/("build/ui-compact-reuse.json" if visual else "build/ui-prior-reuse.json"))
+    require(reuse.get("verified") is True and reuse.get("source",{}).get("run_id")==("46940652663" if visual else "46934184397"), "Previous evidence must be verified without rerunning it")
     product=read_json(ROOT/"build/ui-product/build-identity.json")
     require(product.get("jar",{}).get("sha256")==PRODUCT_SHA and product.get("gameplay_entries_unchanged") is True, "New product was not independently compared with the original archive")
-    require(launch.get("scenario")=="world_visible_settings", "Unexpected fixture scope")
+    require(launch.get("scenario") in ("world_visible_settings","compact_scroll_unhovered"), "Unexpected fixture scope")
     seed_fixture(server_dir, client_dir, evidence)
 
     server = client = None
     result = {"schema_version": 1, "passed": False, "run_id": os.environ.get("GITHUB_RUN_ID"),
               "commit": os.environ.get("GITHUB_SHA"), "server_address": launch["address"],
-              "scenario": "world_visible_settings",
-              "scope": "Only the changed Keeper UI at normal and compact sizes, native input/persistence and compact permission feedback. Prior gameplay tests are preserved without execution.",
+              "scenario": launch["scenario"],
+              "scope": "Only compact scrolling with the native pointer outside the panel; original successful UI and gameplay scenarios are not executed again." if visual else "Only the changed Keeper UI at normal and compact sizes, native input/persistence and compact permission feedback. Prior gameplay tests are preserved without execution.",
               "product_sha256": PRODUCT_SHA}
     started = time.monotonic()
     try:

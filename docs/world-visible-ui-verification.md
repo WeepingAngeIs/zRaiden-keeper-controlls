@@ -1,5 +1,34 @@
 # Keeper administration UI: world visibility
 
+## Observed two-scale result and focused follow-up
+
+[Run 46940652663](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46940652663)
+built and ran commit `43397b5e61bb79fec4aad804d716f1c065d1527d`.
+The real client/server job passed all 12 client and 9 server checks, with 13
+original captures. Its beta.3 JAR is 104,857 bytes, SHA-256
+`0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1`.
+Fifty-four non-screen archive entries are byte-identical to beta.2. Only the
+screen class family and metadata version differ.
+
+The evidence job failed one visual comparison: a native tier-help hover
+tooltip extends into the compact scrolled frame's left comparison strip.
+The other eight world-margin comparisons matched exactly. All original
+captures, including that tooltip, the failed index and the passing runtime
+results are retained without editing or relabeling the original run green.
+
+The follow-up workflow downloads that exact existing JAR and compiles only
+fixture code. It opens the compact native form, scrolls to the last tier,
+moves the actual GLFW pointer outside the panel, and captures that view and
+its own unoccluded world reference. It does not repeat Save, Reload, de-op,
+normal-scale or gameplay scenarios. It neither suppresses tooltips nor changes
+the product. The PNG analysis reuses the original geometry and >=98% within
+3 RGB comparison threshold unchanged. These two new captures have their own
+run/commit provenance in the final consolidated artifact.
+
+The source contract is `ci/ui-compact-source.json`. The final collector keeps
+all 327 previous files byte-identical under `original-ui`, including the
+earlier 289-file gameplay batch. No product JAR is rebuilt or uploaded again.
+
 ## Audit and scope
 
 The beta.2 administration screen did not meet the new world-visibility request.

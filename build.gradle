@@ -157,6 +157,7 @@ neoForge {
             systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
             systemProperty 'raidkeeper.uitest.enabled', 'true'
             systemProperty 'raidkeeper.uitest.role', 'server'
+            systemProperty 'raidkeeper.uitest.compact_visual', providers.gradleProperty('keeperUiCompactVisual').getOrElse('false')
             systemProperty 'raidkeeper.uitest.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.uitest.evidence', file('build/ui-evidence').absolutePath
             systemProperty 'raidkeeper.uitest.product_sha', providers.gradleProperty('keeperExpectedSha256').getOrElse('missing')
@@ -172,6 +173,7 @@ neoForge {
             systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
             systemProperty 'raidkeeper.uitest.enabled', 'true'
             systemProperty 'raidkeeper.uitest.role', 'client'
+            systemProperty 'raidkeeper.uitest.compact_visual', providers.gradleProperty('keeperUiCompactVisual').getOrElse('false')
             systemProperty 'raidkeeper.uitest.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.uitest.evidence', file('build/ui-evidence').absolutePath
             systemProperty 'raidkeeper.uitest.product_sha', providers.gradleProperty('keeperExpectedSha256').getOrElse('missing')
@@ -515,7 +517,7 @@ tasks.register('prepareUiVerification') {
         File target = file('build/reports/ui-launches.json')
         target.parentFile.mkdirs()
         target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
-            schema_version: 1, scenario: 'world_visible_settings',
+            schema_version: 1, scenario: providers.gradleProperty('keeperUiCompactVisual').getOrElse('false') == 'true' ? 'compact_scroll_unhovered' : 'world_visible_settings',
             server_script: serverScript.absolutePath, client_script: clientScript.absolutePath,
             server_directory: file('run-ui-server').canonicalPath, client_directory: file('run-ui-client').canonicalPath,
             evidence_directory: file('build/ui-evidence').canonicalPath,

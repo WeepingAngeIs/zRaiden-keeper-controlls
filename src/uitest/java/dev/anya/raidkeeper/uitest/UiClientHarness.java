@@ -125,7 +125,8 @@ public final class UiClientHarness {
                 }
                 case 2 -> {
                     if (UiSettingsClient.tick(minecraft)) {
-                        pass("settings_sequence_completed", "Native settings input completed at normal and compact GUI sizes, with real server Save/Reload acknowledgements and world visibility observations.");
+                        if(UiEvidence.compactVisual()) pass("compact_scroll_completed", "Only the previously obscured compact lower-row view was captured with the native pointer outside the panel; no prior Save/Reload/permission/gameplay case rerun.");
+                        else pass("settings_sequence_completed", "Native settings input completed at normal and compact GUI sizes, with real server Save/Reload acknowledgements and world visibility observations.");
                         phase = 3;
                     }
                 }
@@ -134,7 +135,7 @@ public final class UiClientHarness {
                     JsonObject result = UiEvidence.read("server-results.json");
                     if (!result.has("passed")) return;
                     require(result.get("passed").getAsBoolean(), "Server did not certify the connected lifecycle");
-                    pass("server_independent_completion", "Independent server observations certified this UI-only persistence and permission path before client shutdown.");
+                    pass("server_independent_completion", UiEvidence.compactVisual()?"Independent server confirmed that the read-only compact visual path left all settings unchanged before shutdown.":"Independent server observations certified this UI-only persistence and permission path before client shutdown.");
                     UiEvidence.write("client-results.json", report(minecraft, true));
                     System.out.println("RAIDKEEPER_UI_CLIENT_PASS");
                     phase = 99;
@@ -258,6 +259,7 @@ public final class UiClientHarness {
         result.addProperty("server_connected", wasConnected);
         result.addProperty("integrated_server", minecraft.hasSingleplayerServer());
         result.addProperty("synthetic_settings", false);
+        if(UiEvidence.compactVisual())result.addProperty("scope", "Focused compact-scroll visual follow-up using the unchanged packaged beta.3 JAR. No previous Save, Reload, permission or gameplay cases execute. Original wider-suite results retain run 46940652663 provenance.");
         result.addProperty("command_inputs", commandInputs);
         result.addProperty("fixture_setup_commands", fixtureCommands);
         result.addProperty("settings_widget_inputs", widgetInputs);

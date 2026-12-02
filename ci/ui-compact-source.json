@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46940652663",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46940652663",
+  "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+  "artifact": {"id": "15639522354", "name": "Raid-Den-Keeper-Controls-test-evidence", "digest": "sha256:7113b89a7248e9b63228c0bb7a2db4033d65f9c5702bf45ae5e384067c667c9d"},
+  "delivery_artifact": {"id": "15639792205", "name": "Raid-Den-Keeper-Controls-test-jar", "digest": "sha256:d3513e9bf81560d8ae425e87ec44cc0a91bc05ed9b4dd986644e70b09d29a3a8"},
+  "index_sha256": "55c486f7de3d1caf11c667f114f360321061f0830468d391e5d867c8549610ec",
+  "checksums_sha256": "67d0a8ba5bc4a63239f1827b3fc22a7c7fd5fec76fe15a39f43455de855401a6",
+  "file_count": 327,
+  "jar": {"filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar", "bytes": 104857, "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"},
+  "known_analysis_gap": "The original UI client and server passed. The evidence job failed only because the native tier-help hover tooltip overlaps the compact scrolled capture's left comparison strip. Keep that original failure and all passing results unchanged; capture only the missing unhovered condition with the same JAR."
+}

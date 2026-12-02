@@ -1,4 +1,4 @@
-name: Hosted world-visible Keeper settings
+name: Hosted compact UI visual follow-up
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -13,40 +13,42 @@ concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
 env:
-  # Preserve the exact deployed Java runtime used by the original successful jobs.
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+  KEEPER_PACKAGED_SHA256: 0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1
 jobs:
-  ui-client:
+  compact-visual:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       LIBGL_ALWAYS_SOFTWARE: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download the existing beta.2 production archive
+      - name: Download the exact already-built beta.3 candidate
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15434464842'
+          artifact-ids: '15639792205'
           merge-multiple: true
-          run-id: '46540400962'
+          run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/verified-product
-      - name: Download the canonical successful evidence without rerunning it
+          path: build/ui-product
+      - name: Download original passing UI evidence and its known tooltip analysis gap
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15635777262'
+          artifact-ids: '15639522354'
           merge-multiple: true
-          run-id: '46934184397'
+          run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/prior-green-evidence
-      - name: Verify original provenance and unchanged production inputs
+          path: build/prior-ui-evidence
+      - name: Verify original product and evidence without repeating successful scenarios
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/ui_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
+          python3 ci/ui_compact_plan.py --prior build/prior-ui-evidence --delivery build/ui-product 2>&1 | tee build/compact-reuse.log
+          keeper_jar="$(realpath build/ui-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
+          printf 'KEEPER_PACKAGED_JAR=%s\n' "$keeper_jar" >> "$GITHUB_ENV"
       - name: Install the exact deployed Temurin runtime
         run: |
           keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
@@ -60,24 +62,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Build only the scoped UI candidate and record exact dependencies
+      - name: Compile only the focused fixture against the unchanged archive
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME jar dependencyEvidence 2>&1 | tee build/ui-build.log
-          python3 ci/ui_product_identity.py --old build/verified-product --candidate build/libs/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar --output build/ui-product
-          keeper_jar="$(realpath build/ui-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
-          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
-          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
-      - name: Compile only the new UI fixture against the packaged candidate
-        run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareUiVerification -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/ui-compile.log
-      - name: Verify normal and compact native settings UI in the real rendered client
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareUiVerification -PkeeperUiCompactVisual=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/compact-compile.log
+      - name: Capture only compact scrolling with the native pointer outside the panel
         timeout-minutes: 15
         run: python3 ci/ui_fixture.py --launches build/reports/ui-launches.json --evidence build/ui-evidence
-      - name: Preserve available original diagnostics
+      - name: Preserve original focused diagnostics
         if: always()
         run: |
           mkdir -p build/ui-evidence/diagnostics/build
-          for keeper_file in build/prior-reuse.log build/ui-build.log build/ui-compile.log build/reports/ui-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+          for keeper_file in build/compact-reuse.log build/compact-compile.log build/reports/ui-launches.json build/reports/packaged-runtime-target.json; do
             if test -f "$keeper_file"; then cp "$keeper_file" build/ui-evidence/diagnostics/build/; fi
           done
           for keeper_side in server client; do
@@ -92,63 +87,50 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-ui-client-evidence
+          name: Raid-Den-Keeper-Controls-compact-visual-evidence
           path: build/ui-evidence/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Raid-Den-Keeper-Controls-test-jar
-          path: build/ui-product/
-          if-no-files-found: warn
   evidence-batch:
     if: always()
-    needs: ui-client
+    needs: compact-visual
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download the unchanged canonical prior evidence
+      - name: Download the unchanged original UI evidence
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15635777262'
+          artifact-ids: '15639522354'
           merge-multiple: true
-          run-id: '46934184397'
+          run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/prior-green-evidence
-      - name: Download the unchanged production JAR and original delivery identity
+          path: build/prior-ui-evidence
+      - name: Download the original candidate identity without rebuilding or republishing it
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15434464842'
+          artifact-ids: '15639792205'
           merge-multiple: true
-          run-id: '46540400962'
+          run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/verified-product
-      - name: Download only the new UI observations
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: Raid-Den-Keeper-Controls-ui-client-evidence
-          path: build/ui-evidence
-      - name: Download the exact new candidate identity
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: Raid-Den-Keeper-Controls-test-jar
           path: build/ui-product
-      - name: Verify original evidence independently of the new test outcome
+      - name: Download only the new compact visual observations
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Raid-Den-Keeper-Controls-compact-visual-evidence
+          path: build/ui-evidence
+      - name: Verify original provenance independently of the focused outcome
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 ci/ui_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
-      - name: Consolidate prior and new evidence with their separate provenance
+        run: python3 ci/ui_compact_plan.py --prior build/prior-ui-evidence --delivery build/ui-product
+      - name: Consolidate original evidence and focused captures with separate provenance
         env:
-          KEEPER_UI_JOB_CONCLUSION: ${{ needs.ui-client.result }}
+          KEEPER_COMPACT_JOB_CONCLUSION: ${{ needs.compact-visual.result }}
         run: >-
-          python3 ci/collect_ui_evidence.py
-          --prior build/prior-green-evidence
+          python3 ci/collect_ui_compact_evidence.py
+          --prior build/prior-ui-evidence
           --new build/ui-evidence
           --product build/ui-product
           --output build/test-evidence

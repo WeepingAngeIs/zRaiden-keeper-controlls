@@ -33,6 +33,7 @@ public final class UiSettingsClient {
     }
     public static void baseBackgroundObserved(){backgroundCalls++;}
     public static boolean tick(Minecraft mc)throws Exception {
+        if(UiEvidence.compactVisual()) { completed=UiCompactVisualClient.tick(mc); return completed; }
         if(completed)return true;
         if(phaseStarted==0)phaseStarted=System.nanoTime();
         require(System.nanoTime()-phaseStarted<120_000_000_000L,"UI phase stalled: "+phase+"/"+mode);
@@ -147,8 +148,8 @@ public final class UiSettingsClient {
         for(String label:List.of("Save","Reload","Close"))require(button(s,label).visible&&button(s,label).active,"Footer inaccessible");
         var item=viewport(Minecraft.getInstance());item.addProperty("stage",stage);item.addProperty("mode",name());item.addProperty("visible_widgets",widgets.size());item.addProperty("bounds_and_non_overlap",true);LAYOUTS.add(item);
     }
-    public static JsonObject viewport(Minecraft mc){JsonObject j=new JsonObject();j.addProperty("base_background_calls",backgroundCalls);j.addProperty("mode",name());j.addProperty("phase",phase);j.addProperty("screen_present",mc.screen instanceof KeeperSettingsScreen);if(mc.screen instanceof KeeperSettingsScreen s){var v=access(s);j.addProperty("left",v.raidkeeperUi$left());j.addProperty("right",v.raidkeeperUi$right());j.addProperty("top",v.raidkeeperUi$panelTop());j.addProperty("bottom",v.raidkeeperUi$panelBottom());j.addProperty("body_top",v.raidkeeperUi$top());j.addProperty("body_bottom",v.raidkeeperUi$bottom());j.addProperty("scroll",v.raidkeeperUi$scroll());j.addProperty("status",v.raidkeeperUi$status());}return j;}
-    public static synchronized JsonObject evidence(){JsonObject j=UiEvidence.provenance("Native production-screen interaction at two real window/GUI sizes; no synthetic settings or direct config setters.");j.addProperty("passed",completed);j.addProperty("base_background_calls",backgroundCalls);j.addProperty("native_scroll_inputs",inputScrolls);j.add("layouts",LAYOUTS.deepCopy());JsonArray r=new JsonArray();RECEIPTS.forEach(x->r.add(x.deepCopy()));j.add("received_production_payloads",r);return j;}
+    public static JsonObject viewport(Minecraft mc){JsonObject j=new JsonObject();j.addProperty("base_background_calls",backgroundCalls);j.addProperty("mode",name());j.addProperty("phase",UiEvidence.compactVisual()?UiCompactVisualClient.phase():phase);j.addProperty("screen_present",mc.screen instanceof KeeperSettingsScreen);if(mc.screen instanceof KeeperSettingsScreen s){var v=access(s);j.addProperty("left",v.raidkeeperUi$left());j.addProperty("right",v.raidkeeperUi$right());j.addProperty("top",v.raidkeeperUi$panelTop());j.addProperty("bottom",v.raidkeeperUi$panelBottom());j.addProperty("body_top",v.raidkeeperUi$top());j.addProperty("body_bottom",v.raidkeeperUi$bottom());j.addProperty("scroll",v.raidkeeperUi$scroll());j.addProperty("status",v.raidkeeperUi$status());}return j;}
+    public static synchronized JsonObject evidence(){JsonObject j=UiEvidence.provenance(UiEvidence.compactVisual()?"Only a real compact scrolled view with native pointer outside the panel; no editing cases repeated.":"Native production-screen interaction at two real window/GUI sizes; no synthetic settings or direct config setters.");j.addProperty("passed",completed);j.addProperty("base_background_calls",backgroundCalls);j.addProperty("native_scroll_inputs",inputScrolls);j.add("layouts",LAYOUTS.deepCopy());JsonArray r=new JsonArray();RECEIPTS.forEach(x->r.add(x.deepCopy()));j.add("received_production_payloads",r);if(UiEvidence.compactVisual())j.add("compact_visual",UiCompactVisualClient.evidence());return j;}
     private static JsonObject stored(KeeperSettingsScreen s){var v=access(s);JsonObject j=new JsonObject();j.addProperty("enableSpawning",v.raidkeeperUi$enableSpawning());j.addProperty("canBreak",v.raidkeeperUi$canBreak());j.add("spawnRates",v.raidkeeperUi$originalRates().deepCopy());j.add("tierWeights",v.raidkeeperUi$originalWeights().deepCopy());return j;}
     private static synchronized int count(){return RECEIPTS.size();}
     private static synchronized JsonObject fullResponse(){for(int i=boundary;i<RECEIPTS.size();i++){var j=RECEIPTS.get(i);require(!j.has("error")||!j.get("error").getAsBoolean(),"Unexpected server rejection: "+j);if(j.has("enableSpawning"))return j;}return null;}
@@ -166,7 +167,7 @@ public final class UiSettingsClient {
     private static void healthy(KeeperSettingsScreen s){require(!access(s).raidkeeperUi$error()&&!access(s).raidkeeperUi$pending(),"Form pending or rejected");}
     private static JsonObject state()throws Exception{return UiClientHarness.serverState();}
     private static JsonObject mark(String name)throws Exception{var m=state().getAsJsonObject("marks");return m!=null&&m.has(name)?m.getAsJsonObject(name):null;}
-    private static String name(){return mode==0?"normal":"compact";}
+    private static String name(){return UiEvidence.compactVisual()?"compact":mode==0?"normal":"compact";}
     private static void capture(String number,String suffix,String scope){UiClientHarness.capture("ui-"+number+"-"+name()+"-"+suffix+".png",scope);}
     private static void next(int next){phase=next;phaseStarted=System.nanoTime();}
     private static void require(boolean c,String m){UiEvidence.require(c,m);}

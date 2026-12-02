@@ -26,7 +26,7 @@ public final class UiServerFixture {
     private static final JsonObject MARKS = new JsonObject();
     private static final JsonArray CHECKS = new JsonArray();
     private static MinecraftServer server;
-    private static JsonObject identity, beforeDeop;
+    private static JsonObject identity, beforeDeop, beforeScene;
     private static boolean prepared, finished, failed;
     private static int allowedRequests, deniedRequests;
 
@@ -60,6 +60,7 @@ public final class UiServerFixture {
     private static void real(ServerPlayer p) {require(owned(p)&&!(p instanceof FakePlayer)&&p.connection.getConnection().isConnected()&&p.connection.getConnection().channel()!=null&&p.connection.hasChannel(KeeperNetwork.SnapshotPayload.TYPE),"Real owned product client required");}
     private static void prepare(ServerPlayer p) throws Exception {
         real(p);require(!prepared&&p.hasPermissions(2),"Initial owned scene setup only");
+        beforeScene=controls();
         var level=server.overworld();
         for(int x=-18;x<=18;x++)for(int z=-12;z<=18;z++)level.setBlock(new BlockPos(x,199,z),((x+z)%2==0?Blocks.STONE_BRICKS:Blocks.SMOOTH_STONE).defaultBlockState(),3);
         for(int x:new int[]{-10,10})for(int y=200;y<=207;y++)for(int z=-1;z<=1;z++)
@@ -105,6 +106,12 @@ public final class UiServerFixture {
         state.addProperty("prepared",prepared);state.addProperty("allowed_permission_checks",allowedRequests);state.addProperty("denied_permission_checks",deniedRequests);state.add("marks",MARKS.deepCopy());UiEvidence.write("server-state.json",state);
     }
     private static void finish() throws Exception {
+        if(UiEvidence.compactVisual()) {
+            var p=server.getPlayerList().getPlayerByName(UiEvidence.PLAYER);real(p);
+            require(prepared&&p.hasPermissions(2)&&MARKS.size()==0&&beforeDeop==null&&beforeScene.equals(controls()),"Read-only visual case mutated settings or reused a completed interaction case");
+            pass("visual_config_unchanged","Compact scrolling-only observation preserved every stored/effective control, revision and config file byte; no Save, Reload, de-op or raid.");
+            finished=true;publish();var result=report(true);result.add("final_state",UiEvidence.read("server-state.json"));UiEvidence.write("server-results.json",result);return;
+        }
         require(MARKS.size()==9&&allowedRequests>=4&&deniedRequests>=1,"New UI observation sequence incomplete");
         for(String mode:new String[]{"normal","compact"})for(String name:new String[]{"initial","saved","reload","closed"})require(MARKS.has(mode+"_"+name),"Missing UI marker");
         require(MARKS.has("compact_denied"),"Missing ordinary-player compact feedback");finished=true;publish();var result=report(true);result.add("final_state",UiEvidence.read("server-state.json"));UiEvidence.write("server-results.json",result);
