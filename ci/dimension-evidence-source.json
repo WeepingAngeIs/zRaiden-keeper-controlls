@@ -1,0 +1,25 @@
+{
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46975429196",
+  "commit": "1623bb6d237c072abad2a72b97bc7e7ba1f90c79",
+  "artifact": {
+    "id": "15657852591",
+    "name": "Raid-Den-Keeper-Controls-test-evidence",
+    "bytes": 27861479,
+    "digest": "sha256:4d192cce6db107611cc6e2b48aa2fa8a6867b64ea2ec31c1b7bbbce05a58e503"
+  },
+  "index_sha256": "80ec97de38924ec77686f1fee40a12fd686b5899622af740073c1bcf1171c53d",
+  "checksums_sha256": "a02ad2eadc90134e12cc30ac6e1e9e1942a485548cc012e76d7a172ecb9f1c26",
+  "file_count": 449,
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
+    "bytes": 104857,
+    "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  },
+  "original_build": {
+    "run_id": "46940652663",
+    "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+    "artifact_id": "15639792205"
+  },
+  "scope": "Reuse the completed beta.3 compact tooltip and reconnect evidence. Close only the exact-candidate natural generation gap with one synthetic raidkeeper_tests:noise_probe rate 1 versus 0 boundary, real FULL chunks, a naturally placed positive control and passive native pre-RNG denial observations. Headless, no new screenshot, private preset or optional-world/Carry On claim."
+}

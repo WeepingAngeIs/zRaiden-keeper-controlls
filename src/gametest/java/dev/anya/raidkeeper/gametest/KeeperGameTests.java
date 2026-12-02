@@ -90,6 +90,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -144,6 +145,9 @@ public final class KeeperGameTests {
         private boolean leavePersistence;
         private int decorationJobIndex;
         private DecorationRun decoration;
+        private final JsonArray dimensionModes = new JsonArray();
+        private final Map<BlockPos, RaidCrystalBlockEntity> naturalControls = new LinkedHashMap<>();
+        private final JsonObject dimensionBoundary = new JsonObject();
 
         private Scenario(GameTestHelper helper) {
             this.helper = helper;
@@ -167,6 +171,12 @@ public final class KeeperGameTests {
                 pass("world_fixture_bootstrap", "Actual minecraft:overworld generator: "
                         + overworld.getChunkSource().getGenerator().getClass().getName()
                         + "; loaded server dimensions: " + loadedLevels + ".");
+                if (phase.equals("dimension-boundary")) {
+                    check("true".equals(System.getenv("GITHUB_ACTIONS")) && "github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT")), "This new scoped phase is hosted-only");
+                    check("0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1".equals(runtimeIdentity.getAsJsonObject("packaged_jar").get("sha256").getAsString()), "Dimension boundary requires the exact existing beta.3");
+                    startDimensionBoundary();
+                    return;
+                }
                 if (phase.equals("persist-read")) {
                     readPersistence();
                     complete();
@@ -323,6 +333,69 @@ public final class KeeperGameTests {
             nextDecorationJob();
         }
 
+        private void startDimensionBoundary() throws IOException {
+            ServerLevel probe = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(NOISE_PROBE)));
+            check(probe != null && probe.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator,
+                    "The already-supported test-only noise dimension must retain its native vanilla generator");
+            check(!ModList.get().isLoaded("aether") && !ModList.get().isLoaded("eternal_starlight"), "No new optional-world input is scoped");
+            check(KeeperService.compatibleBiomes(probe) > 0, "Existing upstream feature attachment is absent");
+            dimensionBoundary.addProperty("dimension", NOISE_PROBE);
+            dimensionBoundary.addProperty("world_seed", probe.getSeed());
+            dimensionBoundary.addProperty("generator", probe.getChunkSource().getGenerator().getClass().getName());
+            dimensionBoundary.addProperty("policy_source", "Explicit synthetic disposable settings; no private or archived preset imported");
+            dimensionBoundary.addProperty("global_generation_enabled_in_both_modes", true);
+            dimensionBoundary.addProperty("direct_feature_invocations", 0);
+            dimensionBoundary.addProperty("rendered_client", false);
+            dimensionBoundary.add("initial_stored_controls", original.toJson());
+            decorationJobs.add(new DecorationJob(probe, true, 1, 64, "enabled", "Positive control in the already-supported synthetic noise_probe dimension, using native Overworld noise/biomes; not minecraft:overworld or an optional dimension."));
+            decorationJobs.add(new DecorationJob(probe, true, 0, 16, "excluded", "Same namespaced dimension with only its per-dimension rate changed from 1 to 0; global generation remains enabled."));
+            nextDecorationJob();
+        }
+
+        private void setDimensionBoundaryPolicy(DecorationJob job) throws IOException {
+            Map<String,Integer> rates = new LinkedHashMap<>(original.spawnRates());
+            rates.put(NOISE_PROBE,job.rate());
+            KeeperValues policy = new KeeperValues(true,original.canBreak(),rates,original.tierWeights());
+            KeeperService.apply(server,policy,KeeperService.revision());
+            check(KeeperService.storedValues().equals(policy) && KeeperService.values().enableSpawning()
+                    && KeeperService.values().spawnRates().get(NOISE_PROBE) == job.rate(), "Packaged apply did not publish the scoped native dimension policy");
+            check(KeeperService.storedValues().tierWeights().equals(original.tierWeights())
+                    && KeeperService.storedValues().canBreak() == original.canBreak(), "Unrelated synthetic controls changed");
+            if (job.rate() == 0) assertNaturalControlsRetained(job.level());
+        }
+
+        private void assertNaturalControlsRetained(ServerLevel level) {
+            check(!naturalControls.isEmpty(), "Denial requires an actual naturally placed positive control first");
+            naturalControls.forEach((pos,entity) -> check(level.getBlockState(pos).getBlock() instanceof RaidCrystalBlock
+                    && level.getBlockEntity(pos) == entity, "A per-dimension future-generation edit changed an existing natural den"));
+        }
+
+        private void recordDimensionMode(DecorationJob job) {
+            JsonObject observed = DimensionGenerationObservation.finish();
+            int entries = observed.get("entries").getAsInt();
+            check(entries > 0 && observed.get("returns").getAsInt() == entries
+                    && observed.get("eligible_before_dimension_gate").getAsInt() == entries,
+                    "No complete native worldgen feature attempts past all pre-dimension prerequisites");
+            for (var value : observed.getAsJsonArray("attempts"))
+                check(value.getAsJsonObject().get("dimension_rate").getAsInt() == job.rate(), "Native feature observed an unexpected dimension rate");
+            if (job.rate() == 1) {
+                check(observed.get("random_gate_entries").getAsInt() == entries && observed.get("native_successes").getAsInt() > 0
+                        && decoration.crystals > 0, "Positive control did not place a den through native random/terrain gates");
+            } else {
+                check(observed.get("random_gate_entries").getAsInt() == 0 && observed.get("native_successes").getAsInt() == 0
+                        && decoration.crystals == 0, "Rate-zero denial did not return before random sampling");
+                assertNaturalControlsRetained(job.level());
+            }
+            observed.addProperty("global_generation_enabled",true); observed.addProperty("dimension_rate",job.rate());
+            observed.addProperty("requested_full_chunks",decoration.chunks); observed.addProperty("observed_crystal_block_entities",decoration.crystals);
+            observed.addProperty("freshness", "Previously absent region file and unloaded generation footprint, rechecked after read-only native terrain admission");
+            observed.addProperty("existing_positive_controls_retained",job.rate() == 0);
+            dimensionModes.add(observed);
+            pass("native_dimension_gate_"+job.mode(), "Native biome-decoration calls="+entries+", random-gate entries="
+                    +observed.get("random_gate_entries")+", native successes="+observed.get("native_successes")
+                    +", actual crystals in requested FULL chunks="+decoration.crystals+". No test placement or RNG override.");
+        }
+
         private void addOptionalDecorationJobs(String dimension) {
             ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(dimension)));
             if (level == null) {
@@ -346,14 +419,26 @@ public final class KeeperGameTests {
 
         private void nextDecorationJob() throws IOException {
             if (decorationJobIndex == decorationJobs.size()) {
+                if (phase.equals("dimension-boundary")) {
+                    dimensionBoundary.addProperty("completed", dimensionModes.size() == 2 && !naturalControls.isEmpty());
+                    dimensionBoundary.addProperty("existing_positive_controls_retained",naturalControls.size());
+                    JsonArray controls = new JsonArray();
+                    naturalControls.forEach((pos,entity) -> { JsonObject c = new JsonObject(); c.addProperty("x",pos.getX()); c.addProperty("y",pos.getY()); c.addProperty("z",pos.getZ()); c.addProperty("den_uuid",entity.getUuid().toString()); controls.add(c); });
+                    dimensionBoundary.add("positive_controls",controls);
+                    pass("dimension_boundary_positive_control", "Exactly one synthetic namespaced allow/deny boundary: real native natural placement at rate 1, nonzero native attempts rejected before RNG at rate 0, global generation enabled throughout and existing den block entities retained.");
+                    complete();
+                    return;
+                }
                 startRaid();
                 return;
             }
             DecorationJob job = decorationJobs.get(decorationJobIndex);
-            set(job.spawning(), true, Map.of(job.level().dimension().location().toString(), job.rate()));
+            if (phase.equals("dimension-boundary")) setDimensionBoundaryPolicy(job);
+            else set(job.spawning(), true, Map.of(job.level().dimension().location().toString(), job.rate()));
             // Freshness is established from storage and loaded chunks, not by choosing extreme coordinates.
             int base = findFreshRegion(job, 1024 + 256 * decorationJobIndex);
             decoration = new DecorationRun(job, base + 8, base + 8);
+            if (phase.equals("dimension-boundary")) DimensionGenerationObservation.begin(job.mode(),job.level(),base+8,base+8,job.limit());
             decorationJobIndex++;
             helper.runAfterDelay(1, this::generateNextChunk);
         }
@@ -472,6 +557,8 @@ public final class KeeperGameTests {
                         check(chunk.getBlockEntity(pos) instanceof RaidCrystalBlockEntity,
                                 "A naturally generated crystal did not have its native block entity");
                         decoration.crystals++;
+                        if (phase.equals("dimension-boundary") && job.rate() == 1)
+                            naturalControls.put(pos.immutable(),(RaidCrystalBlockEntity)chunk.getBlockEntity(pos));
                     }
                 }
                 decoration.chunks++;
@@ -487,6 +574,7 @@ public final class KeeperGameTests {
                                     + ", spawning=" + job.spawning() + ", rate=" + job.rate()
                                     + ", first chunk=" + decoration.baseX + "," + decoration.baseZ
                                     + ". Includes natural biome decoration and upstream placement modifiers.");
+                    if (phase.equals("dimension-boundary")) recordDimensionMode(job);
                     decoration = null;
                     nextDecorationJob();
                 } else {
@@ -1211,6 +1299,7 @@ public final class KeeperGameTests {
         private void fail(Throwable failure) {
             if (finished) throw new GameTestAssertException("Raid Keeper integration failed: " + failure);
             finished = true;
+            if (phase.equals("dimension-boundary")) DimensionGenerationObservation.stop();
             leavePersistence = false;
             LOG.error("RAIDKEEPER_TEST_FAIL", failure);
             try { cleanupWorld(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
@@ -1231,12 +1320,25 @@ public final class KeeperGameTests {
             report.addProperty("raidDens", PackagedRuntimeProbe.loadedVersion("cobblemonraiddens"));
             report.add("runtime_identity", PackagedRuntimeProbe.latest());
             report.add("checks", evidence);
+            if (phase.equals("dimension-boundary")) {
+                report.addProperty("repository",System.getenv("GITHUB_REPOSITORY"));
+                report.addProperty("run_id",System.getenv("GITHUB_RUN_ID"));
+                report.addProperty("commit",System.getenv("GITHUB_SHA"));
+                report.addProperty("run_url","https://github.com/"+System.getenv("GITHUB_REPOSITORY")+"/actions/runs/"+System.getenv("GITHUB_RUN_ID"));
+                dimensionBoundary.add("modes",dimensionModes.deepCopy()); report.add("dimension_boundary",dimensionBoundary.deepCopy());
+            }
             if (error != null) report.addProperty("error", error);
             JsonArray limits = new JsonArray();
+            if (phase.equals("dimension-boundary")) {
+                limits.add("Headless natural biome-decoration check in the existing synthetic raidkeeper_tests:noise_probe dimension. No rendered client and no new screenshot.");
+                limits.add("Only rate 1 versus rate 0 with global generation enabled. The positive control and passive pre-RNG denial observations distinguish policy denial from random non-spawn. No feature is manually invoked and no second generator is added.");
+                limits.add("No private/archived preset, actual Overworld/End/Aether/Eternal Starlight generation claim, Carry On/claims parity, permission, restart, UI, raid or reconnect replay. Previous evidence retains its exact original candidate/run scope.");
+            } else {
             limits.add("Direct configured-feature checks are distinct from the fresh-chunk checks. Natural Overworld-biome decoration runs in the test-only noise_probe dimension; the actual minecraft:overworld generator is recorded separately at bootstrap.");
             limits.add("The generic claim-event fixture is separate from actual_opac_claim_protection, which runs only with Open Parties and Claims 0.33.0 installed and otherwise records a skip. Carry On is invoked through the official 2.2.6 server handler with a test-only observation point; the separately supplied custom player-stacking/portal-fix binary and client keybind/UI behavior are not runtime-tested.");
             limits.add("Aether and Eternal Starlight generation is tested only when their actual dimensions are loaded; absent dimensions have explicit skipped records.");
             limits.add("The real raid checks use a registered FakePlayer and native server handlers. A native_battle_started pass requires actual Showdown initialization and Pokemon send-out; client login/packet transport, battle victory and rewards are not tested.");
+            }
             report.add("limitations", limits);
             Files.writeString(RESULT, new GsonBuilder().setPrettyPrinting().create().toJson(report));
         }
