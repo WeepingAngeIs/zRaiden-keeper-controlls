@@ -1,0 +1,8 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="raidkeeper_coexistclient"
+version="1.0.0-test"
+displayName="Keeper absent-client hosted input driver"
+description='''Rendered disposable client fixture with no Keeper code, JAR, resources or payload handlers.'''

@@ -23,6 +23,13 @@ sourceSets {
     livetest {
         java.srcDir 'src/verification/java'
     }
+    coexistserver {
+        java.srcDir 'src/coexistcommon/java'
+        java.srcDir 'src/verification/java'
+    }
+    coexistclient {
+        java.srcDir 'src/coexistcommon/java'
+    }
 }
 configurations {
     gametestImplementation.extendsFrom implementation
@@ -31,6 +38,10 @@ configurations {
     visualtestRuntimeOnly.extendsFrom runtimeOnly
     livetestImplementation.extendsFrom implementation
     livetestRuntimeOnly.extendsFrom runtimeOnly
+    coexistserverImplementation.extendsFrom implementation
+    coexistserverRuntimeOnly.extendsFrom runtimeOnly
+    coexistclientImplementation.extendsFrom implementation
+    coexistclientRuntimeOnly.extendsFrom runtimeOnly
 }
 
 // Verification compiles against and loads the shipped archive, never main.output.
@@ -42,6 +53,8 @@ def packagedJar = suppliedPackagedJar.isPresent()
 def packagedManifest = layout.buildDirectory.file('reports/packaged-runtime-target.json')
 def liveEvidenceDirectory = layout.buildDirectory.dir('live-evidence')
 def liveLaunchManifest = layout.buildDirectory.file('reports/live-launches.json')
+def coexistEvidenceDirectory = layout.buildDirectory.dir('coexist-evidence')
+def coexistLaunchManifest = layout.buildDirectory.file('reports/coexist-launches.json')
 def sha256File = { File target ->
     def digest = java.security.MessageDigest.getInstance('SHA-256')
     target.withInputStream { stream ->
@@ -62,11 +75,15 @@ def preparePackagedRuntime = tasks.register('preparePackagedRuntime') {
             throw new GradleException("Packaged verification requires an existing JAR: ${product}")
         }
         def mainOutput = sourceSets.main.output.files.collect { it.canonicalFile }.toSet()
-        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest].each { fixture ->
+        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest, sourceSets.coexistserver].each { fixture ->
             def runtimeFiles = fixture.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
             if (!runtimeFiles.contains(product) || runtimeFiles.any { mainOutput.contains(it) }) {
                 throw new GradleException("${fixture.name} must load the production JAR without main output directories")
             }
+        }
+        def absentClientFiles = sourceSets.coexistclient.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
+        if (absentClientFiles.contains(product) || absentClientFiles.any { mainOutput.contains(it) }) {
+            throw new GradleException('The coexistence client must have neither the product archive nor main output')
         }
         String actual = sha256File(product)
         String expected = providers.gradleProperty('keeperExpectedSha256').getOrElse(actual)
@@ -94,11 +111,15 @@ neoForge {
     addModdingDependenciesTo(sourceSets.gametest)
     addModdingDependenciesTo(sourceSets.visualtest)
     addModdingDependenciesTo(sourceSets.livetest)
+    addModdingDependenciesTo(sourceSets.coexistserver)
+    addModdingDependenciesTo(sourceSets.coexistclient)
     mods {
         raidkeeper { sourceSet sourceSets.main }
         raidkeeper_tests { sourceSet sourceSets.gametest }
         raidkeeper_visualtest { sourceSet sourceSets.visualtest }
         raidkeeper_livetest { sourceSet sourceSets.livetest }
+        raidkeeper_coexistserver { sourceSet sourceSets.coexistserver }
+        raidkeeper_coexistclient { sourceSet sourceSets.coexistclient }
     }
     runs {
         gameTestServer {
@@ -157,6 +178,33 @@ neoForge {
             programArguments.addAll('--username', 'KeeperClient', '--width', '960', '--height', '600')
             jvmArgument '-Xmx3G'
         }
+        coexistServer {
+            server()
+            sourceSet = sourceSets.coexistserver
+            loadedMods = [mods.raidkeeper_coexistserver]
+            gameDirectory = file('run-coexist-server')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.coexist.enabled', 'true'
+            systemProperty 'raidkeeper.coexist.role', 'server'
+            systemProperties.put('raidkeeper.coexist.evidence', coexistEvidenceDirectory.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.coexist.address', '127.0.0.1:25565'
+            programArgument '--nogui'
+            jvmArgument '-Xmx2G'
+        }
+        coexistClient {
+            client()
+            sourceSet = sourceSets.coexistclient
+            loadedMods = [mods.raidkeeper_coexistclient]
+            gameDirectory = file('run-coexist-client')
+            taskBefore preparePackagedRuntime
+            systemProperty 'raidkeeper.coexist.enabled', 'true'
+            systemProperty 'raidkeeper.coexist.role', 'client'
+            systemProperties.put('raidkeeper.coexist.evidence', coexistEvidenceDirectory.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.coexist.address', '127.0.0.1:25565'
+            programArguments.addAll('--username', 'KeeperAbsent', '--width', '960', '--height', '600')
+            jvmArgument '-Xmx3G'
+        }
     }
 }
 
@@ -183,6 +231,9 @@ dependencies {
     gametestImplementation files(packagedJar)
     visualtestImplementation files(packagedJar)
     livetestImplementation files(packagedJar)
+    coexistserverImplementation files(packagedJar)
+    coexistserverCompileOnly 'curse.maven:carry-on-274259:8512888'
+    coexistclientCompileOnly 'curse.maven:carry-on-274259:8512888'
     gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
     livetestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
     gametestCompileOnly 'curse.maven:carry-on-274259:8512888'
@@ -245,6 +296,37 @@ tasks.register('prepareLiveVerification') {
                 client_max_heap_mib: 3072,
                 address: '127.0.0.1:25565',
                 username: 'KeeperClient'
+        ])) + '\n'
+    }
+}
+
+def coexistScriptNames = ['createCoexistServerLaunchScript', 'createCoexistClientLaunchScript']
+coexistScriptNames.each { taskName ->
+    tasks.named(taskName).configure { dependsOn preparePackagedRuntime }
+}
+tasks.register('prepareCoexistVerification') {
+    group = 'verification'
+    description = 'Prepare only a Keeper server and a client genuinely lacking the Keeper JAR.'
+    dependsOn coexistScriptNames
+    dependsOn preparePackagedRuntime
+    outputs.file(coexistLaunchManifest)
+    outputs.upToDateWhen { false }
+    doLast {
+        if (!suppliedPackagedJar.isPresent()) throw new GradleException('Coexistence must reuse the exact supplied production archive')
+        File serverScript = layout.buildDirectory.file('moddev/runCoexistServer.sh').get().asFile.canonicalFile
+        File clientScript = layout.buildDirectory.file('moddev/runCoexistClient.sh').get().asFile.canonicalFile
+        if (!serverScript.isFile() || !clientScript.isFile()) throw new GradleException('Missing standalone coexistence launch scripts')
+        File evidence = coexistLaunchManifest.get().asFile
+        evidence.parentFile.mkdirs()
+        evidence.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                schema_version: 1, server_script: serverScript.absolutePath, client_script: clientScript.absolutePath,
+                server_directory: file('run-coexist-server').canonicalPath,
+                client_directory: file('run-coexist-client').canonicalPath,
+                evidence_directory: coexistEvidenceDirectory.get().asFile.canonicalPath,
+                packaged_manifest: packagedManifest.get().asFile.canonicalPath,
+                sha256: providers.gradleProperty('keeperExpectedSha256').get(),
+                server_max_heap_mib: 2048, client_max_heap_mib: 3072,
+                address: '127.0.0.1:25565', username: 'KeeperAbsent', client_product_absent: true
         ])) + '\n'
     }
 }

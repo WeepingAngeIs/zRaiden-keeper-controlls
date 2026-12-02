@@ -1,4 +1,4 @@
-name: Hosted connected-client verification
+name: Hosted no-addon client and Carry On verification
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -17,7 +17,7 @@ env:
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
-  live-client:
+  coexist-client:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -37,16 +37,16 @@ jobs:
       - name: Download the canonical successful evidence without rerunning it
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15437260157'
+          artifact-ids: '15571648167'
           merge-multiple: true
-          run-id: '46540400962'
+          run-id: '46811853236'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Verify original provenance and unchanged production inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/live_evidence_plan.py verify --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
+          python3 ci/coexist_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
           keeper_jars=(build/verified-product/*.jar)
           test "${#keeper_jars[@]}" -eq 1
           keeper_jar="$(realpath "${keeper_jars[0]}")"
@@ -67,38 +67,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Compile only the connected-client fixtures and prepare standalone launches
+      - name: Compile only the missing no-addon and native Carry On fixtures
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareLiveVerification dependencyEvidence -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/live-compile.log
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareCoexistVerification dependencyEvidence -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/coexist-compile.log
       - name: Run the rendered client against its disposable loopback server
         timeout-minutes: 25
-        run: python3 ci/live_fixture.py --launches build/reports/live-launches.json --evidence build/live-evidence
+        run: python3 ci/coexist_fixture.py --launches build/reports/coexist-launches.json --evidence build/coexist-evidence
       - name: Preserve available launch files and diagnostics
         if: always()
         run: |
-          mkdir -p build/live-evidence/diagnostics/build build/live-evidence/diagnostics/server build/live-evidence/diagnostics/client
-          for keeper_file in build/prior-reuse.log build/live-compile.log build/reports/live-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
-            if test -f "$keeper_file"; then cp "$keeper_file" build/live-evidence/diagnostics/build/; fi
+          mkdir -p build/coexist-evidence/diagnostics/build build/coexist-evidence/diagnostics/server build/coexist-evidence/diagnostics/client
+          for keeper_file in build/prior-reuse.log build/coexist-compile.log build/reports/coexist-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+            if test -f "$keeper_file"; then cp "$keeper_file" build/coexist-evidence/diagnostics/build/; fi
           done
           for keeper_side in server client; do
             for keeper_folder in logs crash-reports; do
-              if test -d "run-live-$keeper_side/$keeper_folder"; then
-                cp -a "run-live-$keeper_side/$keeper_folder" "build/live-evidence/diagnostics/$keeper_side/"
+              if test -d "run-coexist-$keeper_side/$keeper_folder"; then
+                cp -a "run-coexist-$keeper_side/$keeper_folder" "build/coexist-evidence/diagnostics/$keeper_side/"
               fi
             done
-            for keeper_identity in run-live-$keeper_side/runtime-identity-*.json; do
-              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/live-evidence/diagnostics/$keeper_side/"; fi
+            for keeper_identity in run-coexist-$keeper_side/runtime-identity-*.json; do
+              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/coexist-evidence/diagnostics/$keeper_side/"; fi
             done
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-live-client-evidence
-          path: build/live-evidence/
+          name: Raid-Den-Keeper-Controls-coexist-client-evidence
+          path: build/coexist-evidence/
           if-no-files-found: error
   evidence-batch:
     if: always()
-    needs: live-client
+    needs: coexist-client
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -108,9 +108,9 @@ jobs:
       - name: Download the unchanged canonical prior evidence
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15437260157'
+          artifact-ids: '15571648167'
           merge-multiple: true
-          run-id: '46540400962'
+          run-id: '46811853236'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
       - name: Download the unchanged production JAR and original delivery identity
@@ -121,24 +121,23 @@ jobs:
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
-      - name: Download the new connected-client observations
+      - name: Download only the new no-addon and Carry On observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-live-client-evidence
-          path: build/live-evidence
+          name: Raid-Den-Keeper-Controls-coexist-client-evidence
+          path: build/coexist-evidence
       - name: Verify original evidence independently of the new test outcome
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/live_evidence_plan.py verify --prior build/prior-green-evidence --delivery build/verified-product
+        run: python3 ci/coexist_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
       - name: Consolidate prior and new evidence with their separate provenance
         env:
-          KEEPER_LIVE_JOB_CONCLUSION: ${{ needs.live-client.result }}
+          KEEPER_COEXIST_JOB_CONCLUSION: ${{ needs.coexist-client.result }}
         run: >-
-          python3 ci/collect_live_evidence.py
+          python3 ci/collect_coexist_evidence.py
           --prior build/prior-green-evidence
-          --live build/live-evidence
-          --delivery build/verified-product
+          --new build/coexist-evidence
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
         with:
