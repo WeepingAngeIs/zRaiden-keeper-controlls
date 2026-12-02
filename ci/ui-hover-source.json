@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46957907234",
+  "commit": "b8ca0e400e7fb5c01c4d7136eb0059b9b1b4281b",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46957907234",
+  "artifact": {
+    "id": "15645843608",
+    "name": "Raid-Den-Keeper-Controls-test-evidence",
+    "digest": "sha256:ff45673fad83b42b3b0a6671e2ee034622d72cf61ba0aca80da66d6fcec0a8b4",
+    "bytes": 25518749
+  },
+  "file_count": 374,
+  "index_sha256": "68533c84c8405bd3703c6e337d480cad3e6af0a29f809ed16717e0e093d016f2",
+  "checksums_sha256": "beee32b6fc7a88a46d3154ec241931a2aa7798a6a593e9b98b6a7a6aba0a6a30",
+  "known_analysis_gap": "The original compact scrolled frames still contain a tier-help tooltip despite GLFW coordinates. Only this unresolved rendered hover condition is eligible; existing eight comparisons and normal/compact edit checks are not repeated.",
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
+    "bytes": 104857,
+    "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  }
+}

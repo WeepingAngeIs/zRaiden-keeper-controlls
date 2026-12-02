@@ -4,6 +4,6 @@
   "package": "dev.anya.raidkeeper.uitest.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["UiPermissionObservationMixin"],
-  "client": ["KeeperSettingsScreenAccessor", "KeeperSnapshotObserverMixin", "ScreenBackgroundObserver"],
+  "client": ["KeeperSettingsScreenAccessor", "KeeperSnapshotObserverMixin", "ScreenBackgroundObserver", "KeeperRenderObserver", "WidgetHoverAccessor"],
   "injectors": {"defaultRequire": 1}
 }

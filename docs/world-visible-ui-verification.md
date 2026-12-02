@@ -2,6 +2,35 @@
 
 ## Observed two-scale result and focused follow-up
 
+### Authorized native hover correction
+
+The next continuation is limited to the unresolved compact scrolled case on
+the exact existing beta.3 JAR. It reuses the recovered 374-file artifact from
+[run 46957907234](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46957907234)
+and the original eight passing comparisons, two-scale edits and permission
+checks. Source/runtime pins, product code and the 98% pixel gate are unchanged.
+
+The fixture now waits for the real scrolled screen to render, records its
+initial hover state, then performs two distinct GLFW movements through the
+noninteractive top-left world strip: GUI `(8,8)` and `(12,8)`. It observes the
+native mouse handler's effective GUI coordinates and the actual arguments
+received by the packaged screen's renderer. A read-only accessor records
+native widget hover flags; native hit tests and tooltip request/draw events
+are recorded independently. Nothing changes mouse-handler state, widget
+hover/focus, tooltip state, renderer arguments or event cancellation.
+
+Before capture, GUI/render coordinates must agree at `(12,8)`, no visible
+widget may be hovered or hit, and no tooltip may be requested or drawn for
+at least 12 frames and 750 ms. The same conditions are checked immediately
+before the original screenshot. Clearing is bounded to 15 seconds; failure
+preserves diagnostics instead of declaring the coordinates sufficient.
+
+The only captures are `ui-10-compact-hover-world.png` (same-run unoccluded
+reference) and `ui-11-compact-hover-cleared-scrolled.png`. The original PNG
+decoder, both exposed strips and >=98% within 3 RGB threshold remain exact.
+This specification is not a passing result: the hosted runtime and artifact
+must establish the outcome. No wider matrix or reconnect case is scheduled.
+
 ### Harvest and evidence-only reconstruction
 
 The completed follow-ups [46947390411](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46947390411)
@@ -36,7 +65,8 @@ certifies assembly/integrity only, not a passing compact visual scenario.
 The immutable recovery contract is `ci/ui-evidence-recovery-source.json`.
 No product or fixture code is changed. No JAR is rebuilt or delivered twice.
 Reconnect/cleanup remains deferred because the requested evidence-close
-condition has not been met, and no UI retest is authorized in this continuation.
+condition had not been met, and no UI retest was authorized in that recovery
+continuation. The subsequent scoped native-hover authorization is recorded above.
 
 ### Original two-scale scope
 

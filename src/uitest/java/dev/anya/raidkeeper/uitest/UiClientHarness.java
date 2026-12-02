@@ -205,6 +205,8 @@ public final class UiClientHarness {
     private static void processCapture(Minecraft minecraft) throws Exception {
         if (!captureStarted) {
             if (++captureFrames < 4 || minecraft.getOverlay() != null) return;
+            if (UiEvidence.compactVisual() && "ui-11-compact-hover-cleared-scrolled.png".equals(captureName))
+                UiCompactVisualClient.assertCapture(minecraft);
             Path target = UiEvidence.directory().resolve("screenshots").resolve(captureName);
             require(!Files.exists(target), "An original capture must never be overwritten");
             Files.createDirectories(target.getParent());

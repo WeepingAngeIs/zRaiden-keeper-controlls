@@ -1,4 +1,4 @@
-name: Hosted evidence reconstruction only
+name: Hosted compact native hover verification
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -12,57 +12,133 @@ defaults:
 concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
+env:
+  KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
+  KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+  KEEPER_PACKAGED_SHA256: 0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1
 jobs:
-  evidence-recovery:
+  compact-hover:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
+    env:
+      LIBGL_ALWAYS_SOFTWARE: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download the already assembled source evidence
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15641973079'
-          merge-multiple: true
-          run-id: '46947390411'
-          github-token: ${{ github.token }}
-          path: build/recovery-source
-      - name: Download the original capture bytes independently
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15642923160'
-          merge-multiple: true
-          run-id: '46947390411'
-          github-token: ${{ github.token }}
-          path: build/recovery-raw
-      - name: Preserve the earlier completed follow-up without rerunning it
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15641707474'
-          merge-multiple: true
-          run-id: '46946663801'
-          github-token: ${{ github.token }}
-          path: build/recovery-earlier
-      - name: Download the exact existing candidate for byte verification only
+      - name: Download the exact already-built beta.3 candidate
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15639792205'
           merge-multiple: true
           run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/recovery-product
-      - name: Reconstruct evidence and preserve the unresolved visual result
+          path: build/ui-product
+      - name: Download the recovered evidence and unresolved hover gap
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15645843608'
+          merge-multiple: true
+          run-id: '46957907234'
+          github-token: ${{ github.token }}
+          path: build/hover-prior
+      - name: Verify original product and evidence without repeating successful scenarios
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 ci/ui_compact_plan.py --prior build/hover-prior/source-46947390411/original-ui --delivery build/ui-product
+          python3 ci/ui_hover_plan.py --prior build/hover-prior --delivery build/ui-product 2>&1 | tee build/compact-reuse.log
+          keeper_jar="$(realpath build/ui-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
+          printf 'KEEPER_PACKAGED_JAR=%s\n' "$keeper_jar" >> "$GITHUB_ENV"
+      - name: Install the exact deployed Temurin runtime
+        run: |
+          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
+          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
+          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
+          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
+          mkdir -p "$keeper_jdk_home"
+          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
+          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
+          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Compile only the focused fixture against the unchanged archive
+        run: |
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareUiVerification -PkeeperUiCompactVisual=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/compact-compile.log
+      - name: Capture only compact scrolling after effective hover clears
+        timeout-minutes: 15
+        run: python3 ci/ui_fixture.py --launches build/reports/ui-launches.json --evidence build/ui-evidence
+      - name: Preserve original focused diagnostics
+        if: always()
+        run: |
+          mkdir -p build/ui-evidence/diagnostics/build
+          for keeper_file in build/compact-reuse.log build/compact-compile.log build/reports/ui-launches.json build/reports/packaged-runtime-target.json; do
+            if test -f "$keeper_file"; then cp "$keeper_file" build/ui-evidence/diagnostics/build/; fi
+          done
+          for keeper_side in server client; do
+            mkdir -p "build/ui-evidence/diagnostics/$keeper_side"
+            for keeper_folder in logs crash-reports; do
+              if test -d "run-ui-$keeper_side/$keeper_folder"; then cp -a "run-ui-$keeper_side/$keeper_folder" "build/ui-evidence/diagnostics/$keeper_side/"; fi
+            done
+            for keeper_identity in run-ui-$keeper_side/runtime-identity-*.json; do
+              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/ui-evidence/diagnostics/$keeper_side/"; fi
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Raid-Den-Keeper-Controls-compact-hover-evidence
+          path: build/ui-evidence/
+          if-no-files-found: error
+  evidence-batch:
+    if: always()
+    needs: compact-hover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download the unchanged recovered batch
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15645843608'
+          merge-multiple: true
+          run-id: '46957907234'
+          github-token: ${{ github.token }}
+          path: build/hover-prior
+      - name: Download the original candidate identity without rebuilding or republishing it
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15639792205'
+          merge-multiple: true
+          run-id: '46940652663'
+          github-token: ${{ github.token }}
+          path: build/ui-product
+      - name: Download only the new compact visual observations
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: Raid-Den-Keeper-Controls-compact-hover-evidence
+          path: build/ui-evidence
+      - name: Verify recovered provenance independently of the focused outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 ci/ui_compact_plan.py --prior build/hover-prior/source-46947390411/original-ui --delivery build/ui-product
+          python3 ci/ui_hover_plan.py --prior build/hover-prior --delivery build/ui-product
+      - name: Consolidate original evidence and focused captures with separate provenance
+        env:
+          KEEPER_COMPACT_JOB_CONCLUSION: ${{ needs.compact-hover.result }}
         run: >-
-          python3 ci/recover_ui_evidence.py
-          --source build/recovery-source
-          --raw build/recovery-raw
-          --earlier build/recovery-earlier
-          --delivery build/recovery-product
+          python3 ci/collect_ui_hover_evidence.py
+          --prior build/hover-prior
+          --new build/ui-evidence
+          --product build/ui-product
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Raid-Den-Keeper-Controls-test-evidence
           path: build/test-evidence/

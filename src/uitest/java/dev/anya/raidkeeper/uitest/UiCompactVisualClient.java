@@ -1,20 +1,21 @@
 package dev.anya.raidkeeper.uitest;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import dev.anya.raidkeeper.client.KeeperSettingsScreen;
 import dev.anya.raidkeeper.uitest.mixin.KeeperSettingsScreenAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
 
 /** Only the previously tooltip-obscured compact lower-row view; no repeated edit cases. */
 public final class UiCompactVisualClient {
-    private static int phase, settledFrames;
-    private static long phaseStarted;
+    private static int phase, settledFrames, clearFrames, pointerMoves;
+    private static long phaseStarted, clearStarted;
     private static boolean completed;
     private static JsonObject observation;
+    private static final JsonArray HOVER_TRACE = new JsonArray();
 
     public static int phase() { return phase; }
 
@@ -34,7 +35,7 @@ public final class UiCompactVisualClient {
             case 2 -> {
                 mc.resizeDisplay();
                 if(mc.getWindow().getWidth()!=960||mc.getWindow().getHeight()!=720||mc.getWindow().getGuiScale()!=3.0)return false;
-                UiClientHarness.capture("ui-08-compact-clear-world.png","Unedited world reference for only this compact scrolling follow-up, with its own actual run and JAR provenance.");next(3);
+                UiClientHarness.capture("ui-10-compact-hover-world.png","Original same-run world reference for the single corrected compact hover case.");next(3);
             }
             case 3 -> {UiClientHarness.command("raidkeeper");next(4);}
             case 4 -> {
@@ -46,26 +47,47 @@ public final class UiCompactVisualClient {
                 require(s.children().stream().anyMatch(w->w instanceof EditBox e&&e.visible&&e.getMessage().getString().startsWith("Tier 7 weight for ")),"Last tier is not visible");
                 for(String label:new String[]{"Save","Reload","Close"})require(button(s,label).visible&&button(s,label).active,"Footer not accessible");
                 require(s.width==320&&s.height==240&&v.raidkeeperUi$left()==48&&v.raidkeeperUi$right()==272&&v.raidkeeperUi$panelTop()==24&&v.raidkeeperUi$panelBottom()==216,"Compact layout changed from the successful original");
-                // Ordinary pointer motion after opening, not a renderer/tooltip override.
-                GLFW.glfwSetCursorPos(mc.getWindow().getWindow(),4,4);next(5);
+                next(5);
             }
             case 5 -> {
-                if(++settledFrames<12)return false;
-                var x=BufferUtils.createDoubleBuffer(1);var y=BufferUtils.createDoubleBuffer(1);
-                GLFW.glfwGetCursorPos(mc.getWindow().getWindow(),x,y);
-                require(x.get(0)>=0&&x.get(0)<10&&y.get(0)>=0&&y.get(0)<10,"Native pointer did not leave the panel");
-                observation=UiSettingsClient.viewport(mc);observation.addProperty("pointer_x",x.get(0));observation.addProperty("pointer_y",y.get(0));
-                observation.addProperty("native_scroll_inputs",7);observation.addProperty("tier7_visible",true);observation.addProperty("footer_accessible",true);observation.addProperty("renderer_overrides",false);
-                UiClientHarness.pass("compact_scroll_unhovered","Native wheel/Page Down reached the last tier in the same compact panel; real GLFW pointer moved outside it without suppressing tooltips or changing the renderer.");
-                UiClientHarness.capture("ui-09-compact-clear-scrolled.png","Original rendered compact lower tier rows with native pointer outside the panel. Only this prior tooltip-obscured visual condition is retested; no Save/Reload/permission case.");next(6);
+                if(++settledFrames<3)return false;
+                trace(mc,"before_native_motion");
+                // Two distinct native movements let the first-move transition settle.
+                // Both points are in the empty top-left world strip. No mouse-handler,
+                // widget, focus or tooltip state is written by the fixture.
+                move(mc,8,8);settledFrames=0;next(6);
             }
-            case 6 -> {UiClientHarness.click(button((KeeperSettingsScreen)mc.screen,"Close"));require(mc.screen==null,"Native Close failed");completed=true;return true;}
+            case 6 -> {
+                if(++settledFrames<3)return false;
+                trace(mc,"after_first_native_motion");
+                move(mc,12,8);next(7);
+            }
+            case 7 -> {
+                JsonObject hover=UiHoverObserver.snapshot(mc);
+                require(System.nanoTime()-phaseStarted<15_000_000_000L,"Native hover did not clear in 15 seconds: "+hover);
+                if(!hover.get("clear_at_noninteractive_strip").getAsBoolean()){clearFrames=0;clearStarted=0;return false;}
+                if(clearStarted==0)clearStarted=System.nanoTime();
+                if(++clearFrames<12||System.nanoTime()-clearStarted<750_000_000L)return false;
+                trace(mc,"stable_effective_hover_clear");
+                assertCapture(mc);
+                observation=UiSettingsClient.viewport(mc);
+                observation.addProperty("native_pointer_moves",pointerMoves);
+                observation.addProperty("clear_frames",clearFrames);
+                observation.addProperty("clear_for_ms",(System.nanoTime()-clearStarted)/1_000_000L);
+                observation.addProperty("native_scroll_inputs",7);observation.addProperty("tier7_visible",true);observation.addProperty("footer_accessible",true);observation.addProperty("renderer_overrides",false);
+                UiClientHarness.pass("compact_native_hover_cleared","Actual rendered GUI coordinates agree with the native mouse handler at the noninteractive strip; no hovered/hit widget or tooltip request/draw remains after settling. No rendering or tooltip suppression.");
+                UiClientHarness.capture("ui-11-compact-hover-cleared-scrolled.png","Original compact scrolled frame after native pointer movement, effective GUI/render-coordinate agreement, no hovered widget and cleared tooltip. Only the unresolved compact case executes.");next(8);
+            }
+            case 8 -> {UiClientHarness.click(button((KeeperSettingsScreen)mc.screen,"Close"));require(mc.screen==null,"Native Close failed");completed=true;return true;}
             default -> throw new IllegalStateException("Unknown compact visual phase");
         }
         return false;
     }
 
-    public static JsonObject evidence(){var j=UiEvidence.provenance("Read-only compact scrolling view only; original successful UI behavior remains attributed to run 46940652663.");j.addProperty("passed",completed);j.addProperty("phase",phase);if(observation!=null)j.add("observation",observation.deepCopy());return j;}
+    public static JsonObject evidence(){var j=UiEvidence.provenance("Only the unresolved compact scrolled hover state; previous successful cases retain their actual provenance.");j.addProperty("passed",completed);j.addProperty("phase",phase);j.addProperty("native_pointer_moves",pointerMoves);j.add("hover_trace",HOVER_TRACE.deepCopy());j.add("latest_hover",UiHoverObserver.snapshot(Minecraft.getInstance()));if(observation!=null)j.add("observation",observation.deepCopy());return j;}
+    public static void assertCapture(Minecraft mc){require(pointerMoves==2&&clearFrames>=12&&clearStarted!=0&&System.nanoTime()-clearStarted>=750_000_000L&&UiHoverObserver.snapshot(mc).get("clear_at_noninteractive_strip").getAsBoolean(),"Rendered hover changed before original screenshot: "+UiHoverObserver.snapshot(mc));}
+    private static void move(Minecraft mc,int guiX,int guiY){var w=mc.getWindow();GLFW.glfwSetCursorPos(w.getWindow(),guiX*(double)w.getScreenWidth()/w.getGuiScaledWidth(),guiY*(double)w.getScreenHeight()/w.getGuiScaledHeight());pointerMoves++;}
+    private static void trace(Minecraft mc,String stage){var value=UiHoverObserver.snapshot(mc);value.addProperty("stage",stage);HOVER_TRACE.add(value);}
     private static KeeperSettingsScreenAccessor access(KeeperSettingsScreen s){return (KeeperSettingsScreenAccessor)(Object)s;}
     private static Button button(KeeperSettingsScreen s,String label){return s.children().stream().filter(Button.class::isInstance).map(Button.class::cast).filter(b->b.getMessage().getString().equals(label)).findFirst().orElseThrow();}
     private static void next(int value){phase=value;phaseStarted=System.nanoTime();}
