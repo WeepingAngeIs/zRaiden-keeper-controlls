@@ -153,6 +153,7 @@ neoForge {
             systemProperty 'raidkeeper.adventure.enabled', 'true'
             systemProperty 'raidkeeper.adventure.role', 'server'
             systemProperty 'raidkeeper.adventure.mode', 'candidate'
+            if (providers.gradleProperty('keeperAdventureContinuation').isPresent()) systemProperty 'raidkeeper.adventure.manual_source_run', '46850491235'
             systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
             programArgument '--nogui'
@@ -183,6 +184,7 @@ neoForge {
             systemProperty 'raidkeeper.adventure.enabled', 'true'
             systemProperty 'raidkeeper.adventure.role', 'client'
             systemProperty 'raidkeeper.adventure.mode', 'candidate'
+            if (providers.gradleProperty('keeperAdventureContinuation').isPresent()) systemProperty 'raidkeeper.adventure.manual_source_run', '46850491235'
             systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
             programArguments.addAll('--username', 'KeeperAdventure', '--width', '960', '--height', '600')
@@ -430,15 +432,17 @@ tasks.register('dependencyEvidence') {
 // Only the unfinished native parity/adventure cases; all previous fixtures remain immutable.
 tasks.register('prepareAdventureVerification') {
     group = 'verification'
-    dependsOn 'createAdventureServerLaunchScript', 'createAdventureClientLaunchScript', 'createBaselineServerLaunchScript', 'createBaselineClientLaunchScript', preparePackagedRuntime
+    dependsOn 'createAdventureServerLaunchScript', 'createAdventureClientLaunchScript', preparePackagedRuntime
+    if (!providers.gradleProperty('keeperAdventureContinuation').isPresent()) dependsOn 'createBaselineServerLaunchScript', 'createBaselineClientLaunchScript'
     doLast {
         if (!suppliedPackagedJar.isPresent()) throw new GradleException('Adventure verification must reuse the exact packaged archive')
-        ['baseline', 'candidate'].each { mode ->
+        (providers.gradleProperty('keeperAdventureContinuation').isPresent() ? ['candidate'] : ['baseline', 'candidate']).each { mode ->
             String prefix = mode == 'baseline' ? 'Baseline' : 'Adventure'
             File target = file("build/reports/adventure-${mode}-launches.json")
             target.parentFile.mkdirs()
             target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
                 schema_version: 1, mode: mode,
+                manual_evidence_source_run: providers.gradleProperty('keeperAdventureContinuation').isPresent() ? '46850491235' : null,
                 server_script: file("build/moddev/run${prefix}Server.sh").canonicalPath,
                 client_script: file("build/moddev/run${prefix}Client.sh").canonicalPath,
                 server_directory: file("run-adventure-${mode}-server").canonicalPath,

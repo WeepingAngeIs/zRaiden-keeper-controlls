@@ -67,7 +67,7 @@ def stop_group(process: subprocess.Popen | None, graceful_server: bool = False) 
         return process.wait(timeout=10)
 
 
-def seed_fixture(server: Path, client: Path, evidence: Path) -> None:
+def seed_fixture(server: Path, client: Path, evidence: Path, continuation: bool) -> None:
     # Fresh folders only: never open an existing saved world, profile or user data.
     for directory in (server, client):
         directory.mkdir(parents=True, exist_ok=True)
@@ -82,7 +82,8 @@ def seed_fixture(server: Path, client: Path, evidence: Path) -> None:
         "reference": "Inline disposable controls in ci/adventure_fixture.py; all other values come from the exact native mods",
         "scope": "Fresh synthetic fixture. No live or archived Unyielding config/datapack is imported or inferred. Native generation is disabled for this input test; prior generation evidence is reused.",
         "explicit_startup_controls": controls,
-        "setup_changes": "Named owned setup commands precondition one exhausted den for reset/timer observations, control the synthetic player OP state and supply a legal strong adventure party, one Raidite key and four ordinary Poke Balls. Bosses, adventure data, weights and native outcomes are unchanged. This is not pack-balance or live-preset evidence.",
+        "manual_evidence_source_run": "46850491235" if continuation else None,
+        "setup_changes": "Only create a fresh native Aerodactyl adventure den through the client ChatScreen and supply the owned party/key/balls before deop. Completed manual cases are reused, not executed." if continuation else "Named owned setup commands precondition one exhausted den for reset/timer observations, control the synthetic player OP state and supply a legal strong adventure party, one Raidite key and four ordinary Poke Balls. Bosses, adventure data, weights and native outcomes are unchanged. This is not pack-balance or live-preset evidence.",
         "player": PLAYER,
         "identity_scope": "Synthetic offline loopback-only profile, not real player data.",
         "server_address": "127.0.0.1:25565",
@@ -140,13 +141,22 @@ def main() -> None:
     client_script = inside_root(launch["client_script"], "Client script")
     require(server_script.is_file() and client_script.is_file(), "Native ModDev launch scripts are missing")
     require(shutil.which("xvfb-run") is not None, "The standard hosted runner lacks xvfb-run")
-    seed_fixture(server_dir, client_dir, evidence)
+    continuation = launch.get("manual_evidence_source_run") == "46850491235"
+    if continuation:
+        reuse = read_json(ROOT / "build/native-manual-reuse.json")
+        require(launch.get("mode") == "candidate" and reuse.get("verified") is True
+                and reuse.get("manual_parity_equal") is True
+                and reuse.get("current_run", {}).get("commit") == os.environ.get("GITHUB_SHA")
+                and reuse.get("current_run", {}).get("run_id") == os.environ.get("GITHUB_RUN_ID"),
+                "Completed native manual evidence must be verified before continuation")
+    seed_fixture(server_dir, client_dir, evidence, continuation)
 
     server = client = None
     result = {"schema_version": 1, "passed": False, "run_id": os.environ.get("GITHUB_RUN_ID"),
               "commit": os.environ.get("GITHUB_SHA"), "server_address": launch["address"],
               "mode": launch["mode"], "server_product_present": launch["server_product_present"],
-              "scope": "Only unfinished native manual controls parity and (candidate only) the no-addon native fossil adventure. Prior passing scenarios are not executed.",
+              "manual_evidence_source_run": launch.get("manual_evidence_source_run"),
+              "scope": "Only the unfinished no-addon native adventure; completed manual and prior green checks are reused." if continuation else "Only unfinished native manual controls parity and (candidate only) the no-addon native fossil adventure. Prior passing scenarios are not executed.",
               "product_sha256": PRODUCT_SHA}
     started = time.monotonic()
     try:
@@ -170,6 +180,7 @@ def main() -> None:
                                       cwd=client_dir, stdin=subprocess.DEVNULL, stdout=client_log,
                                       stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic() + 1560
+            last_progress = None
             while client.poll() is None:
                 require(server.poll() is None, f"Dedicated server exited while the client was active: {server.returncode}")
                 require(time.monotonic() < deadline, "Connected-client execution timed out")
@@ -178,6 +189,16 @@ def main() -> None:
                     if path.is_file():
                         value = read_json(path)
                         require(value.get("passed") is not False, f"{name} reported failure: {value.get('error')}")
+                flow = evidence / "client-flow-progress.json"
+                if flow.is_file():
+                    observed = read_json(flow)
+                    raid = observed.get("observed_raid", {})
+                    progress = {"phase": observed.get("phase"), "choice_clicks": observed.get("choice_clicks"),
+                                "battle_inputs": observed.get("battle_inputs"), "instance": raid.get("instance_index"),
+                                "native_state": raid.get("native_raid_state"), "completed": raid.get("completed")}
+                    if progress != last_progress:
+                        print("NATIVE_ADVENTURE_PROGRESS " + json.dumps(progress, sort_keys=True), flush=True)
+                        last_progress = progress
                 time.sleep(0.25)
             result["client_exit_code"] = client.returncode
             require(client.returncode == 0, f"Rendered client exited with {client.returncode}")

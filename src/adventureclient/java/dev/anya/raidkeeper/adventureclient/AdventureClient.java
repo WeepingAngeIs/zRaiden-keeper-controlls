@@ -84,6 +84,10 @@ public final class AdventureClient {
                 }
                 case 2 -> {
                     if(!flag(state,"prepared")){bounded();return;}
+                    if(AdventureEvidence.continuation()) {
+                        if(adventureSetup(mc,state))advance(3);
+                        return;
+                    }
                     if(manual(mc,state)) {
                         pass("native_manual_controls","Actual client ChatScreen commands and server observations establish seven manual creation/replacement/reset/permission cases. Cross-server parity is checked independently after both processes exit.");
                         if(AdventureEvidence.candidate())advance(3);else {fixture("finish");advance(4);}
@@ -98,6 +102,18 @@ public final class AdventureClient {
                 default -> throw new IllegalStateException("Unknown driver phase");
             }
         } catch(Throwable failure){fail(mc,failure);}finally{inFrame=false;}
+    }
+    // Only setup for the unfinished lifecycle. The seven completed manual cases
+    // and their ten original screenshots are verified separately from their old run.
+    static boolean adventureSetup(Minecraft mc,JsonObject state) {
+        JsonObject den=object(state,"den"),player=object(state,"player");
+        switch(manualPhase) {
+            case 0 -> { require(flag(player,"operator"),"Fresh fixture setup requires OP2");command(mc,"crd dens 8 200 8 boss cobblemonraiddens:aerodactyl NONE false");actionAdvance(1); }
+            case 1 -> { if(!boss(den,"aerodactyl") || !flag(den,"adventure")){bounded();return false;}fixture("raid_prepare");actionAdvance(2); }
+            case 2 -> { if(!flag(object(state,"raid"),"prepared") || flag(player,"operator")){bounded();return false;}return true; }
+            default -> throw new IllegalStateException("Unknown adventure-only setup phase");
+        }
+        return false;
     }
     static boolean manual(Minecraft mc,JsonObject state) {
         JsonObject den=object(state,"den"),marks=object(state,"marks"),player=object(state,"player");
@@ -224,6 +240,7 @@ public final class AdventureClient {
     static JsonObject report(Minecraft mc,boolean passed) {
         JsonObject r=AdventureEvidence.provenance("Real client without Keeper. Native ChatScreen commands, den use, adventure/raid widgets, battle actions and rewards; original PNG frames. No direct outcome setters or custom/live preset inputs.");
         r.addProperty("passed",passed);r.addProperty("phase",phase);r.addProperty("manual_phase",manualPhase);r.addProperty("server_connected",connected);r.addProperty("integrated_server",mc.hasSingleplayerServer());
+        r.addProperty("screen_class",screen(mc));
         r.add("runtime_identity",identity);r.add("checks",CHECKS.deepCopy());r.add("scenarios",CAPTURES.deepCopy());r.add("native_chat_commands",COMMANDS.deepCopy());r.addProperty("fixture_setup_commands",fixtureInputs);
         JsonArray messages=new JsonArray();for(Chat c:CHATS){JsonObject m=new JsonObject();m.addProperty("text",c.text);m.addProperty("command_denial",c.denied);messages.add(m);}r.add("received_system_messages",messages);
         return r;

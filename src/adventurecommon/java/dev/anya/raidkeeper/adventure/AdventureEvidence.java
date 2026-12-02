@@ -25,12 +25,14 @@ public final class AdventureEvidence {
 
     public static String mode() { return System.getProperty("raidkeeper.adventure.mode"); }
     public static boolean candidate() { return "candidate".equals(mode()); }
+    public static boolean continuation() { return "46850491235".equals(System.getProperty("raidkeeper.adventure.manual_source_run")); }
 
     public static void requireHosted() {
         require("candidate".equals(mode()) || "baseline".equals(mode()), "Unknown fixture mode");
         require("true".equals(System.getenv("GITHUB_ACTIONS")) && Boolean.getBoolean("raidkeeper.adventure.enabled"),
                 "Adventure fixtures are restricted to the authorized hosted workflow");
         require(ADDRESS.equals(System.getProperty("raidkeeper.adventure.address")), "Only the fixed disposable loopback endpoint is allowed");
+        require(System.getProperty("raidkeeper.adventure.manual_source_run") == null || candidate() && continuation(), "Unknown manual-evidence continuation");
     }
 
     public static Path directory() throws Exception {
@@ -77,6 +79,7 @@ public final class AdventureEvidence {
         value.addProperty("server_product_present", candidate());
         if (candidate()) value.addProperty("server_product_sha256", PRODUCT_SHA);
         value.addProperty("client_product_present", false);
+        if (continuation()) value.addProperty("manual_checks_reused_from_run", "46850491235");
         value.addProperty("scope", scope);
         return value;
     }

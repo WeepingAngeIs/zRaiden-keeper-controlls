@@ -39,17 +39,21 @@ import java.util.UUID;
 /** Real user entry points only. No fabricated packets, native outcome calls, state setters or boss substitutions. */
 public final class AdventureFlow {
     private static final BlockPos DEN=new BlockPos(8,200,8);
-    private static final Set<Integer> CHALLENGED=new HashSet<>();
     private static final Set<UUID> CAPTURED_BATTLES=new HashSet<>();
     public static final JsonArray INPUTS=new JsonArray();
+    private static final JsonArray ENTRIES=new JsonArray();
     private static int phase,frames,cooldown,choiceClicks,boosts,battleActions,sendFrames;
+    private static int pendingBoss=-1,entryAttempts;
     private static boolean choiceCaptured,choicePending,moveCaptured;
+    private static boolean nextBossCaptured;
     private static UUID battleId;
-    private static long began;
+    private static long began,lastProgress,lastEntryAttempt;
+    private static String progress="";
     private AdventureFlow(){}
 
     public static boolean tick(Minecraft mc,JsonObject raid) throws Exception {
         if(began==0)began=System.nanoTime();frames++;if(cooldown>0)cooldown--;
+        observeProgress(mc,raid);
         require(System.nanoTime()-began<1_260_000_000_000L,"Bounded native adventure lifecycle timed out at phase "+phase+"; server="+raid);
         require(!flag(raid,"player_is_operator"),"Adventure must use an ordinary real player");
         switch(phase) {
@@ -100,10 +104,17 @@ public final class AdventureFlow {
                     if(mc.screen!=null || !flag(raid,"boss_ready") || !flag(raid,"boss_present"))return false;
                     var entity=mc.level.getEntity(integer(raid,"boss_entity_id"));
                     if(!(entity instanceof PokemonEntity boss))return false;
-                    if(CHALLENGED.contains(boss.getId()))return false;
-                    AdventureClient.lookAt(mc,boss.getBoundingBox().getCenter());sendFrames++;
+                    if(pendingBoss!=boss.getId()){pendingBoss=boss.getId();entryAttempts=0;lastEntryAttempt=0;sendFrames=0;}
+                    AdventureClient.lookAt(mc,boss.getBoundingBox().getCenter());
+                    if(integer(raid,"instance_index")==1 && !nextBossCaptured){nextBossCaptured=true;capture("adventure-03-next-boss-entry.png","Actual view towards the second native boss after the first victory. R may first recall the player's own obstructing Pokemon; only a real client/server battle UUID establishes successful challenge.");return false;}
+                    // The native R binding recalls an owned Pokemon when it blocks
+                    // the ray. A key release alone is not proof that a raid started.
+                    // Wait for native processing, then retry the same normal input.
+                    if(System.nanoTime()-lastEntryAttempt<3_000_000_000L)return false;
+                    require(entryAttempts<4,"Native R entry did not start the observed boss after four spaced attempts; inspect client-entry-inputs.json");
+                    sendFrames++;
                     if(sendFrames==8)PartySendBinding.INSTANCE.setDown(true);
-                    if(sendFrames>=11){PartySendBinding.INSTANCE.setDown(false);CHALLENGED.add(boss.getId());sendFrames=0;cooldown=10;}
+                    if(sendFrames>=11){PartySendBinding.INSTANCE.setDown(false);entryAttempts++;recordEntry(mc,raid,boss);lastEntryAttempt=System.nanoTime();sendFrames=0;cooldown=10;}
                     return false;
                 }
                 if(!battle.getBattleId().equals(battleId)){battleId=battle.getBattleId();boosts=0;battleActions=0;}
@@ -173,6 +184,28 @@ public final class AdventureFlow {
             default -> throw new IllegalStateException("Unknown native adventure input phase");
         }
         return false;
+    }
+    private static void observeProgress(Minecraft mc,JsonObject raid) throws Exception {
+        String current=phase+":"+integer(raid,"instance_index")+":"+string(raid,"battle_id")+":"+integer(raid,"battle_turn")+":"+string(raid,"native_raid_state")+":"+choiceClicks+":"+INPUTS.size()+":"+flag(raid,"native_final_boss_caught")+":"+flag(raid,"returned_home")+":"+flag(raid,"completed");
+        if(!current.equals(progress)) {
+            progress=current;lastProgress=System.nanoTime();
+            JsonObject report=AdventureEvidence.provenance("Native input progress only; no outcome is inferred from a key press");
+            report.addProperty("phase",phase);report.addProperty("screen_class",AdventureClient.screen(mc));report.addProperty("choice_clicks",choiceClicks);report.addProperty("battle_inputs",INPUTS.size());report.add("observed_raid",raid.deepCopy());
+            AdventureEvidence.write("client-flow-progress.json",report);
+            System.out.println("RAIDKEEPER_ADVENTURE_PROGRESS "+current);
+        }
+        require(System.nanoTime()-lastProgress<120_000_000_000L,"No native adventure progress for two minutes at "+progress+"; screen="+AdventureClient.screen(mc));
+    }
+    private static void recordEntry(Minecraft mc,JsonObject raid,PokemonEntity boss) throws Exception {
+        JsonObject entry=new JsonObject();entry.addProperty("boss_entity",boss.getId());entry.addProperty("boss_species",string(raid,"boss_species"));entry.addProperty("attempt",entryAttempts);entry.addProperty("input","Native R key press/release");entry.addProperty("screen_class",AdventureClient.screen(mc));
+        entry.addProperty("boss_distance",mc.player.distanceTo(boss));entry.addProperty("selected_party_slot",CobblemonClient.INSTANCE.getStorage().getSelectedSlot());
+        JsonArray own=new JsonArray();
+        for(var entity:mc.level.entitiesForRendering())if(entity instanceof PokemonEntity pokemon && pokemon.getPokemon().getUuid().toString().equals(string(raid,"fixture_pokemon"))) {
+            JsonObject observed=new JsonObject();observed.addProperty("entity_id",pokemon.getId());observed.addProperty("removed",pokemon.isRemoved());observed.addProperty("distance",mc.player.distanceTo(pokemon));
+            observed.addProperty("intersects_aim_segment",pokemon.getBoundingBox().inflate(0.3).clip(mc.player.getEyePosition(),boss.getBoundingBox().getCenter()).isPresent());own.add(observed);
+        }
+        entry.add("owned_pokemon_entities",own);entry.add("observed_raid",raid.deepCopy());ENTRIES.add(entry);
+        JsonObject report=AdventureEvidence.provenance("Spaced native client R input attempts and passive entity observations; successful challenge requires the independent actual battle UUID");report.add("entries",ENTRIES.deepCopy());AdventureEvidence.write("client-entry-inputs.json",report);
     }
     private static void nativeUse(Minecraft mc){require(mc.options.keyUse.matchesMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT),"Unexpected native use binding");KeyMapping.click(InputConstants.Type.MOUSE.getOrCreate(GLFW.GLFW_MOUSE_BUTTON_RIGHT));}
     private static boolean rewardVisible(){return RaidDenGuiManager.hasQueue() && RaidDenGuiManager.getNext() instanceof RaidRewardOverlay;}

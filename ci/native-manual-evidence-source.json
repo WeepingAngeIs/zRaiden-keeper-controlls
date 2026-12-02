@@ -1,0 +1,261 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46850491235",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46850491235",
+  "commit": "4683e5eb587b7eff3ce121aba9ba8bf74dc735b2",
+  "artifact": {
+    "id": "15589254453",
+    "name": "Raid-Den-Keeper-Controls-adventure-client-evidence",
+    "size_in_bytes": 3789488,
+    "digest": "sha256:acdba35797b1432fc00f87759a821c900d852d866cf13750ac6e402ff1d3c395"
+  },
+  "scope": "Seven completed manual cases and five original captures per mode only. Baseline exited successfully; candidate completed the manual cases then failed during the separate adventure. The failed adventure is preserved as partial evidence and is not claimed green.",
+  "files": [
+    {
+      "path": "baseline/client-console.log",
+      "bytes": 85514,
+      "sha256": "43d0666c7c1280ee10b1fe198811df2a7ecf831696d262ebaaf92ccc7799c591"
+    },
+    {
+      "path": "baseline/client-progress.json",
+      "bytes": 29463,
+      "sha256": "9b63c53256f1609fe11f61fcf4e923bbadb0f51cbe6c03374b6a9fc20c61d6c2"
+    },
+    {
+      "path": "baseline/client-results.json",
+      "bytes": 29959,
+      "sha256": "11a85782331ed85c3593b2445e292932b1ac6ba41bfc5c93c35e7f44e22e045b"
+    },
+    {
+      "path": "baseline/diagnostics/client/logs/debug.log",
+      "bytes": 83113,
+      "sha256": "04b0ef76a8804e97989d0b736e45ec6e2172ecdf09fa3d7f61c6efc74b93f3a7"
+    },
+    {
+      "path": "baseline/diagnostics/client/logs/latest.log",
+      "bytes": 83113,
+      "sha256": "04b0ef76a8804e97989d0b736e45ec6e2172ecdf09fa3d7f61c6efc74b93f3a7"
+    },
+    {
+      "path": "baseline/diagnostics/server/logs/debug.log",
+      "bytes": 27295,
+      "sha256": "fcd515cbfae9146ea83eabfc8152002e3c05a357221eaec24d73a611f5f05b73"
+    },
+    {
+      "path": "baseline/diagnostics/server/logs/latest.log",
+      "bytes": 27295,
+      "sha256": "fcd515cbfae9146ea83eabfc8152002e3c05a357221eaec24d73a611f5f05b73"
+    },
+    {
+      "path": "baseline/fixture-source.json",
+      "bytes": 1093,
+      "sha256": "7c5f765088ba8552275b5ea8b1ca501ab5ca86b81cf2f862de491f6af0c45935"
+    },
+    {
+      "path": "baseline/launch-result.json",
+      "bytes": 552,
+      "sha256": "1e653d0f5a0787b8fe0dc23634a44c167681826773221536c04b6eb097a62e82"
+    },
+    {
+      "path": "baseline/runtime-identity-adventure-client.json",
+      "bytes": 5468,
+      "sha256": "7424ecbb237513fbc573f399359c8edea1f5722b919f5d85e00119192b6ab50a"
+    },
+    {
+      "path": "baseline/screenshots/manual-01-native-create.png",
+      "bytes": 139532,
+      "sha256": "ed747671221e478c3d9fa956226899d6a0e12bc1cdaaa94ebf933096a33009d8"
+    },
+    {
+      "path": "baseline/screenshots/manual-02-native-replacement.png",
+      "bytes": 147226,
+      "sha256": "1d52d00ce0494a5721025c967545ceca0dedf9f18fb4c4fc07b6fc567c61ad00"
+    },
+    {
+      "path": "baseline/screenshots/manual-03-native-reset-clears.png",
+      "bytes": 141337,
+      "sha256": "d988e738fefc439e29890d97b2935bcb9a2572409f297621ff25b52bc248dd4a"
+    },
+    {
+      "path": "baseline/screenshots/manual-04-native-timer-respawn.png",
+      "bytes": 140699,
+      "sha256": "b8e7ff286d5b7c5a3b98f9e3942de8c7bd959e26004805ffc79b98c4ad9549f6"
+    },
+    {
+      "path": "baseline/screenshots/manual-05-ordinary-player-denied.png",
+      "bytes": 111901,
+      "sha256": "db4ca824b663733041feb2658d6a7233a12f5a2fda468b2012e9f3ada04a0086"
+    },
+    {
+      "path": "baseline/server-console.log",
+      "bytes": 23099,
+      "sha256": "0ee4dc39d37cfc6712d3df515c2df9673edb4397f4e7f26edb6cb0119ec85f66"
+    },
+    {
+      "path": "baseline/server-results.json",
+      "bytes": 17077,
+      "sha256": "dae80d16c4a89d1bb5c422a62d7fb731b11f4fe29e045b710775c6b73476e918"
+    },
+    {
+      "path": "baseline/server-state.json",
+      "bytes": 4215,
+      "sha256": "7f511e45e468101b31455108dff427958e26dbacc96f873463c35dae1f73a192"
+    },
+    {
+      "path": "candidate/client-battle-inputs.json",
+      "bytes": 1258,
+      "sha256": "976bd7054c8363783142c52d2cf998bb083620db64380cd8161c26e6715eabfa"
+    },
+    {
+      "path": "candidate/client-console.log",
+      "bytes": 91249,
+      "sha256": "e4061c5e171dc8a11a210dbd0facfabd6d767f14b49464836ffca756a95d28dc"
+    },
+    {
+      "path": "candidate/client-progress.json",
+      "bytes": 84508,
+      "sha256": "475dc64551c2f2e98b557ef8ce09970e10571023dec49398c4f98b878d64a733"
+    },
+    {
+      "path": "candidate/client-results.json",
+      "bytes": 94649,
+      "sha256": "892d5365bef01b580bc708193c34133f90c47d713ddd21b8c4e542c381fce29e"
+    },
+    {
+      "path": "candidate/diagnostics/client/logs/debug.log",
+      "bytes": 83529,
+      "sha256": "617ddaa10e6207511457cd8deef796548e0ece7bf4d7e620275197d4629c2114"
+    },
+    {
+      "path": "candidate/diagnostics/client/logs/latest.log",
+      "bytes": 83529,
+      "sha256": "617ddaa10e6207511457cd8deef796548e0ece7bf4d7e620275197d4629c2114"
+    },
+    {
+      "path": "candidate/diagnostics/server/logs/debug.log",
+      "bytes": 27634,
+      "sha256": "bacfdee31a09bc1296b1dc73772df39afdc6c214fbf44b44e077edaee84809d9"
+    },
+    {
+      "path": "candidate/diagnostics/server/logs/latest.log",
+      "bytes": 27634,
+      "sha256": "bacfdee31a09bc1296b1dc73772df39afdc6c214fbf44b44e077edaee84809d9"
+    },
+    {
+      "path": "candidate/diagnostics/server/runtime-identity-adventure-server.json",
+      "bytes": 37887,
+      "sha256": "4d7d18c5d0851acc1e07403f0e15df5361e736fd120b10331c03b99eaefec055"
+    },
+    {
+      "path": "candidate/fixture-source.json",
+      "bytes": 1093,
+      "sha256": "7c5f765088ba8552275b5ea8b1ca501ab5ca86b81cf2f862de491f6af0c45935"
+    },
+    {
+      "path": "candidate/launch-result.json",
+      "bytes": 3083,
+      "sha256": "6736bbb8cb0a69fb4b9b6fd1f141e4030e82074fae61b69d21e13d7b29656934"
+    },
+    {
+      "path": "candidate/runtime-identity-adventure-client.json",
+      "bytes": 5468,
+      "sha256": "7424ecbb237513fbc573f399359c8edea1f5722b919f5d85e00119192b6ab50a"
+    },
+    {
+      "path": "candidate/screenshots/adventure-01-native-den-and-key.png",
+      "bytes": 160553,
+      "sha256": "fc82a3c7141950477455498983029d38e6b0bc81367eea68a62eb514e9098996"
+    },
+    {
+      "path": "candidate/screenshots/adventure-02-native-host-and-arena.png",
+      "bytes": 620700,
+      "sha256": "7c7b5767ee08f929a70bcf79c147cf3be61c4e40dd65dc3835fe8059cb5b70f8"
+    },
+    {
+      "path": "candidate/screenshots/adventure-03-choice-1.png",
+      "bytes": 428168,
+      "sha256": "aefc3c0443db046277dbec4b884d78c91413dad7b402b1855a1477289eed316f"
+    },
+    {
+      "path": "candidate/screenshots/adventure-03-choice-2.png",
+      "bytes": 355375,
+      "sha256": "768a81de347b67c12486c55210f6819b2fcf4d39d209b17584471b6adabaf1b0"
+    },
+    {
+      "path": "candidate/screenshots/adventure-04-battle-1.png",
+      "bytes": 380909,
+      "sha256": "1779e85601f72009e087a432c0d226f3228781e85061e4d0017cd2503d5d3095"
+    },
+    {
+      "path": "candidate/screenshots/adventure-05-native-move-controls.png",
+      "bytes": 385610,
+      "sha256": "e8827fd86c7ad1dc6ba1ba798f3e6424e923cd1127392dadfe19d4f9769da12b"
+    },
+    {
+      "path": "candidate/screenshots/manual-01-native-create.png",
+      "bytes": 140750,
+      "sha256": "3fce738f17009f4681167825e30029e4cc9b2f8553964e2e628054a7deafe756"
+    },
+    {
+      "path": "candidate/screenshots/manual-02-native-replacement.png",
+      "bytes": 147489,
+      "sha256": "255042c439d625614e26d844f1e2283ba49a266d9b02b64f237f1122f8a976e9"
+    },
+    {
+      "path": "candidate/screenshots/manual-03-native-reset-clears.png",
+      "bytes": 141712,
+      "sha256": "3a5cd01cd3df8b42773dad4be39a2eb837dd9996d45c2cbb8d0898b3a194e684"
+    },
+    {
+      "path": "candidate/screenshots/manual-04-native-timer-respawn.png",
+      "bytes": 141209,
+      "sha256": "67b98063fe50d64ef12f198e2879e3c937ddc643124ca82701dbb2a17449f578"
+    },
+    {
+      "path": "candidate/screenshots/manual-05-ordinary-player-denied.png",
+      "bytes": 111901,
+      "sha256": "db4ca824b663733041feb2658d6a7233a12f5a2fda468b2012e9f3ada04a0086"
+    },
+    {
+      "path": "candidate/server-console.log",
+      "bytes": 23356,
+      "sha256": "71b8514311bbe693985212baa1f9c03a36fad47810545d16827bbb6dc4537979"
+    },
+    {
+      "path": "candidate/server-state.json",
+      "bytes": 7078,
+      "sha256": "5db2c36165bc6f6f804971b68bc9196ee25a742ddf5339c16f317ab08407d788"
+    },
+    {
+      "path": "diagnostics/build/adventure-baseline-launches.json",
+      "bytes": 1113,
+      "sha256": "6f35e3f6a32561762acc2721e64657660bb9ce1cef6e79f65a9b7e2fbcebfaab"
+    },
+    {
+      "path": "diagnostics/build/adventure-candidate-launches.json",
+      "bytes": 1118,
+      "sha256": "f638a8f7bb1d47f363ba9265c281bea06d8ce7b879517faa319839c482247bfe"
+    },
+    {
+      "path": "diagnostics/build/adventure-compile.log",
+      "bytes": 4373,
+      "sha256": "b57732ba0355d77de3258c9a138ba954b2e6be3f0bb65c379648b016322a983c"
+    },
+    {
+      "path": "diagnostics/build/dependencies.sha256",
+      "bytes": 11535,
+      "sha256": "a9dac70b554a55b2dd2d38346eb128486ebd0dd8fdd0905d5b2860b96862cdf3"
+    },
+    {
+      "path": "diagnostics/build/packaged-runtime-target.json",
+      "bytes": 367,
+      "sha256": "78f0b1e1b8ddf8001966d9198d361ce312be105edac2841db61d73a4ab63409d"
+    },
+    {
+      "path": "diagnostics/build/prior-reuse.log",
+      "bytes": 239,
+      "sha256": "35b83507ab9bd3f27f2b34b59b185fa748c6edfeca297416afd9ccf6c78ee9ae"
+    }
+  ]
+}

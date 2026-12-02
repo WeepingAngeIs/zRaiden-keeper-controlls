@@ -193,7 +193,7 @@ public final class AdventureServer {
     }
     private static void publish() throws Exception { AdventureEvidence.write("server-state.json", state()); }
     private static void finish(ServerPlayer player) throws Exception {
-        require(MARKS.keySet().equals(MANUAL) && !player.hasPermissions(2), "Manual parity or ordinary permissions incomplete");
+        require((AdventureEvidence.continuation() ? MARKS.isEmpty() : MARKS.keySet().equals(MANUAL)) && !player.hasPermissions(2), "Unexpected manual execution or ordinary permissions incomplete");
         if (AdventureEvidence.candidate()) require(AdventureRaid.completed(), "Native adventure lifecycle is incomplete");
         JsonObject result = AdventureEvidence.provenance("Native command parity and, only on candidate server, genuine no-addon client adventure.");
         result.addProperty("passed", true); result.add("runtime_identity", identity); result.add("checks",CHECKS.deepCopy());

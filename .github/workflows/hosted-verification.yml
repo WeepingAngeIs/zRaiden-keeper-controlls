@@ -1,4 +1,4 @@
-name: Hosted native adventure and manual parity verification
+name: Hosted no-addon adventure continuation
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -42,11 +42,20 @@ jobs:
           run-id: '46834768116'
           github-token: ${{ github.token }}
           path: build/prior-green-evidence
+      - name: Reuse completed manual subcases and their original captures
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15589254453'
+          merge-multiple: true
+          run-id: '46850491235'
+          github-token: ${{ github.token }}
+          path: build/reused-native-manual
       - name: Verify original provenance and unchanged production inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
+          python3 ci/native_manual_evidence_plan.py --manual build/reused-native-manual 2>&1 | tee build/manual-reuse.log
           keeper_jars=(build/verified-product/*.jar)
           test "${#keeper_jars[@]}" -eq 1
           keeper_jar="$(realpath "${keeper_jars[0]}")"
@@ -67,23 +76,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Compile only the unfinished native adventure and manual parity fixtures
+      - name: Compile only the unfinished no-addon adventure fixture
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
-      - name: Observe native manual controls without Keeper on either side
-        timeout-minutes: 10
-        run: python3 ci/adventure_fixture.py --launches build/reports/adventure-baseline-launches.json --evidence build/adventure-evidence/baseline
-      - name: Observe native parity and the no-addon adventure on the packaged Keeper server
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperAdventureContinuation=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
+      - name: Continue only the unfinished no-addon adventure on the exact packaged server
         timeout-minutes: 28
         run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
       - name: Preserve available launch files and diagnostics
         if: always()
         run: |
           mkdir -p build/adventure-evidence/diagnostics/build
-          for keeper_file in build/prior-reuse.log build/adventure-compile.log build/reports/adventure-baseline-launches.json build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+          for keeper_file in build/prior-reuse.log build/manual-reuse.log build/adventure-compile.log build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
             if test -f "$keeper_file"; then cp "$keeper_file" build/adventure-evidence/diagnostics/build/; fi
           done
-          for keeper_mode in baseline candidate; do
+          for keeper_mode in candidate; do
             for keeper_side in server client; do
               mkdir -p "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side"
               for keeper_folder in logs crash-reports; do
@@ -127,7 +133,15 @@ jobs:
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
-      - name: Download only the new native parity and adventure observations
+      - name: Reuse completed manual subcases and their original captures
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15589254453'
+          merge-multiple: true
+          run-id: '46850491235'
+          github-token: ${{ github.token }}
+          path: build/reused-native-manual
+      - name: Download only the new adventure continuation observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
@@ -136,13 +150,16 @@ jobs:
       - name: Verify original evidence independently of the new test outcome
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
+        run: |
+          python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
+          python3 ci/native_manual_evidence_plan.py --manual build/reused-native-manual
       - name: Consolidate prior and new evidence with their separate provenance
         env:
           KEEPER_ADVENTURE_JOB_CONCLUSION: ${{ needs.adventure-client.result }}
         run: >-
-          python3 ci/collect_adventure_evidence.py
+          python3 ci/collect_adventure_continuation.py
           --prior build/prior-green-evidence
+          --manual build/reused-native-manual
           --new build/adventure-evidence
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
