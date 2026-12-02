@@ -1,4 +1,4 @@
-name: Hosted build and verification
+name: Hosted connected-client verification
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -10,151 +10,46 @@ concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
 env:
-  # Exact deployed Eclipse Adoptium hotfix; use its official release because the
-  # Adoptium version API does not resolve this four-part hotfix consistently.
+  # Preserve the exact deployed Java runtime used by the original successful jobs.
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
-  build:
+  live-client:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      source_run: ${{ steps.base-plan.outputs.source_run }}
-      source_run_url: ${{ steps.base-plan.outputs.source_run_url }}
-      source_commit: ${{ steps.base-plan.outputs.source_commit }}
-      reused: ${{ steps.base-plan.outputs.reuse }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Require unchanged product and unit-test inputs for this continuation
-        id: base-plan
-        run: python3 ci/base_evidence_plan.py plan
-      - name: Download the exact already-tested JAR and original delivery identity
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ steps.base-plan.outputs.jar_artifact }}
-          run-id: ${{ steps.base-plan.outputs.source_run }}
-          github-token: ${{ github.token }}
-          path: build/delivery
-      - name: Download original successful base and restart evidence
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ steps.base-plan.outputs.source_artifact }}
-          run-id: ${{ steps.base-plan.outputs.source_run }}
-          github-token: ${{ github.token }}
-          path: build/reused-base-evidence
-      - name: Verify the original success and preserve its provenance without rerunning
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 ci/base_evidence_plan.py verify --delivery build/delivery --base-evidence build/reused-base-evidence
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: Raid-Den-Keeper-Controls-test-jar
-          path: build/delivery/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: Raid-Den-Keeper-Controls-build-evidence
-          path: build/reused-base-evidence/
-          if-no-files-found: error
-  optional-dimensions:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Raid-Den-Keeper-Controls-test-jar
-          path: build/verified-product
-      - name: Verify the exact JAR from the base job
-        run: |
-          test "$(cat build/verified-product/commit.txt)" = '${{ needs.build.outputs.source_commit }}'
-          test "$(cat build/verified-product/run.txt)" = '${{ needs.build.outputs.source_run_url }}'
-          (cd build/verified-product && sha256sum --check --strict SHA256SUMS)
-          keeper_jars=(build/verified-product/*.jar)
-          test "${#keeper_jars[@]}" -eq 1
-          keeper_jar="$(realpath "${keeper_jars[0]}")"
-          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
-          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
-      - name: Install exact deployed Temurin in the hosted runner
-        run: |
-          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
-          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
-          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
-          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
-          mkdir -p "$keeper_jdk_home"
-          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
-          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
-          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
-      - name: Seed optional server from archived 1.0.14 reference
-        run: |
-          mkdir -p run-gametest/config/cobblemonraiddens build/runtime-evidence
-          cp src/main/resources/presets/unyielding-1.0.14/config/cobblemonraiddens/* run-gametest/config/cobblemonraiddens/
-          printf '%s\n' '{"source":"src/main/resources/presets/unyielding-1.0.14","scope":"Archived reference used only to seed this disposable hosted fixture; not a claim about the live preset."}' > build/runtime-evidence/config-fixture-source.json
-          printf 'eula=true\n' > run-gametest/eula.txt
-          printf 'op-permission-level=2\n' > run-gametest/server.properties
-      - name: Verify actual optional worlds using the exact pack versions
-        run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runGameTestServer dependencyEvidence -PkeeperOptionalDimensions=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
-          cp run-gametest/raidkeeper-gametest-results.json build/runtime-evidence/optional-dimensions.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Raid-Den-Keeper-Controls-optional-world-evidence
-          path: |
-            build/reports/
-            build/runtime-evidence/
-            run-gametest/logs/
-            run-gametest/crash-reports/
-            run-gametest/raidkeeper-gametest-results.json
-            run-gametest/runtime-identity-*.json
-          if-no-files-found: warn
-  visual-layout:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       LIBGL_ALWAYS_SOFTWARE: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Decide whether the production screen needs new captures
-        id: visual-plan
-        run: python3 ci/visual_capture_plan.py plan
-      - name: Reuse original captures from the verified source run
-        if: steps.visual-plan.outputs.reuse == 'true'
+      - name: Download the existing beta.2 production archive
         uses: actions/download-artifact@v4
         with:
-          name: ${{ steps.visual-plan.outputs.source_artifact }}
-          run-id: ${{ steps.visual-plan.outputs.capture_run }}
+          artifact-ids: '15434464842'
+          run-id: '46540400962'
           github-token: ${{ github.token }}
-          path: run-visualtest
-      - uses: actions/download-artifact@v4
-        if: steps.visual-plan.outputs.reuse != 'true'
-        with:
-          name: Raid-Den-Keeper-Controls-test-jar
           path: build/verified-product
-      - name: Verify the exact JAR for fresh client captures
-        if: steps.visual-plan.outputs.reuse != 'true'
+      - name: Download the canonical successful evidence without rerunning it
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15437260157'
+          run-id: '46540400962'
+          github-token: ${{ github.token }}
+          path: build/prior-green-evidence
+      - name: Verify original provenance and unchanged production inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(cat build/verified-product/commit.txt)" = '${{ needs.build.outputs.source_commit }}'
-          test "$(cat build/verified-product/run.txt)" = '${{ needs.build.outputs.source_run_url }}'
-          (cd build/verified-product && sha256sum --check --strict SHA256SUMS)
+          python3 ci/live_evidence_plan.py verify --prior build/prior-green-evidence --delivery build/verified-product
           keeper_jars=(build/verified-product/*.jar)
           test "${#keeper_jars[@]}" -eq 1
           keeper_jar="$(realpath "${keeper_jars[0]}")"
           keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
+          test "$keeper_sha" = '8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b'
+          test "$(stat --format=%s "$keeper_jar")" -eq 104618
           printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
-      - name: Install exact deployed Temurin in the hosted runner
-        if: steps.visual-plan.outputs.reuse != 'true'
+      - name: Install the exact deployed Temurin runtime
         run: |
           keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
           keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
@@ -165,75 +60,79 @@ jobs:
           printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
           printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.visual-plan.outputs.reuse != 'true'
         with:
           cache-read-only: false
-      - name: Render the actual settings screen in a disconnected hosted client
-        if: steps.visual-plan.outputs.reuse != 'true'
-        timeout-minutes: 12
-        run: xvfb-run -a -s '-screen 0 1280x1024x24' ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runVisualClient -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
-      - name: Record the actual capture run and scope
-        if: always() && steps.visual-plan.outcome == 'success'
-        run: >-
-          python3 ci/visual_capture_plan.py provenance
-          --capture-dir run-visualtest
-          --reused '${{ steps.visual-plan.outputs.reuse }}'
-          --job-conclusion '${{ job.status }}'
+      - name: Compile only the connected-client fixtures and prepare standalone launches
+        run: |
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareLiveVerification dependencyEvidence -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/live-compile.log
+      - name: Run the rendered client against its disposable loopback server
+        timeout-minutes: 25
+        run: python3 ci/live_fixture.py --launches build/reports/live-launches.json --evidence build/live-evidence
+      - name: Preserve available launch files and diagnostics
+        if: always()
+        run: |
+          mkdir -p build/live-evidence/diagnostics/build build/live-evidence/diagnostics/server build/live-evidence/diagnostics/client
+          for keeper_file in build/live-compile.log build/reports/live-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
+            if test -f "$keeper_file"; then cp "$keeper_file" build/live-evidence/diagnostics/build/; fi
+          done
+          for keeper_side in server client; do
+            for keeper_folder in logs crash-reports; do
+              if test -d "run-live-$keeper_side/$keeper_folder"; then
+                cp -a "run-live-$keeper_side/$keeper_folder" "build/live-evidence/diagnostics/$keeper_side/"
+              fi
+            done
+            for keeper_identity in run-live-$keeper_side/runtime-identity-*.json; do
+              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/live-evidence/diagnostics/$keeper_side/"; fi
+            done
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-screen-evidence
-          path: |
-            run-visualtest/capture-provenance.json
-            run-visualtest/capture-reuse.json
-            run-visualtest/visual-fixtures-result.json
-            run-visualtest/runtime-identity-*.json
-            run-visualtest/screenshots/
-            run-visualtest/logs/
-            run-visualtest/crash-reports/
-          if-no-files-found: warn
+          name: Raid-Den-Keeper-Controls-live-client-evidence
+          path: build/live-evidence/
+          if-no-files-found: error
   evidence-batch:
     if: always()
-    needs: [build, optional-dimensions, visual-layout]
+    needs: live-client
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Download headless base and restart evidence
+        with:
+          fetch-depth: 0
+      - name: Download the unchanged canonical prior evidence
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15437260157'
+          run-id: '46540400962'
+          github-token: ${{ github.token }}
+          path: build/prior-green-evidence
+      - name: Download the unchanged production JAR and original delivery identity
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15434464842'
+          run-id: '46540400962'
+          github-token: ${{ github.token }}
+          path: build/verified-product
+      - name: Download the new connected-client observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-build-evidence
-          path: build/evidence-input/base
-      - name: Download optional-world headless evidence
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: Raid-Den-Keeper-Controls-optional-world-evidence
-          path: build/evidence-input/optional
-      - name: Download original client captures and their provenance
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: Raid-Den-Keeper-Controls-screen-evidence
-          path: build/evidence-input/visual
-      - name: Download exact JAR identity when the base checks passed
-        if: needs.build.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: Raid-Den-Keeper-Controls-test-jar
-          path: build/evidence-input/delivery
-      - name: Consolidate this batch without rerunning checks
+          name: Raid-Den-Keeper-Controls-live-client-evidence
+          path: build/live-evidence
+      - name: Verify original evidence independently of the new test outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/live_evidence_plan.py verify --prior build/prior-green-evidence --delivery build/verified-product
+      - name: Consolidate prior and new evidence with their separate provenance
+        env:
+          KEEPER_LIVE_JOB_CONCLUSION: ${{ needs.live-client.result }}
         run: >-
-          python3 ci/collect_evidence.py
-          --build-evidence build/evidence-input/base
-          --optional-evidence build/evidence-input/optional
-          --visual-evidence build/evidence-input/visual
-          --delivery build/evidence-input/delivery
+          python3 ci/collect_live_evidence.py
+          --prior build/prior-green-evidence
+          --live build/live-evidence
+          --delivery build/verified-product
           --output build/test-evidence
-          --build-conclusion '${{ needs.build.result }}'
-          --optional-conclusion '${{ needs.optional-dimensions.result }}'
-          --visual-conclusion '${{ needs.visual-layout.result }}'
       - uses: actions/upload-artifact@v4
         with:
           name: Raid-Den-Keeper-Controls-test-evidence

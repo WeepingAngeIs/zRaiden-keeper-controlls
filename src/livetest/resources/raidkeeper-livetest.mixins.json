@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.anya.raidkeeper.livetest.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["LiveRaidAssignmentInvoker", "LivePermissionObservationMixin"],
+  "client": ["KeeperSettingsScreenAccessor", "KeeperSnapshotObserverMixin"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46540400962",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46540400962",
+  "commit": "71d274447bacd0b0463190d4495c4392ebe562f1",
+  "artifacts": {
+    "evidence": {
+      "id": "15437260157",
+      "name": "Raid-Den-Keeper-Controls-test-evidence",
+      "digest": "sha256:91c2fa5d9b995088152f54ada7576029b84081eab25e3527beba1f1dbb4f7720"
+    },
+    "delivery": {
+      "id": "15434464842",
+      "name": "Raid-Den-Keeper-Controls-test-jar",
+      "digest": "sha256:c2e5cbe97a819549e82f7fe0b05d2de15490cb70deaefbe3ac2977321017f018"
+    }
+  },
+  "prior_index_sha256": "345c219c7c21f40851522b40aacf6a4210b2a8b081351b6ff2b011da7d1eab91",
+  "prior_checksums_sha256": "079402ad75436046e3ea0532648947653ea1fde41603bf8f0967e8606e37c0c8",
+  "indexed_file_count": 47,
+  "original_build": {
+    "run_id": "46536710017",
+    "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46536710017",
+    "commit": "67e6de6a6c2d775ff58e9ab03c45d949f30e9980",
+    "source_artifact_id": "15434787797",
+    "source_artifact": "Raid-Den-Keeper-Controls-build-evidence"
+  },
+  "original_capture": {
+    "run_id": "46536710017",
+    "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46536710017",
+    "commit": "67e6de6a6c2d775ff58e9ab03c45d949f30e9980",
+    "source_artifact_id": "15435217662",
+    "source_artifact": "Raid-Den-Keeper-Controls-screen-evidence",
+    "scenario_count": 9
+  },
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.2.jar",
+    "bytes": 104618,
+    "sha256": "8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b"
+  },
+  "compared_paths": [
+    "src/main", "src/test", "src/verification", "gradle.properties", "settings.gradle",
+    "gradle/", "gradlew", "gradlew.bat", "ci/verify_artifact.py", "docs/preset-provenance.json"
+  ],
+  "runtime_dependencies": [
+    {"configuration": "implementation", "coordinate": "curse.maven:cobblemon-687131:9341850", "optional_dimensions": false},
+    {"configuration": "implementation", "coordinate": "curse.maven:cobblemonraiddens-1349231:9523022", "optional_dimensions": false},
+    {"configuration": "implementation", "coordinate": "curse.maven:cloth-config-348521:5729127", "optional_dimensions": false},
+    {"configuration": "implementation", "coordinate": "curse.maven:geckolib-388172:8893490", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:kotlin-for-forge-351264:8335665", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:asymmetric-battles-api-1717490:9524450", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:cobblemon-mega-showdown-1189523:9343427", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:architectury-419699:8492726", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:accessories-938917:7583320", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:owo-lib-532610:6785734", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:carry-on-274259:8512888", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:building-wands-363392:7527071", "optional_dimensions": false},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:aether-255308:7043502", "optional_dimensions": true},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:eternal-starlight-1080592:8931080", "optional_dimensions": true},
+    {"configuration": "runtimeOnly", "coordinate": "curse.maven:open-parties-and-claims-636608:9221991", "optional_dimensions": true}
+  ],
+  "optional_condition": "if (providers.gradleProperty('keeperOptionalDimensions').getOrElse('false').toBoolean()) {",
+  "moddev_version": "2.0.149",
+  "neoforge_version": "21.1.249",
+  "java_language_version": "21",
+  "unit_test_count": 22
+}

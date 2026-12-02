@@ -20,12 +20,17 @@ sourceSets {
     visualtest {
         java.srcDir 'src/verification/java'
     }
+    livetest {
+        java.srcDir 'src/verification/java'
+    }
 }
 configurations {
     gametestImplementation.extendsFrom implementation
     gametestRuntimeOnly.extendsFrom runtimeOnly
     visualtestImplementation.extendsFrom implementation
     visualtestRuntimeOnly.extendsFrom runtimeOnly
+    livetestImplementation.extendsFrom implementation
+    livetestRuntimeOnly.extendsFrom runtimeOnly
 }
 
 // Verification compiles against and loads the shipped archive, never main.output.
@@ -35,6 +40,8 @@ def packagedJar = suppliedPackagedJar.isPresent()
         ? layout.file(suppliedPackagedJar.map { file(it) })
         : tasks.named('jar', Jar).flatMap { it.archiveFile }
 def packagedManifest = layout.buildDirectory.file('reports/packaged-runtime-target.json')
+def liveEvidenceDirectory = layout.buildDirectory.dir('live-evidence')
+def liveLaunchManifest = layout.buildDirectory.file('reports/live-launches.json')
 def sha256File = { File target ->
     def digest = java.security.MessageDigest.getInstance('SHA-256')
     target.withInputStream { stream ->
@@ -55,7 +62,7 @@ def preparePackagedRuntime = tasks.register('preparePackagedRuntime') {
             throw new GradleException("Packaged verification requires an existing JAR: ${product}")
         }
         def mainOutput = sourceSets.main.output.files.collect { it.canonicalFile }.toSet()
-        [sourceSets.gametest, sourceSets.visualtest].each { fixture ->
+        [sourceSets.gametest, sourceSets.visualtest, sourceSets.livetest].each { fixture ->
             def runtimeFiles = fixture.runtimeClasspath.files.collect { it.canonicalFile }.toSet()
             if (!runtimeFiles.contains(product) || runtimeFiles.any { mainOutput.contains(it) }) {
                 throw new GradleException("${fixture.name} must load the production JAR without main output directories")
@@ -86,10 +93,12 @@ neoForge {
     version = '21.1.249'
     addModdingDependenciesTo(sourceSets.gametest)
     addModdingDependenciesTo(sourceSets.visualtest)
+    addModdingDependenciesTo(sourceSets.livetest)
     mods {
         raidkeeper { sourceSet sourceSets.main }
         raidkeeper_tests { sourceSet sourceSets.gametest }
         raidkeeper_visualtest { sourceSet sourceSets.visualtest }
+        raidkeeper_livetest { sourceSet sourceSets.livetest }
     }
     runs {
         gameTestServer {
@@ -120,6 +129,34 @@ neoForge {
             systemProperty 'raidkeeper.visualtest', 'true'
             jvmArgument '-Xmx4G'
         }
+        liveServer {
+            server()
+            sourceSet = sourceSets.livetest
+            loadedMods = [mods.raidkeeper_livetest]
+            gameDirectory = file('run-live-server')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.livetest.enabled', 'true'
+            systemProperty 'raidkeeper.livetest.role', 'server'
+            systemProperties.put('raidkeeper.livetest.evidence', liveEvidenceDirectory.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.livetest.address', '127.0.0.1:25565'
+            programArgument '--nogui'
+            jvmArgument '-Xmx2G'
+        }
+        liveClient {
+            client()
+            sourceSet = sourceSets.livetest
+            loadedMods = [mods.raidkeeper_livetest]
+            gameDirectory = file('run-live-client')
+            taskBefore preparePackagedRuntime
+            systemProperties.put('raidkeeper.verification.manifest', packagedManifest.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.livetest.enabled', 'true'
+            systemProperty 'raidkeeper.livetest.role', 'client'
+            systemProperties.put('raidkeeper.livetest.evidence', liveEvidenceDirectory.map { it.asFile.absolutePath })
+            systemProperty 'raidkeeper.livetest.address', '127.0.0.1:25565'
+            programArguments.addAll('--username', 'KeeperClient', '--width', '960', '--height', '600')
+            jvmArgument '-Xmx3G'
+        }
     }
 }
 
@@ -145,7 +182,9 @@ dependencies {
     }
     gametestImplementation files(packagedJar)
     visualtestImplementation files(packagedJar)
+    livetestImplementation files(packagedJar)
     gametestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
+    livetestCompileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.4.0'
     gametestCompileOnly 'curse.maven:carry-on-274259:8512888'
     gametestCompileOnly 'curse.maven:building-wands-363392:7527071'
     gametestCompileOnly 'curse.maven:open-parties-and-claims-636608:9221991'
@@ -166,6 +205,49 @@ tasks.named('processResources') {
     filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
 }
 tasks.named('jar') { from('LICENSE') }
+
+// ModDev 2.0.149 emits standalone scripts with the same toolchain, arguments,
+// runtime classpath and loadedMods as its run tasks. Prepare only these two runs,
+// then exit Gradle before the hosted orchestrator starts the two game JVMs.
+def liveScriptNames = ['createLiveServerLaunchScript', 'createLiveClientLaunchScript']
+liveScriptNames.each { taskName ->
+    tasks.named(taskName).configure { dependsOn preparePackagedRuntime }
+}
+tasks.register('prepareLiveVerification') {
+    group = 'verification'
+    description = 'Prepares only connected-client fixtures against an externally supplied production JAR.'
+    dependsOn liveScriptNames
+    dependsOn preparePackagedRuntime
+    inputs.file(packagedManifest)
+    outputs.file(liveLaunchManifest)
+    outputs.upToDateWhen { false }
+    doLast {
+        if (!suppliedPackagedJar.isPresent()) {
+            throw new GradleException('Connected-client verification requires keeperPackagedJar and keeperExpectedSha256')
+        }
+        File serverScript = layout.buildDirectory.file('moddev/runLiveServer.sh').get().asFile.canonicalFile
+        File clientScript = layout.buildDirectory.file('moddev/runLiveClient.sh').get().asFile.canonicalFile
+        if (!serverScript.isFile() || !clientScript.isFile()) {
+            throw new GradleException('ModDev did not create both standalone Linux launch scripts')
+        }
+        File evidence = liveLaunchManifest.get().asFile
+        evidence.parentFile.mkdirs()
+        evidence.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                schema_version: 1,
+                server_script: serverScript.absolutePath,
+                client_script: clientScript.absolutePath,
+                server_directory: file('run-live-server').canonicalPath,
+                client_directory: file('run-live-client').canonicalPath,
+                evidence_directory: liveEvidenceDirectory.get().asFile.canonicalPath,
+                packaged_manifest: packagedManifest.get().asFile.canonicalPath,
+                sha256: providers.gradleProperty('keeperExpectedSha256').get(),
+                server_max_heap_mib: 2048,
+                client_max_heap_mib: 3072,
+                address: '127.0.0.1:25565',
+                username: 'KeeperClient'
+        ])) + '\n'
+    }
+}
 
 tasks.register('dependencyEvidence') {
     doLast {
