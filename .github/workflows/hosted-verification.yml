@@ -1,4 +1,4 @@
-name: Hosted no-addon adventure continuation
+name: Hosted evidence consolidation without game rerun
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -12,120 +12,15 @@ defaults:
 concurrency:
   group: raidkeeper-${{ github.ref }}
   cancel-in-progress: false
-env:
-  # Preserve the exact deployed Java runtime used by the original successful jobs.
-  KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
-  KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
 jobs:
-  adventure-client:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      LIBGL_ALWAYS_SOFTWARE: 'true'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Download the existing beta.2 production archive
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15434464842'
-          merge-multiple: true
-          run-id: '46540400962'
-          github-token: ${{ github.token }}
-          path: build/verified-product
-      - name: Download the canonical successful evidence without rerunning it
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15580864722'
-          merge-multiple: true
-          run-id: '46834768116'
-          github-token: ${{ github.token }}
-          path: build/prior-green-evidence
-      - name: Reuse completed manual subcases and their original captures
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15589254453'
-          merge-multiple: true
-          run-id: '46850491235'
-          github-token: ${{ github.token }}
-          path: build/reused-native-manual
-      - name: Verify original provenance and unchanged production inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product 2>&1 | tee build/prior-reuse.log
-          python3 ci/native_manual_evidence_plan.py --manual build/reused-native-manual 2>&1 | tee build/manual-reuse.log
-          keeper_jars=(build/verified-product/*.jar)
-          test "${#keeper_jars[@]}" -eq 1
-          keeper_jar="$(realpath "${keeper_jars[0]}")"
-          keeper_sha="$(sha256sum "$keeper_jar" | cut -d ' ' -f 1)"
-          test "$keeper_sha" = '8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b'
-          test "$(stat --format=%s "$keeper_jar")" -eq 104618
-          printf 'KEEPER_PACKAGED_JAR=%s\nKEEPER_PACKAGED_SHA256=%s\n' "$keeper_jar" "$keeper_sha" >> "$GITHUB_ENV"
-      - name: Install the exact deployed Temurin runtime
-        run: |
-          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
-          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
-          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
-          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
-          mkdir -p "$keeper_jdk_home"
-          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
-          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
-          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
-      - name: Compile only the unfinished no-addon adventure fixture
-        run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification dependencyEvidence -PkeeperAdventureContinuation=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/adventure-compile.log
-      - name: Continue only the unfinished no-addon adventure on the exact packaged server
-        timeout-minutes: 28
-        run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
-      - name: Preserve available launch files and diagnostics
-        if: always()
-        run: |
-          mkdir -p build/adventure-evidence/diagnostics/build
-          for keeper_file in build/prior-reuse.log build/manual-reuse.log build/adventure-compile.log build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json build/reports/dependencies.sha256; do
-            if test -f "$keeper_file"; then cp "$keeper_file" build/adventure-evidence/diagnostics/build/; fi
-          done
-          for keeper_mode in candidate; do
-            for keeper_side in server client; do
-              mkdir -p "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side"
-              for keeper_folder in logs crash-reports; do
-                if test -d "run-adventure-$keeper_mode-$keeper_side/$keeper_folder"; then
-                  cp -a "run-adventure-$keeper_mode-$keeper_side/$keeper_folder" "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side/"
-                fi
-              done
-              for keeper_identity in run-adventure-$keeper_mode-$keeper_side/runtime-identity-*.json; do
-                if test -f "$keeper_identity"; then cp "$keeper_identity" "build/adventure-evidence/$keeper_mode/diagnostics/$keeper_side/"; fi
-              done
-            done
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Raid-Den-Keeper-Controls-adventure-client-evidence
-          path: build/adventure-evidence/
-          if-no-files-found: error
   evidence-batch:
-    if: always()
-    needs: adventure-client
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download the unchanged canonical prior evidence
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15580864722'
-          merge-multiple: true
-          run-id: '46834768116'
-          github-token: ${{ github.token }}
-          path: build/prior-green-evidence
-      - name: Download the unchanged production JAR and original delivery identity
+      - name: Download the unchanged production JAR and original build identity
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15434464842'
@@ -133,7 +28,15 @@ jobs:
           run-id: '46540400962'
           github-token: ${{ github.token }}
           path: build/verified-product
-      - name: Reuse completed manual subcases and their original captures
+      - name: Download the canonical prior greens without rerunning them
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15580864722'
+          merge-multiple: true
+          run-id: '46834768116'
+          github-token: ${{ github.token }}
+          path: build/prior-green-evidence
+      - name: Download completed manual subcases with original failed-adventure scope
         uses: actions/download-artifact@v4
         with:
           artifact-ids: '15589254453'
@@ -141,26 +44,28 @@ jobs:
           run-id: '46850491235'
           github-token: ${{ github.token }}
           path: build/reused-native-manual
-      - name: Download only the new adventure continuation observations
+      - name: Download the successful no-addon adventure runtime originals
         uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-adventure-client-evidence
+          artifact-ids: '15592460524'
+          merge-multiple: true
+          run-id: '46856776037'
+          github-token: ${{ github.token }}
           path: build/adventure-evidence
-      - name: Verify original evidence independently of the new test outcome
+      - name: Verify all original runs, source, exact candidate and evidence bytes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 ci/adventure_evidence_plan.py --prior build/prior-green-evidence --delivery build/verified-product
           python3 ci/native_manual_evidence_plan.py --manual build/reused-native-manual
-      - name: Consolidate prior and new evidence with their separate provenance
-        env:
-          KEEPER_ADVENTURE_JOB_CONCLUSION: ${{ needs.adventure-client.result }}
+          python3 ci/completed_adventure_evidence_plan.py --adventure build/adventure-evidence
+      - name: Correct key-consumption summary and consolidate original evidence only
         run: >-
           python3 ci/collect_adventure_continuation.py
           --prior build/prior-green-evidence
           --manual build/reused-native-manual
           --new build/adventure-evidence
+          --reuse-adventure
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
         with:

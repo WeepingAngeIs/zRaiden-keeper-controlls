@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46856776037",
+  "run_url": "https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46856776037",
+  "commit": "0cdecea60ca3afb22b055d0d7eced2741c59b25f",
+  "artifact": {
+    "id": "15592460524",
+    "name": "Raid-Den-Keeper-Controls-adventure-client-evidence",
+    "size_in_bytes": 4276430,
+    "digest": "sha256:18fa7d9924aa0b0c687a4869032e4b71af39e6205689def40ae19eba00070973"
+  },
+  "scope": "Successful original no-addon adventure runtime and all 13 original captures. Current execution only corrects the evidence summary to distinguish consumed entry key from subsequently awarded native Raidite loot; no game/build is rerun.",
+  "files": [
+    {
+      "path": "candidate/client-battle-inputs.json",
+      "bytes": 4441,
+      "sha256": "5b0aa598e5da3efdab6d715400bbbc8191b1c8e147b6fdaf3c621bbc4710b7ac"
+    },
+    {
+      "path": "candidate/client-console.log",
+      "bytes": 94191,
+      "sha256": "2db9a7f2a57bc0e3485552a76f76cabe9b60afb2d76e1776cebd0715c57f6db5"
+    },
+    {
+      "path": "candidate/client-entry-inputs.json",
+      "bytes": 18380,
+      "sha256": "b5e42e3551972794ef680b1b61a30d8769074b65ff7e4ef2ad7855587fec3e60"
+    },
+    {
+      "path": "candidate/client-flow-progress.json",
+      "bytes": 3968,
+      "sha256": "1782a42f94fe7b99d331a7a868f48bc6a6b4e56d6901fb01e1c11f8e6dd658df"
+    },
+    {
+      "path": "candidate/client-progress.json",
+      "bytes": 84806,
+      "sha256": "e60979820218ca03bde69fc935c39c5f64677829659448ef499d9680fb17c526"
+    },
+    {
+      "path": "candidate/client-results.json",
+      "bytes": 84951,
+      "sha256": "c26bee298ded691d0d18a5a8c0c5970c084d8a2392d796edca3bc11ad360021c"
+    },
+    {
+      "path": "candidate/diagnostics/client/logs/debug.log",
+      "bytes": 85228,
+      "sha256": "dda1439230331e294c5418b5bd1d0a99a3e9bde68ad06b4b0f727381c752ea4b"
+    },
+    {
+      "path": "candidate/diagnostics/client/logs/latest.log",
+      "bytes": 85228,
+      "sha256": "dda1439230331e294c5418b5bd1d0a99a3e9bde68ad06b4b0f727381c752ea4b"
+    },
+    {
+      "path": "candidate/diagnostics/server/logs/debug.log",
+      "bytes": 27674,
+      "sha256": "2999dfe4307666434ff0d2346522a6256eaf7edfe5c34202fe0050ba2fb668a7"
+    },
+    {
+      "path": "candidate/diagnostics/server/logs/latest.log",
+      "bytes": 27674,
+      "sha256": "2999dfe4307666434ff0d2346522a6256eaf7edfe5c34202fe0050ba2fb668a7"
+    },
+    {
+      "path": "candidate/diagnostics/server/runtime-identity-adventure-server.json",
+      "bytes": 37887,
+      "sha256": "4d7d18c5d0851acc1e07403f0e15df5361e736fd120b10331c03b99eaefec055"
+    },
+    {
+      "path": "candidate/fixture-source.json",
+      "bytes": 989,
+      "sha256": "994d08ae8c30d0d1b9871f05ea84b042c9b6f3256040a8ec24a2015a70deceb6"
+    },
+    {
+      "path": "candidate/launch-result.json",
+      "bytes": 551,
+      "sha256": "d076c7ff7c3485dd699e974bbd3715ceb9b6d957d523052e21920637664cbc11"
+    },
+    {
+      "path": "candidate/runtime-identity-adventure-client.json",
+      "bytes": 5468,
+      "sha256": "7424ecbb237513fbc573f399359c8edea1f5722b919f5d85e00119192b6ab50a"
+    },
+    {
+      "path": "candidate/screenshots/adventure-01-native-den-and-key.png",
+      "bytes": 148488,
+      "sha256": "d38c3509855cb334b01d2d49793cc24637f30bbc8c39bd6bee1c660d74ce2816"
+    },
+    {
+      "path": "candidate/screenshots/adventure-02-native-host-and-arena.png",
+      "bytes": 397949,
+      "sha256": "38ac1fbb7602cfb791ee1734e38909e4b1668e22760145fe5b98b35f979c6263"
+    },
+    {
+      "path": "candidate/screenshots/adventure-03-choice-1.png",
+      "bytes": 431968,
+      "sha256": "bd48fb6c0c2a5abaa7fe4ea04af5c408a346557b75469af8585ab2b3433c7797"
+    },
+    {
+      "path": "candidate/screenshots/adventure-03-choice-2.png",
+      "bytes": 372247,
+      "sha256": "6a2b45f904454e3d1becbe51ab1af3d823e12652624b9396ee4eb46d2dc18662"
+    },
+    {
+      "path": "candidate/screenshots/adventure-03-next-boss-entry.png",
+      "bytes": 397154,
+      "sha256": "2d5f9349c1157006423b461e1db3e42131b74164c72086f0f46258f0583ecd75"
+    },
+    {
+      "path": "candidate/screenshots/adventure-04-battle-1.png",
+      "bytes": 357681,
+      "sha256": "65fc7d82b566ec0f94c752d88cf81f5b924bbe45c2c992a7e249ee72c4bc121f"
+    },
+    {
+      "path": "candidate/screenshots/adventure-04-battle-2.png",
+      "bytes": 449945,
+      "sha256": "273d344a3ed2e720ed9453371e18cb9def668fd5ce33e025e19a3bcd8e688f91"
+    },
+    {
+      "path": "candidate/screenshots/adventure-04-battle-3.png",
+      "bytes": 263006,
+      "sha256": "c7f2bb109c5342a67c9c7f7918be73f95736f727b5bde0b5af4581a1b899ed25"
+    },
+    {
+      "path": "candidate/screenshots/adventure-05-native-move-controls.png",
+      "bytes": 362354,
+      "sha256": "976df5b383dcff1f89b14f803c8da84d517061759ee95db0b27903545e6bb5e8"
+    },
+    {
+      "path": "candidate/screenshots/adventure-06-native-final-victory.png",
+      "bytes": 538353,
+      "sha256": "84a16e888222312b2e837fab4158f48c5b4dd732b935d6336459883155572708"
+    },
+    {
+      "path": "candidate/screenshots/adventure-07-native-reward-inventory.png",
+      "bytes": 310572,
+      "sha256": "6255e775191d02beb42a08891d46e9f54c4df03f4a949150bcb56c59355fa87c"
+    },
+    {
+      "path": "candidate/screenshots/adventure-08-native-return-and-den.png",
+      "bytes": 151695,
+      "sha256": "cce97a1a1f7cf909fe5688b576c1ce578c455829b4941462022a83610f9b01d4"
+    },
+    {
+      "path": "candidate/screenshots/adventure-09-native-pouch-loot.png",
+      "bytes": 54358,
+      "sha256": "c1facfd3618cd13779e5278f705ab2c02535ae866512bdf1a547663d6af1c261"
+    },
+    {
+      "path": "candidate/server-console.log",
+      "bytes": 23086,
+      "sha256": "dc48a9d2ce410b0aabb5867bddc86b58b72bc9e72e0ed7d85144bc2175436d8e"
+    },
+    {
+      "path": "candidate/server-results.json",
+      "bytes": 50961,
+      "sha256": "2d15fba41d1c70c4112c11e6de5311dd53172ee03e0ad722310283ed1214aba9"
+    },
+    {
+      "path": "candidate/server-state.json",
+      "bytes": 4610,
+      "sha256": "4cc3df5f7fadd07eabbbed2a34e7564b9076faad928bab06a5a81c0c94249dec"
+    },
+    {
+      "path": "diagnostics/build/adventure-candidate-launches.json",
+      "bytes": 1167,
+      "sha256": "0d86b9118ae289a52f1a44de677abf4dfae301c90249a2ef2124222de08866b8"
+    },
+    {
+      "path": "diagnostics/build/adventure-compile.log",
+      "bytes": 4027,
+      "sha256": "2b181cf4a0bf0791c9011579952b378199ebd3ec8e789af0324339dbcc53843a"
+    },
+    {
+      "path": "diagnostics/build/dependencies.sha256",
+      "bytes": 11535,
+      "sha256": "a9dac70b554a55b2dd2d38346eb128486ebd0dd8fdd0905d5b2860b96862cdf3"
+    },
+    {
+      "path": "diagnostics/build/manual-reuse.log",
+      "bytes": 222,
+      "sha256": "acb81b52a8425406237f11e2b1c8d715b06300586d917f5dbbc6aad84ffe2695"
+    },
+    {
+      "path": "diagnostics/build/packaged-runtime-target.json",
+      "bytes": 367,
+      "sha256": "78f0b1e1b8ddf8001966d9198d361ce312be105edac2841db61d73a4ab63409d"
+    },
+    {
+      "path": "diagnostics/build/prior-reuse.log",
+      "bytes": 239,
+      "sha256": "35b83507ab9bd3f27f2b34b59b185fa748c6edfeca297416afd9ccf6c78ee9ae"
+    }
+  ]
+}
