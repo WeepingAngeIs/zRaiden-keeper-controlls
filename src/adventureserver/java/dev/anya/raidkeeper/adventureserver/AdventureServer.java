@@ -21,9 +21,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -65,7 +67,7 @@ public final class AdventureServer {
             }
             require(!CobblemonRaidDens.CONFIG.enable_spawning && !CobblemonRaidDens.CONFIG.can_break
                     && CobblemonRaidDens.CONFIG.reset_time == 3 && "GAME_TIME".equals(CobblemonRaidDens.CONFIG.reset_mode.name()), "Wrong explicit disposable controls");
-            pass("exact_runtime", "Exact upstream archives and deployed Java; Keeper physically absent on baseline server or exact packaged beta.2 on candidate server.");
+            pass("exact_runtime", "Exact upstream archives and deployed Java; Keeper physically absent on baseline server or exact hash-pinned packaged candidate on candidate server.");
             publish();
         } catch (Throwable failure) { fail(failure); }
     }
@@ -81,7 +83,7 @@ public final class AdventureServer {
                     else if (action.equals("exhaust_timer")) exhaust(true);
                     else if (action.equals("deop")) { server.getPlayerList().deop(player.getGameProfile()); deniedTag = tag(); }
                     else if (action.equals("adventure_operator")) { require(AdventureEvidence.candidate() && MARKS.keySet().equals(MANUAL), "Manual controls incomplete"); server.getPlayerList().op(player.getGameProfile()); }
-                    else if (action.equals("raid_prepare")) { if (AdventureEvidence.defeatPath()) AdventureDefeat.prepare(player); else if (AdventureEvidence.exitPath()) AdventureExit.prepare(player); else AdventureRaid.prepare(player); server.getPlayerList().deop(player.getGameProfile()); }
+                    else if (action.equals("raid_prepare")) { if (AdventureEvidence.reconnectPath()) AdventureReconnect.prepare(player); else if (AdventureEvidence.defeatPath()) AdventureDefeat.prepare(player); else if (AdventureEvidence.exitPath()) AdventureExit.prepare(player); else AdventureRaid.prepare(player); server.getPlayerList().deop(player.getGameProfile()); }
                     else if (action.equals("finish")) finish(player);
                     else throw new IllegalArgumentException("Unknown owned fixture action");
                     publish();
@@ -180,7 +182,18 @@ public final class AdventureServer {
         try { tick++; observeRaid(player()); if(tick % 2 == 0) publish(); }
         catch(Throwable failure) { fail(failure); }
     }
-    private static ServerPlayer player() { return server == null ? null : server.getPlayerList().getPlayerByName(AdventureEvidence.PLAYER); }
+    private static ServerPlayer player() {
+        ServerPlayer player = server == null ? null : server.getPlayerList().getPlayerByName(AdventureEvidence.PLAYER);
+        return AdventureEvidence.reconnectPath() && player != null && !player.connection.getConnection().isConnected() ? null : player;
+    }
+    @SubscribeEvent(priority = EventPriority.HIGHEST) public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (AdventureEvidence.reconnectPath() && !finished && !failed && event.getEntity() instanceof ServerPlayer player)
+            try { AdventureReconnect.logout(player); } catch (Throwable failure) { fail(failure); }
+    }
+    @SubscribeEvent(priority = EventPriority.LOWEST) public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (AdventureEvidence.reconnectPath() && !finished && !failed && event.getEntity() instanceof ServerPlayer player)
+            try { AdventureReconnect.login(player); } catch (Throwable failure) { fail(failure); }
+    }
     private static JsonObject state() {
         JsonObject result = AdventureEvidence.provenance("Native manual controls parity and no-addon fossil adventure; live preset is not an input.");
         result.addProperty("tick", tick); result.addProperty("prepared", prepared);
@@ -191,11 +204,12 @@ public final class AdventureServer {
         result.add("raid", observeRaid(player));
         return result;
     }
-    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.defeatPath() ? AdventureDefeat.observe(player) : AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
+    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.reconnectPath() ? AdventureReconnect.observe(player) : AdventureEvidence.defeatPath() ? AdventureDefeat.observe(player) : AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
     private static void publish() throws Exception { AdventureEvidence.write("server-state.json", state()); }
     private static void finish(ServerPlayer player) throws Exception {
         require((AdventureEvidence.continuation() ? MARKS.isEmpty() : MARKS.keySet().equals(MANUAL)) && !player.hasPermissions(2), "Unexpected manual execution or ordinary permissions incomplete");
-        if (AdventureEvidence.candidate()) require(AdventureEvidence.defeatPath() ? AdventureDefeat.completed() : AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Native adventure lifecycle is incomplete");
+        if (AdventureEvidence.candidate()) require(AdventureEvidence.reconnectPath() ? AdventureReconnect.completed() : AdventureEvidence.defeatPath() ? AdventureDefeat.completed() : AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Native adventure lifecycle is incomplete");
+        if (AdventureEvidence.reconnectPath()) pass("active_room_reconnect_cleanup", "One native Disconnect/reconnect with the same ordinary no-addon player during an active battle; independent offline observations and 100 clean post-reconnect ticks, original home/party, no reward, stale session, battle, region or tracked room Pokemon. No post-start fixture mutation.");
         if (AdventureEvidence.defeatPath()) pass("normal_defeat_return_and_reentry", "Native combat defeated the ordinary player's party in two distinct battles; post-defeat return retained the den and party with no rewards and 100 clean ticks each. A normal native healer interaction enabled same-den reentry; no forced outcomes or repair commands.");
         if (AdventureEvidence.exitPath()) pass("active_battle_exit_and_reentry", "Two actual ordinary-player Leave packets ended distinct native battles; both returns retained the original den and party, with no rewards and 100 consecutive clean server ticks. Same-den native reentry required no reset or repair.");
         JsonObject result = AdventureEvidence.provenance("Native command parity and, only on candidate server, genuine no-addon client adventure.");

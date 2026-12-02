@@ -1,0 +1,12 @@
+{
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46969521642",
+  "commit": "3ef8f527248f84c6d0180d99ec2701cf03b9875c",
+  "artifact": {"id": "15654528137", "name": "Raid-Den-Keeper-Controls-test-evidence", "bytes": 26181239, "digest": "sha256:352612d32c8a0ddc7617437df80b38279c52d4be1a644c8f68779ec9122baaac"},
+  "index_sha256": "553c0fe283047020bc3775be3d1942701b5cd79ca98746ab604339a0db50c18b",
+  "checksums_sha256": "91a7605d363d3748a41c1cbefb533e13c0d8f763ff419c27fd8fdd239d59dc3a",
+  "file_count": 420,
+  "jar": {"filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar", "bytes": 104857, "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"},
+  "original_build": {"run_id": "46940652663", "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d", "artifact_id": "15639792205"},
+  "scope": "Reuse all existing bytes and successful compact hover evidence. Only one uncovered active-room native Disconnect/reconnect on the exact original beta.3 server and no-addon client. No private preset or custom Carry On input."
+}
