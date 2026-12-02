@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "branch": "work/raid-den-keeper-controls",
+  "source_commit": "b11251511b0641b2d1beded1aa5727721fdc1a99",
+  "product_commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
+    "bytes": 104857,
+    "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  },
+  "sources": {
+    "source": {
+      "run_id": "46947390411",
+      "commit": "b11251511b0641b2d1beded1aa5727721fdc1a99",
+      "artifact_id": "15641973079",
+      "artifact_name": "Raid-Den-Keeper-Controls-test-evidence",
+      "zip_bytes": 25127948,
+      "zip_sha256": "d289605e032385affc127997db912a0e529a18fa3705d93e3b43c7d88eaf6b97",
+      "file_count": 351,
+      "index_sha256": "be3399fa864483c3a3c7b49f54dcb36b56b95655d52f0b2676ef04d17e4080ee",
+      "checksums_sha256": "7635e76054258a93412e1f6aa479be400f3b62ad1ab7bda563e3e12f568e93ba",
+      "jobs": {
+        "compact-visual": "success",
+        "evidence-batch": "failure"
+      }
+    },
+    "raw": {
+      "run_id": "46947390411",
+      "commit": "b11251511b0641b2d1beded1aa5727721fdc1a99",
+      "artifact_id": "15642923160",
+      "artifact_name": "Raid-Den-Keeper-Controls-compact-visual-evidence",
+      "zip_bytes": 336886,
+      "zip_sha256": "445aa9ef0e9cf07a5c122884c9d6d4244199517d95560d3d1a624e9950b6a82b",
+      "files": [
+        {
+          "path": "client-console.log",
+          "bytes": 85510,
+          "sha256": "952d17d132004fbcef834846c09ef88de0884333fa3167d81f186b8972ffbe78"
+        },
+        {
+          "path": "client-progress.json",
+          "bytes": 52088,
+          "sha256": "307396411bce35f03f0b3951592460823638c410503b194d810885145650ebb7"
+        },
+        {
+          "path": "client-results.json",
+          "bytes": 52300,
+          "sha256": "316946cb7d638a762335c4c44a2ba3a8178fe7a03bbb28c55500bed9b198c32c"
+        },
+        {
+          "path": "diagnostics/build/compact-compile.log",
+          "bytes": 3818,
+          "sha256": "f4aa386cc0252d2db65684e948f3073102d770e7aaac3e80c4bc036faca0d489"
+        },
+        {
+          "path": "diagnostics/build/compact-reuse.log",
+          "bytes": 565,
+          "sha256": "a89892daf5f411ab3497d6641a5793f828a010527e3347763d200621d1784d88"
+        },
+        {
+          "path": "diagnostics/build/packaged-runtime-target.json",
+          "bytes": 361,
+          "sha256": "d894d8a1b9229200167ee209a1bf5fb5c423d419b2e3d6a7aad3f8d3d30948e2"
+        },
+        {
+          "path": "diagnostics/build/ui-launches.json",
+          "bytes": 998,
+          "sha256": "f264d70bc28951c18f4f14186f03a2b146c02e6d70028245d3d8cb8c50246d45"
+        },
+        {
+          "path": "diagnostics/client/logs/debug.log",
+          "bytes": 82487,
+          "sha256": "23013f3e2a9831fd9330490e7d45d8ceacf3728e5a61a10f60f940bceac33b41"
+        },
+        {
+          "path": "diagnostics/client/logs/latest.log",
+          "bytes": 82487,
+          "sha256": "23013f3e2a9831fd9330490e7d45d8ceacf3728e5a61a10f60f940bceac33b41"
+        },
+        {
+          "path": "diagnostics/client/runtime-identity-ui-client.json",
+          "bytes": 37870,
+          "sha256": "17b65976501f0dcd5c8cab2a3b61d8ea674bc1b337299d192ea9ad3fbc1f311b"
+        },
+        {
+          "path": "diagnostics/server/logs/debug.log",
+          "bytes": 27184,
+          "sha256": "3955079a2aad5c0a01db1d5973f52e21e84a299f1235aa97d786107abe12eab5"
+        },
+        {
+          "path": "diagnostics/server/logs/latest.log",
+          "bytes": 27184,
+          "sha256": "3955079a2aad5c0a01db1d5973f52e21e84a299f1235aa97d786107abe12eab5"
+        },
+        {
+          "path": "diagnostics/server/runtime-identity-ui-server.json",
+          "bytes": 37400,
+          "sha256": "ac38d2b4aa7e6843d12ce2b295191c997ab5a3f59815c5d86a1ab7c59d36abf6"
+        },
+        {
+          "path": "fixture-source.json",
+          "bytes": 778,
+          "sha256": "25690e2ac2f3c9334928f408ea8cf5bd6216ee87b49b57d68975017705bee2d1"
+        },
+        {
+          "path": "launch-result.json",
+          "bytes": 526,
+          "sha256": "114626d59763be152aadd3dc904fe9cd3184a5004e60f9ba6aaafd55f85983d2"
+        },
+        {
+          "path": "screenshots/ui-08-compact-clear-world.png",
+          "bytes": 132048,
+          "sha256": "49abfb1837ff89886e3e9cd94fab03ddd16dee23f9b9749608bd75e6c34bca1f"
+        },
+        {
+          "path": "screenshots/ui-09-compact-clear-scrolled.png",
+          "bytes": 123915,
+          "sha256": "966a65126f3c328e03b4743372c413162ac687836a93cb11acd8fbb303cb7998"
+        },
+        {
+          "path": "server-console.log",
+          "bytes": 22539,
+          "sha256": "dc7cc7f7750e8b47b8ad913e384f5475cae05f865759606f6b782aad35ed8dd3"
+        },
+        {
+          "path": "server-results.json",
+          "bytes": 41197,
+          "sha256": "3e4c11b7ff4129d0e87d4e7e12fbb90a005a5645c5f099a2099b6c45398edb83"
+        },
+        {
+          "path": "server-state.json",
+          "bytes": 1262,
+          "sha256": "01872bd6badc33ea5233095ee865564e46465a96864b7c76f2cfd7df1f3d8d0a"
+        }
+      ],
+      "jobs": {
+        "compact-visual": "success",
+        "evidence-batch": "failure"
+      }
+    },
+    "earlier": {
+      "run_id": "46946663801",
+      "commit": "d1a7bfec04a23d229d6f599968c6b0feb56759b6",
+      "artifact_id": "15641707474",
+      "artifact_name": "Raid-Den-Keeper-Controls-compact-visual-evidence",
+      "zip_bytes": 336772,
+      "zip_sha256": "e7f8eebe0cedeb3c6ade4152331b3cd97d58f7d1aba66d9cf5f4034f681aadf9",
+      "files": [
+        {
+          "path": "client-console.log",
+          "bytes": 85473,
+          "sha256": "a15098c4f12a1e404e5aeedaecd16e02984259322bbe9acbfad6857e8d02cfa2"
+        },
+        {
+          "path": "client-progress.json",
+          "bytes": 52088,
+          "sha256": "9971207c00ae895e6c0cd0229fd93297fd51711186703c24ec16d90322cf8dfa"
+        },
+        {
+          "path": "client-results.json",
+          "bytes": 52300,
+          "sha256": "ef109066f6574dfbae562761f3cdd634fb433cb29a2b06db2709395fdc525190"
+        },
+        {
+          "path": "diagnostics/build/compact-compile.log",
+          "bytes": 3818,
+          "sha256": "f05b8bbc6d313928d250162cc5a86a4f66731c86b99a13d3f49f36c8e7f64331"
+        },
+        {
+          "path": "diagnostics/build/compact-reuse.log",
+          "bytes": 565,
+          "sha256": "a89892daf5f411ab3497d6641a5793f828a010527e3347763d200621d1784d88"
+        },
+        {
+          "path": "diagnostics/build/packaged-runtime-target.json",
+          "bytes": 361,
+          "sha256": "d894d8a1b9229200167ee209a1bf5fb5c423d419b2e3d6a7aad3f8d3d30948e2"
+        },
+        {
+          "path": "diagnostics/build/ui-launches.json",
+          "bytes": 998,
+          "sha256": "f264d70bc28951c18f4f14186f03a2b146c02e6d70028245d3d8cb8c50246d45"
+        },
+        {
+          "path": "diagnostics/client/logs/debug.log",
+          "bytes": 82450,
+          "sha256": "306d2861851115e9d7006b47279afc0a0f2a17aec6aa02b446c89ad4649793c6"
+        },
+        {
+          "path": "diagnostics/client/logs/latest.log",
+          "bytes": 82450,
+          "sha256": "306d2861851115e9d7006b47279afc0a0f2a17aec6aa02b446c89ad4649793c6"
+        },
+        {
+          "path": "diagnostics/client/runtime-identity-ui-client.json",
+          "bytes": 37870,
+          "sha256": "17b65976501f0dcd5c8cab2a3b61d8ea674bc1b337299d192ea9ad3fbc1f311b"
+        },
+        {
+          "path": "diagnostics/server/logs/debug.log",
+          "bytes": 27235,
+          "sha256": "462be19f78f0e2a07d6a953806f38b1a5d8ca0b5c832d43502605234e98d759f"
+        },
+        {
+          "path": "diagnostics/server/logs/latest.log",
+          "bytes": 27235,
+          "sha256": "462be19f78f0e2a07d6a953806f38b1a5d8ca0b5c832d43502605234e98d759f"
+        },
+        {
+          "path": "diagnostics/server/runtime-identity-ui-server.json",
+          "bytes": 37400,
+          "sha256": "ac38d2b4aa7e6843d12ce2b295191c997ab5a3f59815c5d86a1ab7c59d36abf6"
+        },
+        {
+          "path": "fixture-source.json",
+          "bytes": 778,
+          "sha256": "25690e2ac2f3c9334928f408ea8cf5bd6216ee87b49b57d68975017705bee2d1"
+        },
+        {
+          "path": "launch-result.json",
+          "bytes": 525,
+          "sha256": "14f1e44b9bcd573dcb1c9f8e20676163aa756e62b454d16e8fed4ba4bd445cd2"
+        },
+        {
+          "path": "screenshots/ui-08-compact-clear-world.png",
+          "bytes": 132048,
+          "sha256": "49abfb1837ff89886e3e9cd94fab03ddd16dee23f9b9749608bd75e6c34bca1f"
+        },
+        {
+          "path": "screenshots/ui-09-compact-clear-scrolled.png",
+          "bytes": 123915,
+          "sha256": "966a65126f3c328e03b4743372c413162ac687836a93cb11acd8fbb303cb7998"
+        },
+        {
+          "path": "server-console.log",
+          "bytes": 22590,
+          "sha256": "2bdec50e1cc1827e9c17760e36fe1ea964dce9283aba60889148d6fda4abd370"
+        },
+        {
+          "path": "server-results.json",
+          "bytes": 41197,
+          "sha256": "a453280c0e32c595e79817ac6090576f889fc84864e660aff9ba88ca2a3a39a9"
+        },
+        {
+          "path": "server-state.json",
+          "bytes": 1262,
+          "sha256": "7a891c13b83b61f4a5d627527c576505507799239ed8881261193aab4cf5d359"
+        }
+      ],
+      "jobs": {
+        "compact-visual": "success",
+        "evidence-batch": "failure"
+      }
+    },
+    "delivery": {
+      "run_id": "46940652663",
+      "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+      "artifact_id": "15639792205",
+      "artifact_name": "Raid-Den-Keeper-Controls-test-jar",
+      "zip_bytes": 97164,
+      "zip_sha256": "d3513e9bf81560d8ae425e87ec44cc0a91bc05ed9b4dd986644e70b09d29a3a8",
+      "jobs": {
+        "ui-client": "success",
+        "evidence-batch": "failure"
+      }
+    }
+  },
+  "scope": "Evidence reconstruction only. Preserve original bytes and failed visual acceptance. No compilation, game execution, screenshots or gameplay tests."
+}

@@ -2,6 +2,44 @@
 
 ## Observed two-scale result and focused follow-up
 
+### Harvest and evidence-only reconstruction
+
+The completed follow-ups [46947390411](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46947390411)
+at `b11251511b0641b2d1beded1aa5727721fdc1a99` and
+[46946663801](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46946663801)
+at `d1a7bfec04a23d229d6f599968c6b0feb56759b6` both have successful
+`compact-visual` jobs and failed `evidence-batch` jobs. Direct harvest of each
+raw artifact confirms that the original `ui-09-compact-clear-scrolled.png`
+still contains the tier-help tooltip. Both images are byte-identical to the
+original hovered compact frame: SHA-256
+`966a65126f3c328e03b4743372c413162ac687836a93cb11acd8fbb303cb7998`,
+123,915 bytes. The `clear` filename and green client assertion do not establish
+a tooltip-free capture.
+
+All 20 raw files in run 46947390411 match its consolidated files exactly;
+consolidation did not select or alter the wrong image. The unchanged pixel
+gate correctly rejects the left comparison strip: 84.74326599326599% matching,
+below the 98% requirement. The fixture checks GLFW coordinates at `(4,4)`,
+but does not establish the rendered client's hover position. The precise
+native input cause remains unverified. Original reports retain their actual
+assertions and provenance; the recovery index records that their unhovered
+claim is unsupported by the PNG.
+
+The current workflow performs evidence reconstruction only. It verifies
+the exact existing product bytes and packaged dependency ranges, checks the
+original runtime identities, and preserves the 351-file source batch plus the
+earlier follow-up's 20 original files. It adds an explicit audit index, evidence
+guide and manifest, with `ui_complete: false`. It has no compilation, Java,
+Minecraft, screenshot or gameplay execution step. A successful recovery job
+certifies assembly/integrity only, not a passing compact visual scenario.
+
+The immutable recovery contract is `ci/ui-evidence-recovery-source.json`.
+No product or fixture code is changed. No JAR is rebuilt or delivered twice.
+Reconnect/cleanup remains deferred because the requested evidence-close
+condition has not been met, and no UI retest is authorized in this continuation.
+
+### Original two-scale scope
+
 [Run 46940652663](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46940652663)
 built and ran commit `43397b5e61bb79fec4aad804d716f1c065d1527d`.
 The real client/server job passed all 12 client and 9 server checks, with 13
@@ -16,14 +54,15 @@ The other eight world-margin comparisons matched exactly. All original
 captures, including that tooltip, the failed index and the passing runtime
 results are retained without editing or relabeling the original run green.
 
-The follow-up workflow downloads that exact existing JAR and compiles only
+The completed follow-up workflow downloaded that exact existing JAR and compiled only
 fixture code. It opens the compact native form, scrolls to the last tier,
 moves the actual GLFW pointer outside the panel, and captures that view and
 its own unoccluded world reference. It does not repeat Save, Reload, de-op,
 normal-scale or gameplay scenarios. It neither suppresses tooltips nor changes
 the product. The PNG analysis reuses the original geometry and >=98% within
 3 RGB comparison threshold unchanged. These two new captures have their own
-run/commit provenance in the final consolidated artifact.
+run/commit provenance in the final consolidated artifact. The actual captures
+did not satisfy the unhovered claim, as recorded in the harvest above.
 
 The source contract is `ci/ui-compact-source.json`. The final collector keeps
 all 327 previous files byte-identical under `original-ui`, including the
