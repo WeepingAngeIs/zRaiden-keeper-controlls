@@ -169,7 +169,9 @@ def main() -> None:
                 require(time.monotonic() < deadline, "Dedicated-server readiness timed out")
                 time.sleep(0.25)
             print("Native dedicated server ready; starting one actual rendered client.", flush=True)
-            client = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 1440x1024x24", "bash", str(client_script)],
+            native_client = ["bash", str(ROOT/"ci/ui_native_client.sh"), str(client_script),
+                             str(ROOT/"ci/KeeperNativePointer.java"), str(evidence)] if visual else ["bash", str(client_script)]
+            client = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 1440x1024x24", *native_client],
                                       cwd=client_dir, stdin=subprocess.DEVNULL, stdout=client_log,
                                       stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic() + 780

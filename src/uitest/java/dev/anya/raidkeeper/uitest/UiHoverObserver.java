@@ -71,6 +71,8 @@ public final class UiHoverObserver {
         double effectiveY = mc.mouseHandler.ypos() * window.getGuiScaledHeight() / window.getScreenHeight();
         value.addProperty("native_x", x.get(0));
         value.addProperty("native_y", y.get(0));
+        value.addProperty("window_focused", GLFW.glfwGetWindowAttrib(window.getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE);
+        value.addProperty("native_cursor_normal", GLFW.glfwGetInputMode(window.getWindow(), GLFW.GLFW_CURSOR) == GLFW.GLFW_CURSOR_NORMAL);
         value.addProperty("mouse_handler_x", mc.mouseHandler.xpos());
         value.addProperty("mouse_handler_y", mc.mouseHandler.ypos());
         value.addProperty("effective_gui_x", effectiveX);
@@ -88,7 +90,8 @@ public final class UiHoverObserver {
         value.addProperty("tooltip_requests", tooltipRequests);
         value.addProperty("tooltip_draws", tooltipDraws);
         value.addProperty("observer_mutates_rendering", false);
-        boolean clear = current && renderX == 12 && renderY == 8
+        boolean clear = current && value.get("window_focused").getAsBoolean() && value.get("native_cursor_normal").getAsBoolean()
+                && renderX == 12 && renderY == 8
                 && Math.abs(effectiveX - 12.0) < 0.1 && Math.abs(effectiveY - 8.0) < 0.1
                 && Math.abs(x.get(0) - 36.0) < 0.1 && Math.abs(y.get(0) - 24.0) < 0.1
                 && hovered.isEmpty() && hits.isEmpty() && tooltipRequests == 0 && tooltipDraws == 0;

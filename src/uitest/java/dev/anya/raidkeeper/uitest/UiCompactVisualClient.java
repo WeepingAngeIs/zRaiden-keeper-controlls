@@ -7,6 +7,7 @@ import dev.anya.raidkeeper.uitest.mixin.KeeperSettingsScreenAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
 
 /** Only the previously tooltip-obscured compact lower-row view; no repeated edit cases. */
@@ -14,6 +15,7 @@ public final class UiCompactVisualClient {
     private static int phase, settledFrames, clearFrames, pointerMoves;
     private static long phaseStarted, clearStarted;
     private static boolean completed;
+    private static boolean focusRequested;
     private static JsonObject observation;
     private static final JsonArray HOVER_TRACE = new JsonArray();
 
@@ -51,14 +53,21 @@ public final class UiCompactVisualClient {
             }
             case 5 -> {
                 if(++settledFrames<3)return false;
+                if(!focusRequested){GLFW.glfwFocusWindow(mc.getWindow().getWindow());focusRequested=true;return false;}
+                require(System.nanoTime()-phaseStarted<5_000_000_000L,"Native fixture window did not become focused");
+                if(GLFW.glfwGetWindowAttrib(mc.getWindow().getWindow(),GLFW.GLFW_FOCUSED)!=GLFW.GLFW_TRUE)return false;
+                require(GLFW.glfwGetInputMode(mc.getWindow().getWindow(),GLFW.GLFW_CURSOR)==GLFW.GLFW_CURSOR_NORMAL,"Keeper screen did not release the native cursor");
                 trace(mc,"before_native_motion");
-                // Two distinct native movements let the first-move transition settle.
-                // Both points are in the empty top-left world strip. No mouse-handler,
-                // widget, focus or tooltip state is written by the fixture.
+                // The diagnosed GLFW setters did not reach Minecraft's native input.
+                // The separate pinned-JDK helper now delivers OS motion in this Xvfb.
+                // No game mouse-handler, widget, focus or tooltip state is written.
                 move(mc,8,8);settledFrames=0;next(6);
             }
             case 6 -> {
                 if(++settledFrames<3)return false;
+                require(System.nanoTime()-phaseStarted<5_000_000_000L,"First native OS pointer request was not acknowledged");
+                var ack=UiEvidence.read("native-pointer-result.json");
+                if(!ack.has("sequence")||ack.get("sequence").getAsInt()!=1)return false;
                 trace(mc,"after_first_native_motion");
                 move(mc,12,8);next(7);
             }
@@ -72,6 +81,7 @@ public final class UiCompactVisualClient {
                 assertCapture(mc);
                 observation=UiSettingsClient.viewport(mc);
                 observation.addProperty("native_pointer_moves",pointerMoves);
+                observation.addProperty("native_input_delivery","jdk21_robot_native_queue");
                 observation.addProperty("clear_frames",clearFrames);
                 observation.addProperty("clear_for_ms",(System.nanoTime()-clearStarted)/1_000_000L);
                 observation.addProperty("native_scroll_inputs",7);observation.addProperty("tier7_visible",true);observation.addProperty("footer_accessible",true);observation.addProperty("renderer_overrides",false);
@@ -86,7 +96,7 @@ public final class UiCompactVisualClient {
 
     public static JsonObject evidence(){var j=UiEvidence.provenance("Only the unresolved compact scrolled hover state; previous successful cases retain their actual provenance.");j.addProperty("passed",completed);j.addProperty("phase",phase);j.addProperty("native_pointer_moves",pointerMoves);j.add("hover_trace",HOVER_TRACE.deepCopy());j.add("latest_hover",UiHoverObserver.snapshot(Minecraft.getInstance()));if(observation!=null)j.add("observation",observation.deepCopy());return j;}
     public static void assertCapture(Minecraft mc){require(pointerMoves==2&&clearFrames>=12&&clearStarted!=0&&System.nanoTime()-clearStarted>=750_000_000L&&UiHoverObserver.snapshot(mc).get("clear_at_noninteractive_strip").getAsBoolean(),"Rendered hover changed before original screenshot: "+UiHoverObserver.snapshot(mc));}
-    private static void move(Minecraft mc,int guiX,int guiY){var w=mc.getWindow();GLFW.glfwSetCursorPos(w.getWindow(),guiX*(double)w.getScreenWidth()/w.getGuiScaledWidth(),guiY*(double)w.getScreenHeight()/w.getGuiScaledHeight());pointerMoves++;}
+    private static void move(Minecraft mc,int guiX,int guiY)throws Exception{var w=mc.getWindow();var x=BufferUtils.createIntBuffer(1);var y=BufferUtils.createIntBuffer(1);GLFW.glfwGetWindowPos(w.getWindow(),x,y);var request=new JsonObject();request.addProperty("sequence",++pointerMoves);request.addProperty("screen_x",x.get(0)+(int)Math.round(guiX*(double)w.getScreenWidth()/w.getGuiScaledWidth()));request.addProperty("screen_y",y.get(0)+(int)Math.round(guiY*(double)w.getScreenHeight()/w.getGuiScaledHeight()));request.addProperty("window_x",x.get(0));request.addProperty("window_y",y.get(0));request.addProperty("window_width",w.getScreenWidth());request.addProperty("window_height",w.getScreenHeight());UiEvidence.write("native-pointer-request.json",request);}
     private static void trace(Minecraft mc,String stage){var value=UiHoverObserver.snapshot(mc);value.addProperty("stage",stage);HOVER_TRACE.add(value);}
     private static KeeperSettingsScreenAccessor access(KeeperSettingsScreen s){return (KeeperSettingsScreenAccessor)(Object)s;}
     private static Button button(KeeperSettingsScreen s,String label){return s.children().stream().filter(Button.class::isInstance).map(Button.class::cast).filter(b->b.getMessage().getString().equals(label)).findFirst().orElseThrow();}

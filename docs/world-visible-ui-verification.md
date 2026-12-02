@@ -10,8 +10,8 @@ the exact existing beta.3 JAR. It reuses the recovered 374-file artifact from
 and the original eight passing comparisons, two-scale edits and permission
 checks. Source/runtime pins, product code and the 98% pixel gate are unchanged.
 
-The fixture now waits for the real scrolled screen to render, records its
-initial hover state, then performs two distinct GLFW movements through the
+The fixture waits for the real scrolled screen to render, records its
+initial hover state, then performs two distinct native OS movements through the
 noninteractive top-left world strip: GUI `(8,8)` and `(12,8)`. It observes the
 native mouse handler's effective GUI coordinates and the actual arguments
 received by the packaged screen's renderer. A read-only accessor records
@@ -30,6 +30,32 @@ reference) and `ui-11-compact-hover-cleared-scrolled.png`. The original PNG
 decoder, both exposed strips and >=98% within 3 RGB threshold remain exact.
 This specification is not a passing result: the hosted runtime and artifact
 must establish the outcome. No wider matrix or reconnect case is scheduled.
+
+#### Confirmed input-delivery failure and bounded correction
+
+[Run 46967773584](https://github.com/WeepingAngeIs/zRaiden-keeper-controlls/actions/runs/46967773584)
+at `49b83e81367f0a346af3dc8495af5b4c0026a742` compiled and launched the exact
+candidate, then correctly failed the new effective-hover guard. The GLFW
+pointer query reported `(36,24)` while Minecraft's mouse handler remained
+at `(480,360)`, producing effective and rendered GUI coordinates `(160,120)`.
+Tier 7 remained hovered and one tooltip was requested and drawn. The fixture
+stopped after 15 seconds, before taking a purportedly clear scrolled capture.
+Its 18 original diagnostic files are pinned and preserved separately under
+`failed-native-motion` in the next batch.
+
+The correction changes only the fixture's input-delivery path. The exact
+Temurin 21.0.13.1+2-LTS JDK starts a small native pointer helper inside the same
+private Xvfb as the game. Java's `Robot.mouseMove` delivers OS input rather
+than assigning Minecraft/GLFW mouse state. The helper accepts exactly two
+bounded movements inside the owned 960x720 game window, records native
+coordinates, and is stopped when the client exits. Native window focus and
+normal cursor mode are verified. The Minecraft process's AWT/headless state
+is untouched; no new dependency, installation or product build is involved.
+
+The effective-coordinate, native hover, tooltip-clearing and 98% screenshot
+guards remain required. This is a correction for the observed input mismatch,
+not a repeat of the unchanged failed attempt or any previously passing case.
+Java native input API reference: https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/Robot.html
 
 ### Harvest and evidence-only reconstruction
 

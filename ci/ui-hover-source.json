@@ -18,5 +18,106 @@
     "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
     "bytes": 104857,
     "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  },
+  "native_motion_failure": {
+    "run_id": "46967773584",
+    "commit": "49b83e81367f0a346af3dc8495af5b4c0026a742",
+    "artifact_id": "15653523227",
+    "artifact_name": "Raid-Den-Keeper-Controls-compact-hover-evidence",
+    "bytes": 214196,
+    "digest": "sha256:3c3dd74785658ae9ff87a93ec1be501bb13bede20f3759f8750ba38127a676bf",
+    "files": [
+      {
+        "path": "client-console.log",
+        "bytes": 89528,
+        "sha256": "379ab93097f21050e11ea416a27c74ae934bc9e7a11765c7c4f83487c856ac39"
+      },
+      {
+        "path": "client-progress.json",
+        "bytes": 45676,
+        "sha256": "74affc75f55dd1efdbd202d965a38db3bf18c8b8f02eaf89a59b6feca8ace35d"
+      },
+      {
+        "path": "client-results.json",
+        "bytes": 53470,
+        "sha256": "c2a37b2516ee7c5ef05850bc3f3bfffac1d2ee95ba62c397fe02323bc4a98c6a"
+      },
+      {
+        "path": "diagnostics/build/compact-compile.log",
+        "bytes": 3818,
+        "sha256": "37147c07f1b676affd4b4bfe8822dee05ee04878a6ed905057a3c7013e847fc3"
+      },
+      {
+        "path": "diagnostics/build/compact-reuse.log",
+        "bytes": 500,
+        "sha256": "7c78522bd8d08065625a1686756462e32539418226c586ad9b940740915cc00b"
+      },
+      {
+        "path": "diagnostics/build/packaged-runtime-target.json",
+        "bytes": 361,
+        "sha256": "d894d8a1b9229200167ee209a1bf5fb5c423d419b2e3d6a7aad3f8d3d30948e2"
+      },
+      {
+        "path": "diagnostics/build/ui-launches.json",
+        "bytes": 998,
+        "sha256": "f264d70bc28951c18f4f14186f03a2b146c02e6d70028245d3d8cb8c50246d45"
+      },
+      {
+        "path": "diagnostics/client/logs/debug.log",
+        "bytes": 82673,
+        "sha256": "94b189442ef9c12fe148b6ff978c4ed63fb2a07092b6878458a14ee507cbc15f"
+      },
+      {
+        "path": "diagnostics/client/logs/latest.log",
+        "bytes": 82673,
+        "sha256": "94b189442ef9c12fe148b6ff978c4ed63fb2a07092b6878458a14ee507cbc15f"
+      },
+      {
+        "path": "diagnostics/client/runtime-identity-ui-client.json",
+        "bytes": 37870,
+        "sha256": "17b65976501f0dcd5c8cab2a3b61d8ea674bc1b337299d192ea9ad3fbc1f311b"
+      },
+      {
+        "path": "diagnostics/server/logs/debug.log",
+        "bytes": 27362,
+        "sha256": "ddb0e3f493c149ece8eca2716504429aa14bbdd1109c2f2355efdcd9be113a70"
+      },
+      {
+        "path": "diagnostics/server/logs/latest.log",
+        "bytes": 27362,
+        "sha256": "ddb0e3f493c149ece8eca2716504429aa14bbdd1109c2f2355efdcd9be113a70"
+      },
+      {
+        "path": "diagnostics/server/runtime-identity-ui-server.json",
+        "bytes": 37400,
+        "sha256": "ac38d2b4aa7e6843d12ce2b295191c997ab5a3f59815c5d86a1ab7c59d36abf6"
+      },
+      {
+        "path": "fixture-source.json",
+        "bytes": 778,
+        "sha256": "25690e2ac2f3c9334928f408ea8cf5bd6216ee87b49b57d68975017705bee2d1"
+      },
+      {
+        "path": "launch-result.json",
+        "bytes": 1240,
+        "sha256": "038a65c63d0a79bf850e5d34993fc2fe4635d15cd6c98d8e512240849c29672f"
+      },
+      {
+        "path": "screenshots/ui-10-compact-hover-world.png",
+        "bytes": 132048,
+        "sha256": "49abfb1837ff89886e3e9cd94fab03ddd16dee23f9b9749608bd75e6c34bca1f"
+      },
+      {
+        "path": "server-console.log",
+        "bytes": 22690,
+        "sha256": "514b09ce18bfd9a2c547f0494719b82f370567976339bf45a5d6aeabac866c48"
+      },
+      {
+        "path": "server-state.json",
+        "bytes": 1050,
+        "sha256": "f2ba6cc648279ed8c74501fb8c296f5bb2d0d8ad12405dda0b0958c1ab6e228a"
+      }
+    ],
+    "scope": "GLFW pointer setters changed the queried cursor but did not reach the native Minecraft mouse handler; effective-hover guard failed before the scrolled screenshot."
   }
 }

@@ -42,12 +42,20 @@ jobs:
           run-id: '46957907234'
           github-token: ${{ github.token }}
           path: build/hover-prior
+      - name: Preserve the diagnosed native input failure without rerunning it
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15653523227'
+          merge-multiple: true
+          run-id: '46967773584'
+          github-token: ${{ github.token }}
+          path: build/failed-hover
       - name: Verify original product and evidence without repeating successful scenarios
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 ci/ui_compact_plan.py --prior build/hover-prior/source-46947390411/original-ui --delivery build/ui-product
-          python3 ci/ui_hover_plan.py --prior build/hover-prior --delivery build/ui-product 2>&1 | tee build/compact-reuse.log
+          python3 ci/ui_hover_plan.py --prior build/hover-prior --delivery build/ui-product --failed build/failed-hover 2>&1 | tee build/compact-reuse.log
           keeper_jar="$(realpath build/ui-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
           printf 'KEEPER_PACKAGED_JAR=%s\n' "$keeper_jar" >> "$GITHUB_ENV"
       - name: Install the exact deployed Temurin runtime
@@ -122,12 +130,20 @@ jobs:
         with:
           name: Raid-Den-Keeper-Controls-compact-hover-evidence
           path: build/ui-evidence
+      - name: Preserve the diagnosed native input failure without rerunning it
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '15653523227'
+          merge-multiple: true
+          run-id: '46967773584'
+          github-token: ${{ github.token }}
+          path: build/failed-hover
       - name: Verify recovered provenance independently of the focused outcome
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 ci/ui_compact_plan.py --prior build/hover-prior/source-46947390411/original-ui --delivery build/ui-product
-          python3 ci/ui_hover_plan.py --prior build/hover-prior --delivery build/ui-product
+          python3 ci/ui_hover_plan.py --prior build/hover-prior --delivery build/ui-product --failed build/failed-hover
       - name: Consolidate original evidence and focused captures with separate provenance
         env:
           KEEPER_COMPACT_JOB_CONCLUSION: ${{ needs.compact-hover.result }}
@@ -136,6 +152,7 @@ jobs:
           --prior build/hover-prior
           --new build/ui-evidence
           --product build/ui-product
+          --failed build/failed-hover
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
         if: always()
