@@ -84,6 +84,10 @@ public final class AdventureClient {
                 }
                 case 2 -> {
                     if(!flag(state,"prepared")){bounded();return;}
+                    if(AdventureEvidence.occupiedUpdatePath()) {
+                        if(AdventureOccupiedUpdateFlow.setup(mc,state))advance(3);
+                        return;
+                    }
                     if(AdventureEvidence.manualSpawnPath()) {
                         if(AdventureManualSpawnFlow.setup(mc,state))advance(3);
                         return;
@@ -97,7 +101,7 @@ public final class AdventureClient {
                         if(AdventureEvidence.candidate())advance(3);else {fixture("finish");advance(4);}
                     }
                 }
-                case 3 -> { if(AdventureEvidence.manualSpawnPath() ? AdventureManualSpawnFlow.tick(mc,object(state,"raid")) : AdventureEvidence.reconnectPath() ? AdventureReconnectFlow.tick(mc,object(state,"raid")) : AdventureEvidence.defeatPath() ? AdventureDefeatFlow.tick(mc,object(state,"raid")) : AdventureEvidence.exitPath() ? AdventureExitFlow.tick(mc,object(state,"raid")) : AdventureFlow.tick(mc,object(state,"raid"))){fixture("finish");advance(4);} }
+                case 3 -> { if(AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdateFlow.tick(mc,object(state,"raid")) : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawnFlow.tick(mc,object(state,"raid")) : AdventureEvidence.reconnectPath() ? AdventureReconnectFlow.tick(mc,object(state,"raid")) : AdventureEvidence.defeatPath() ? AdventureDefeatFlow.tick(mc,object(state,"raid")) : AdventureEvidence.exitPath() ? AdventureExitFlow.tick(mc,object(state,"raid")) : AdventureFlow.tick(mc,object(state,"raid"))){fixture("finish");advance(4);} }
                 case 4 -> {
                     if(!result.has("passed")){bounded();return;}
                     require(flag(result,"passed"),"Server completion failed");pass("independent_server_completion","The native server independently certified this mode before both game processes exited normally.");

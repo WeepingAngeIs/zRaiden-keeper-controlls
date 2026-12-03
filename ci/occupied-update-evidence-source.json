@@ -1,0 +1,25 @@
+{
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "47002146473",
+  "commit": "4a1a9b73a441d6494eb2051da3c9aad75346a39e",
+  "artifact": {
+    "id": "15670029591",
+    "name": "Raid-Den-Keeper-Controls-test-evidence",
+    "bytes": 28741490,
+    "digest": "sha256:034a6a0060b8bd3ede5a280deecab77f858108486a54a6c5e840491f20c428ae"
+  },
+  "index_sha256": "3492a3e747e6f425e8e999157f78f01227b34e5558dfb68b827f2872a8ff909a",
+  "checksums_sha256": "c293dfc7efccc31c679ea55591e5a43514a51b0b84bc0f9713134a1223fd7b8c",
+  "file_count": 487,
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
+    "bytes": 104857,
+    "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  },
+  "original_build": {
+    "run_id": "46940652663",
+    "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+    "artifact_id": "15639792205"
+  },
+  "scope": "Reuse every completed original byte. Only one native OP2 occupied-den update on exact beta.3: fixture-seeded ordinary Magikarp/CONFIG becomes Aerodactyl/NONE through native ChatScreen /crd dens; preserve the same den block entity and UUID, exactly one den and unchanged 2022 neighbors, then verify ordinary no-addon native battle entry. No fresh-placement, lifecycle, reconnect, dimension or UI matrix rerun; no private preset/custom Carry On input."
+}

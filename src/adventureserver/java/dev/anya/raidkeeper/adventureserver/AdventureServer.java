@@ -83,7 +83,7 @@ public final class AdventureServer {
                     else if (action.equals("exhaust_timer")) exhaust(true);
                     else if (action.equals("deop")) { server.getPlayerList().deop(player.getGameProfile()); deniedTag = tag(); }
                     else if (action.equals("adventure_operator")) { require(AdventureEvidence.candidate() && MARKS.keySet().equals(MANUAL), "Manual controls incomplete"); server.getPlayerList().op(player.getGameProfile()); }
-                    else if (action.equals("raid_prepare")) { if (AdventureEvidence.manualSpawnPath()) AdventureManualSpawn.prepare(player); else if (AdventureEvidence.reconnectPath()) AdventureReconnect.prepare(player); else if (AdventureEvidence.defeatPath()) AdventureDefeat.prepare(player); else if (AdventureEvidence.exitPath()) AdventureExit.prepare(player); else AdventureRaid.prepare(player); server.getPlayerList().deop(player.getGameProfile()); }
+                    else if (action.equals("raid_prepare")) { if (AdventureEvidence.occupiedUpdatePath()) AdventureOccupiedUpdate.prepare(player); else if (AdventureEvidence.manualSpawnPath()) AdventureManualSpawn.prepare(player); else if (AdventureEvidence.reconnectPath()) AdventureReconnect.prepare(player); else if (AdventureEvidence.defeatPath()) AdventureDefeat.prepare(player); else if (AdventureEvidence.exitPath()) AdventureExit.prepare(player); else AdventureRaid.prepare(player); server.getPlayerList().deop(player.getGameProfile()); }
                     else if (action.equals("finish")) finish(player);
                     else throw new IllegalArgumentException("Unknown owned fixture action");
                     publish();
@@ -113,6 +113,7 @@ public final class AdventureServer {
         player.setGameMode(GameType.SURVIVAL);
         player.teleportTo(level, 8.5, 200, 11.5, Set.of(), 180F, 20F);
         prepared = true;
+        if (AdventureEvidence.occupiedUpdatePath()) AdventureOccupiedUpdate.seed(player);
         pass("real_no_addon_connection", "Actual dedicated Survival connection; no Keeper payload channels, no FakePlayer or integrated server.");
     }
     private static void exhaust(boolean timer) {
@@ -204,11 +205,15 @@ public final class AdventureServer {
         result.add("raid", observeRaid(player));
         return result;
     }
-    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.observe(player) : AdventureEvidence.reconnectPath() ? AdventureReconnect.observe(player) : AdventureEvidence.defeatPath() ? AdventureDefeat.observe(player) : AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
+    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdate.observe(player) : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.observe(player) : AdventureEvidence.reconnectPath() ? AdventureReconnect.observe(player) : AdventureEvidence.defeatPath() ? AdventureDefeat.observe(player) : AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
     private static void publish() throws Exception { AdventureEvidence.write("server-state.json", state()); }
     private static void finish(ServerPlayer player) throws Exception {
         require((AdventureEvidence.continuation() ? MARKS.isEmpty() : MARKS.keySet().equals(MANUAL)) && !player.hasPermissions(2), "Unexpected manual execution or ordinary permissions incomplete");
-        if (AdventureEvidence.candidate()) require(AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.completed() : AdventureEvidence.reconnectPath() ? AdventureReconnect.completed() : AdventureEvidence.defeatPath() ? AdventureDefeat.completed() : AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Scoped native scenario is incomplete");
+        if (AdventureEvidence.candidate()) require(AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdate.completed() : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.completed() : AdventureEvidence.reconnectPath() ? AdventureReconnect.completed() : AdventureEvidence.defeatPath() ? AdventureDefeat.completed() : AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Scoped native scenario is incomplete");
+        if (AdventureEvidence.occupiedUpdatePath()) {
+            pass("one_native_occupied_update", "One OP2 native existing-den branch changes the seeded Magikarp/CONFIG den to Aerodactyl/NONE, with native derived tier/type/adventure changes, the same block entity and UUID, one den and unchanged 2022 neighboring block/entity snapshots for at least 100 ticks.");
+            pass("updated_den_native_usability", "The updated same-UUID den hosts one ordinary no-addon player and a genuine native first-room battle. No completed lifecycle suite is repeated.");
+        }
         if (AdventureEvidence.manualSpawnPath()) {
             pass("one_native_operator_spawn", "Exactly one OP2 native /crd dens invocation at the chosen valid location; one crystal/block entity, one changed target and unchanged 2022 neighboring block/entity snapshots in the 17x17x7 volume, observed for at least 100 server ticks.");
             pass("spawned_den_native_usability", "The same den UUID hosted one ordinary no-addon player and a genuine native first-room battle. This narrow case ends at usability; completed lifecycle/reconnect evidence is reused.");
