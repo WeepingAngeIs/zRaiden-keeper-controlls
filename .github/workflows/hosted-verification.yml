@@ -1,4 +1,4 @@
-name: Hosted isolated natural dimension-policy verification
+name: Hosted isolated native manual-spawn verification
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -17,9 +17,11 @@ env:
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
   KEEPER_PACKAGED_SHA256: 0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1
 jobs:
-  natural-dimension-boundary:
+  operator-manual-spawn:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      LIBGL_ALWAYS_SOFTWARE: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,22 +33,23 @@ jobs:
           merge-multiple: true
           run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/dimension-product
-      - name: Reuse completed compact and reconnect evidence
+          path: build/manual-spawn-product
+      - name: Reuse the complete original evidence without repeating passing cases
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15657852591'
+          artifact-ids: '15662729325'
           merge-multiple: true
-          run-id: '46975429196'
+          run-id: '46990888769'
           github-token: ${{ github.token }}
-          path: build/dimension-prior
-      - name: Validate exact candidate and all prior original bytes
+          path: build/manual-spawn-prior
+      - name: Validate original candidate and prior evidence
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/dimension_evidence_plan.py --prior build/dimension-prior --delivery build/dimension-product
-      - name: Select the unchanged existing archive
         run: |
-          keeper_jar="$(realpath build/dimension-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
+          python3 ci/manual_spawn_evidence_plan.py --prior build/manual-spawn-prior --delivery build/manual-spawn-product
+      - name: Select the existing archive without rebuilding it
+        run: |
+          keeper_jar="$(realpath build/manual-spawn-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
           printf 'KEEPER_PACKAGED_JAR=%s\n' "$keeper_jar" >> "$GITHUB_ENV"
       - name: Install the exact deployed Temurin runtime
         run: |
@@ -61,31 +64,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Seed only synthetic disposable policy without a preset
-        run: python3 ci/dimension_fixture.py
-      - name: One natural allow-deny boundary with native positive control
-        timeout-minutes: 16
+      - name: Compile only the isolated native-spawn fixture against exact approved pins
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME runGameTestServer dependencyEvidence -PkeeperTestPhase=dimension-boundary -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/dimension-run.log
-      - name: Preserve original headless results and diagnostics
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification -PkeeperAdventureContinuation=true -PkeeperManualSpawn=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/manual-spawn-compile.log
+      - name: One actual native operator spawn, neighbor count and den usability
+        timeout-minutes: 15
+        run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
+      - name: Preserve original focused diagnostics
         if: always()
         run: |
-          mkdir -p build/dimension-evidence
-          for keeper_file in build/dimension-run.log build/reports/packaged-runtime-target.json build/reports/dependencies.sha256 run-gametest/raidkeeper-gametest-results.json run-gametest/runtime-identity-*.json; do
-            if test -f "$keeper_file"; then cp "$keeper_file" build/dimension-evidence/; fi
+          mkdir -p build/adventure-evidence/diagnostics/build
+          for keeper_file in build/manual-spawn-compile.log build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json; do
+            if test -f "$keeper_file"; then cp "$keeper_file" build/adventure-evidence/diagnostics/build/; fi
           done
-          for keeper_folder in logs crash-reports; do
-            if test -d "run-gametest/$keeper_folder"; then cp -a "run-gametest/$keeper_folder" build/dimension-evidence/; fi
+          for keeper_side in server client; do
+            mkdir -p "build/adventure-evidence/diagnostics/$keeper_side"
+            for keeper_folder in logs crash-reports; do
+              if test -d "run-adventure-candidate-$keeper_side/$keeper_folder"; then cp -a "run-adventure-candidate-$keeper_side/$keeper_folder" "build/adventure-evidence/diagnostics/$keeper_side/"; fi
+            done
+            for keeper_identity in run-adventure-candidate-$keeper_side/runtime-identity-*.json; do
+              if test -f "$keeper_identity"; then cp "$keeper_identity" "build/adventure-evidence/diagnostics/$keeper_side/"; fi
+            done
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-dimension-policy-evidence
-          path: build/dimension-evidence/
+          name: Raid-Den-Keeper-Controls-operator-manual-spawn-evidence
+          path: build/adventure-evidence/
           if-no-files-found: error
   evidence-batch:
     if: always()
-    needs: natural-dimension-boundary
+    needs: operator-manual-spawn
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -99,32 +108,33 @@ jobs:
           merge-multiple: true
           run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/dimension-product
-      - name: Reuse completed compact and reconnect evidence
+          path: build/manual-spawn-product
+      - name: Reuse the complete original evidence without repeating passing cases
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15657852591'
+          artifact-ids: '15662729325'
           merge-multiple: true
-          run-id: '46975429196'
+          run-id: '46990888769'
           github-token: ${{ github.token }}
-          path: build/dimension-prior
-      - name: Validate exact candidate and all prior original bytes
+          path: build/manual-spawn-prior
+      - name: Validate original candidate and prior evidence
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/dimension_evidence_plan.py --prior build/dimension-prior --delivery build/dimension-product
-      - name: Download only the new headless boundary observations
+        run: |
+          python3 ci/manual_spawn_evidence_plan.py --prior build/manual-spawn-prior --delivery build/manual-spawn-product
+      - name: Download only the new manual-spawn observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-dimension-policy-evidence
-          path: build/dimension-evidence
-      - name: Consolidate new results and unchanged original evidence
+          name: Raid-Den-Keeper-Controls-operator-manual-spawn-evidence
+          path: build/adventure-evidence
+      - name: Consolidate original evidence with separate provenance
         env:
-          KEEPER_DIMENSION_JOB_CONCLUSION: ${{ needs.natural-dimension-boundary.result }}
+          KEEPER_MANUAL_SPAWN_JOB_CONCLUSION: ${{ needs.operator-manual-spawn.result }}
         run: >-
-          python3 ci/collect_dimension_evidence.py
-          --prior build/dimension-prior
-          --new build/dimension-evidence
+          python3 ci/collect_manual_spawn_evidence.py
+          --prior build/manual-spawn-prior
+          --new build/adventure-evidence
           --output build/test-evidence
       - uses: actions/upload-artifact@v4
         if: always()

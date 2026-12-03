@@ -19,7 +19,7 @@ import java.util.Map;
 public final class AdventureEvidence {
     public static final String PLAYER = "KeeperAdventure";
     public static final String ADDRESS = "127.0.0.1:25565";
-    public static final String PRODUCT_SHA = reconnectPath()
+    public static final String PRODUCT_SHA = reconnectPath() || manualSpawnPath()
             ? "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
             : "8abc674711bde9e23cfa30077f96070dddbf9dd840705400fd209f3fb0f76a4b";
     public static final String CARRY_SHA = "d4f9576b6593db9486a89d35c1d84c31ee89141d99dbae2aa470350ab53c4e09";
@@ -31,6 +31,7 @@ public final class AdventureEvidence {
     public static boolean exitPath() { return "active_battle_exit".equals(System.getProperty("raidkeeper.adventure.scenario")); }
     public static boolean defeatPath() { return "normal_defeat".equals(System.getProperty("raidkeeper.adventure.scenario")); }
     public static boolean reconnectPath() { return "raid_room_reconnect".equals(System.getProperty("raidkeeper.adventure.scenario")); }
+    public static boolean manualSpawnPath() { return "operator_manual_spawn".equals(System.getProperty("raidkeeper.adventure.scenario")); }
 
     public static void requireHosted() {
         require("candidate".equals(mode()) || "baseline".equals(mode()), "Unknown fixture mode");
@@ -38,7 +39,7 @@ public final class AdventureEvidence {
                 "Adventure fixtures are restricted to the authorized hosted workflow");
         require(ADDRESS.equals(System.getProperty("raidkeeper.adventure.address")), "Only the fixed disposable loopback endpoint is allowed");
         require(System.getProperty("raidkeeper.adventure.manual_source_run") == null || candidate() && continuation(), "Unknown manual-evidence continuation");
-        require(System.getProperty("raidkeeper.adventure.scenario") == null || candidate() && continuation() && (exitPath() || defeatPath() || reconnectPath()), "Unknown adventure failure-path scenario");
+        require(System.getProperty("raidkeeper.adventure.scenario") == null || candidate() && continuation() && (exitPath() || defeatPath() || reconnectPath() || manualSpawnPath()), "Unknown scoped native scenario");
     }
 
     public static Path directory() throws Exception {
@@ -89,6 +90,7 @@ public final class AdventureEvidence {
         if (exitPath()) value.addProperty("scenario", "active_battle_exit");
         if (defeatPath()) value.addProperty("scenario", "normal_defeat");
         if (reconnectPath()) value.addProperty("scenario", "raid_room_reconnect");
+        if (manualSpawnPath()) value.addProperty("scenario", "operator_manual_spawn");
         value.addProperty("scope", scope);
         return value;
     }

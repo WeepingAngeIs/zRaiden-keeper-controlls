@@ -1,0 +1,25 @@
+{
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "46990888769",
+  "commit": "017cef45d22ab292e6b24648830863f5ac684a14",
+  "artifact": {
+    "id": "15662729325",
+    "name": "Raid-Den-Keeper-Controls-test-evidence",
+    "bytes": 27984689,
+    "digest": "sha256:aba601afca8ad8181e8d3ecec0a55f5e2e8fa109e3ee18698adb7ea7515a4921"
+  },
+  "index_sha256": "4daa43ad364b3ecaffc92fd3d497d8608bade1b04ef197a03352780f2dcac744",
+  "checksums_sha256": "e01aec36e55af3ebb73fb4ab73d6c63cc8abc6fa43ebe4ef19c700d693085793",
+  "file_count": 461,
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
+    "bytes": 104857,
+    "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  },
+  "original_build": {
+    "run_id": "46940652663",
+    "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+    "artifact_id": "15639792205"
+  },
+  "scope": "Reuse exact beta.3 compact, reconnect and natural dimension-policy evidence. Run only one native OP2 /crd dens command at 8,200,8, count one den and unchanged neighbors in the bounded synthetic volume for at least 100 ticks, and enter that same den through the no-addon client to a matching active native battle. No full lifecycle, private preset, custom Carry On or optional-world parity claim."
+}
