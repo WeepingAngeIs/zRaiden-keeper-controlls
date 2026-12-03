@@ -1,0 +1,25 @@
+{
+  "repository": "WeepingAngeIs/zRaiden-keeper-controlls",
+  "run_id": "47032445529",
+  "commit": "8a93de32ab25fc2385372775c1b356f30c73476a",
+  "artifact": {
+    "id": "15684765485",
+    "name": "Raid-Den-Keeper-Controls-test-evidence",
+    "bytes": 29567867,
+    "digest": "sha256:93be3d40f32bb5633c29edc80718a988ed93b276dff4b0074d4fbbae99e07ead"
+  },
+  "index_sha256": "01aa6a0b83c9b53945bcdc3805319ccde8eaf8037eec358b9626ac1590875111",
+  "checksums_sha256": "00a7b2920545aa002db5c845afe437e183ff89b974a88ed3cefce448b2bf06e8",
+  "file_count": 513,
+  "jar": {
+    "filename": "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar",
+    "bytes": 104857,
+    "sha256": "0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1"
+  },
+  "original_build": {
+    "run_id": "46940652663",
+    "commit": "43397b5e61bb79fec4aad804d716f1c065d1527d",
+    "artifact_id": "15639792205"
+  },
+  "scope": "Reuse every prior original byte. Only one ordinary Survival mining removal of a fixture-seeded idle natural den, with ordinary breaking enabled in synthetic startup controls, followed by native Disconnect and same-profile ConnectScreen. Require zero den blocks/entities and unchanged 2022 neighbors before logout, for 100 offline ticks and for 100 post-reconnect ticks. No private preset, custom Carry On, new removal feature or repeated passing case."
+}

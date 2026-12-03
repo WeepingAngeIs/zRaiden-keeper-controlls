@@ -63,7 +63,7 @@ public final class AdventureClient {
             require(!result.has("passed") || flag(result,"passed"),"Independent server failed: "+result.get("error"));
             if(CAPTURE_FAILURE.get()!=null)throw new IllegalStateException("Original capture failed",CAPTURE_FAILURE.get());
             if(captureName!=null){captureTick(mc);return;}
-            if(phase>=2)require(!mc.hasSingleplayerServer() && ((AdventureEvidence.reconnectPath() && phase==3 && AdventureReconnectFlow.disconnectWindow()) || mc.player!=null && mc.level!=null && mc.getConnection()!=null),"Lost actual dedicated connection at "+phase+"/"+manualPhase+" screen="+screen(mc));
+            if(phase>=2)require(!mc.hasSingleplayerServer() && ((AdventureEvidence.reconnectPath() && phase==3 && AdventureReconnectFlow.disconnectWindow()) || (AdventureEvidence.removalReconnectPath() && phase==3 && AdventureRemovalFlow.disconnectWindow()) || mc.player!=null && mc.level!=null && mc.getConnection()!=null),"Lost actual dedicated connection at "+phase+"/"+manualPhase+" screen="+screen(mc));
             JsonObject state=AdventureEvidence.read("server-state.json");
             if(state.has("tick"))observedServerTick=state.get("tick").getAsLong();
             if(!result.has("passed") && observedServerTick<nextCommandTick){bounded();return;}
@@ -84,6 +84,10 @@ public final class AdventureClient {
                 }
                 case 2 -> {
                     if(!flag(state,"prepared")){bounded();return;}
+                    if(AdventureEvidence.removalReconnectPath()) {
+                        if(flag(object(object(state,"raid"),"removal"),"seed_ready") && !flag(object(state,"player"),"operator"))advance(3);
+                        return;
+                    }
                     if(AdventureEvidence.occupiedUpdatePath()) {
                         if(AdventureOccupiedUpdateFlow.setup(mc,state))advance(3);
                         return;
@@ -101,7 +105,7 @@ public final class AdventureClient {
                         if(AdventureEvidence.candidate())advance(3);else {fixture("finish");advance(4);}
                     }
                 }
-                case 3 -> { if(AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdateFlow.tick(mc,object(state,"raid")) : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawnFlow.tick(mc,object(state,"raid")) : AdventureEvidence.reconnectPath() ? AdventureReconnectFlow.tick(mc,object(state,"raid")) : AdventureEvidence.defeatPath() ? AdventureDefeatFlow.tick(mc,object(state,"raid")) : AdventureEvidence.exitPath() ? AdventureExitFlow.tick(mc,object(state,"raid")) : AdventureFlow.tick(mc,object(state,"raid"))){fixture("finish");advance(4);} }
+                case 3 -> { if(AdventureEvidence.removalReconnectPath() ? AdventureRemovalFlow.tick(mc,object(state,"raid")) : AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdateFlow.tick(mc,object(state,"raid")) : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawnFlow.tick(mc,object(state,"raid")) : AdventureEvidence.reconnectPath() ? AdventureReconnectFlow.tick(mc,object(state,"raid")) : AdventureEvidence.defeatPath() ? AdventureDefeatFlow.tick(mc,object(state,"raid")) : AdventureEvidence.exitPath() ? AdventureExitFlow.tick(mc,object(state,"raid")) : AdventureFlow.tick(mc,object(state,"raid"))){fixture("finish");advance(4);} }
                 case 4 -> {
                     if(!result.has("passed")){bounded();return;}
                     require(flag(result,"passed"),"Server completion failed");pass("independent_server_completion","The native server independently certified this mode before both game processes exited normally.");

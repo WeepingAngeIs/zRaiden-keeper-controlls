@@ -1,4 +1,4 @@
-name: Hosted isolated occupied-den update verification
+name: Hosted isolated den removal reconnect verification
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -17,7 +17,7 @@ env:
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
   KEEPER_PACKAGED_SHA256: 0a2ec9f7a4bf14d3b3d1490f2bdfe3850a13097bfa99e53d11ed5f35745813c1
 jobs:
-  occupied-den-update:
+  den-removal-reconnect:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -33,23 +33,23 @@ jobs:
           merge-multiple: true
           run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/occupied-update-product
+          path: build/removal-reconnect-product
       - name: Reuse the complete original evidence without repeating passing cases
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15670029591'
+          artifact-ids: '15684765485'
           merge-multiple: true
-          run-id: '47002146473'
+          run-id: '47032445529'
           github-token: ${{ github.token }}
-          path: build/occupied-update-prior
+          path: build/removal-reconnect-prior
       - name: Validate original candidate and prior evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/occupied_update_evidence_plan.py --prior build/occupied-update-prior --delivery build/occupied-update-product
+          python3 ci/removal_reconnect_evidence_plan.py --prior build/removal-reconnect-prior --delivery build/removal-reconnect-product
       - name: Select the existing archive without rebuilding it
         run: |
-          keeper_jar="$(realpath build/occupied-update-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
+          keeper_jar="$(realpath build/removal-reconnect-product/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.3.jar)"
           printf 'KEEPER_PACKAGED_JAR=%s\n' "$keeper_jar" >> "$GITHUB_ENV"
       - name: Install the exact deployed Temurin runtime
         run: |
@@ -64,17 +64,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Compile only the isolated occupied-update fixture against exact approved pins
+      - name: Compile only the isolated removal-reconnect fixture against exact approved pins
         run: |
-          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification -PkeeperAdventureContinuation=true -PkeeperOccupiedUpdate=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/occupied-update-compile.log
-      - name: One actual native occupied-den update and continued usability
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareAdventureVerification -PkeeperAdventureContinuation=true -PkeeperRemovalReconnect=true -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256" 2>&1 | tee build/removal-reconnect-compile.log
+      - name: One ordinary native mining removal and clean reconnect
         timeout-minutes: 15
         run: python3 ci/adventure_fixture.py --launches build/reports/adventure-candidate-launches.json --evidence build/adventure-evidence/candidate
       - name: Preserve original focused diagnostics
         if: always()
         run: |
           mkdir -p build/adventure-evidence/diagnostics/build
-          for keeper_file in build/occupied-update-compile.log build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json; do
+          for keeper_file in build/removal-reconnect-compile.log build/reports/adventure-candidate-launches.json build/reports/packaged-runtime-target.json; do
             if test -f "$keeper_file"; then cp "$keeper_file" build/adventure-evidence/diagnostics/build/; fi
           done
           for keeper_side in server client; do
@@ -89,12 +89,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Raid-Den-Keeper-Controls-occupied-den-update-evidence
+          name: Raid-Den-Keeper-Controls-den-removal-reconnect-evidence
           path: build/adventure-evidence/
           if-no-files-found: error
   evidence-batch:
     if: always()
-    needs: occupied-den-update
+    needs: den-removal-reconnect
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -108,32 +108,32 @@ jobs:
           merge-multiple: true
           run-id: '46940652663'
           github-token: ${{ github.token }}
-          path: build/occupied-update-product
+          path: build/removal-reconnect-product
       - name: Reuse the complete original evidence without repeating passing cases
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: '15670029591'
+          artifact-ids: '15684765485'
           merge-multiple: true
-          run-id: '47002146473'
+          run-id: '47032445529'
           github-token: ${{ github.token }}
-          path: build/occupied-update-prior
+          path: build/removal-reconnect-prior
       - name: Validate original candidate and prior evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ci/occupied_update_evidence_plan.py --prior build/occupied-update-prior --delivery build/occupied-update-product
-      - name: Download only the new occupied-update observations
+          python3 ci/removal_reconnect_evidence_plan.py --prior build/removal-reconnect-prior --delivery build/removal-reconnect-product
+      - name: Download only the new removal-reconnect observations
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: Raid-Den-Keeper-Controls-occupied-den-update-evidence
+          name: Raid-Den-Keeper-Controls-den-removal-reconnect-evidence
           path: build/adventure-evidence
       - name: Consolidate original evidence with separate provenance
         env:
-          KEEPER_OCCUPIED_UPDATE_JOB_CONCLUSION: ${{ needs.occupied-den-update.result }}
+          KEEPER_REMOVAL_RECONNECT_JOB_CONCLUSION: ${{ needs.den-removal-reconnect.result }}
         run: >-
-          python3 ci/collect_occupied_update_evidence.py
-          --prior build/occupied-update-prior
+          python3 ci/collect_removal_reconnect_evidence.py
+          --prior build/removal-reconnect-prior
           --new build/adventure-evidence
           --output build/test-evidence
       - uses: actions/upload-artifact@v4

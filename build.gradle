@@ -196,6 +196,7 @@ neoForge {
             if (providers.gradleProperty('keeperAdventureReconnect').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'raid_room_reconnect'
             if (providers.gradleProperty('keeperManualSpawn').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'operator_manual_spawn'
             if (providers.gradleProperty('keeperOccupiedUpdate').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'operator_occupied_update'
+            if (providers.gradleProperty('keeperRemovalReconnect').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'manual_removal_reconnect'
             systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
             programArgument '--nogui'
@@ -232,6 +233,7 @@ neoForge {
             if (providers.gradleProperty('keeperAdventureReconnect').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'raid_room_reconnect'
             if (providers.gradleProperty('keeperManualSpawn').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'operator_manual_spawn'
             if (providers.gradleProperty('keeperOccupiedUpdate').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'operator_occupied_update'
+            if (providers.gradleProperty('keeperRemovalReconnect').isPresent()) systemProperty 'raidkeeper.adventure.scenario', 'manual_removal_reconnect'
             systemProperty 'raidkeeper.adventure.address', '127.0.0.1:25565'
             systemProperty 'raidkeeper.adventure.evidence', file('build/adventure-evidence/candidate').absolutePath
             programArguments.addAll('--username', 'KeeperAdventure', '--width', '960', '--height', '600')
@@ -490,7 +492,7 @@ tasks.register('prepareAdventureVerification') {
             target.parentFile.mkdirs()
             target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
                 schema_version: 1, mode: mode,
-                scenario: providers.gradleProperty('keeperOccupiedUpdate').isPresent() ? 'operator_occupied_update' : providers.gradleProperty('keeperManualSpawn').isPresent() ? 'operator_manual_spawn' : providers.gradleProperty('keeperAdventureReconnect').isPresent() ? 'raid_room_reconnect' : providers.gradleProperty('keeperAdventureDefeat').isPresent() ? 'normal_defeat' : providers.gradleProperty('keeperAdventureExit').isPresent() ? 'active_battle_exit' : null,
+                scenario: providers.gradleProperty('keeperRemovalReconnect').isPresent() ? 'manual_removal_reconnect' : providers.gradleProperty('keeperOccupiedUpdate').isPresent() ? 'operator_occupied_update' : providers.gradleProperty('keeperManualSpawn').isPresent() ? 'operator_manual_spawn' : providers.gradleProperty('keeperAdventureReconnect').isPresent() ? 'raid_room_reconnect' : providers.gradleProperty('keeperAdventureDefeat').isPresent() ? 'normal_defeat' : providers.gradleProperty('keeperAdventureExit').isPresent() ? 'active_battle_exit' : null,
                 manual_evidence_source_run: providers.gradleProperty('keeperAdventureContinuation').isPresent() ? '46850491235' : null,
                 server_script: file("build/moddev/run${prefix}Server.sh").canonicalPath,
                 client_script: file("build/moddev/run${prefix}Client.sh").canonicalPath,

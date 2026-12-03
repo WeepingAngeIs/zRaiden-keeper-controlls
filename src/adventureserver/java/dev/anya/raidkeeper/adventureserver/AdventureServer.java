@@ -65,7 +65,7 @@ public final class AdventureServer {
                 require(AdventureServer.class.getClassLoader().getResource("dev/anya/raidkeeper/RaidKeeper.class") == null, "Product class leaked into baseline");
                 identity.addProperty("keeper_absent", true);
             }
-            require(!CobblemonRaidDens.CONFIG.enable_spawning && !CobblemonRaidDens.CONFIG.can_break
+            require(!CobblemonRaidDens.CONFIG.enable_spawning && CobblemonRaidDens.CONFIG.can_break == AdventureEvidence.removalReconnectPath()
                     && CobblemonRaidDens.CONFIG.reset_time == 3 && "GAME_TIME".equals(CobblemonRaidDens.CONFIG.reset_mode.name()), "Wrong explicit disposable controls");
             pass("exact_runtime", "Exact upstream archives and deployed Java; Keeper physically absent on baseline server or exact hash-pinned packaged candidate on candidate server.");
             publish();
@@ -114,6 +114,7 @@ public final class AdventureServer {
         player.teleportTo(level, 8.5, 200, 11.5, Set.of(), 180F, 20F);
         prepared = true;
         if (AdventureEvidence.occupiedUpdatePath()) AdventureOccupiedUpdate.seed(player);
+        if (AdventureEvidence.removalReconnectPath()) AdventureRemoval.seed(player);
         pass("real_no_addon_connection", "Actual dedicated Survival connection; no Keeper payload channels, no FakePlayer or integrated server.");
     }
     private static void exhaust(boolean timer) {
@@ -185,13 +186,17 @@ public final class AdventureServer {
     }
     private static ServerPlayer player() {
         ServerPlayer player = server == null ? null : server.getPlayerList().getPlayerByName(AdventureEvidence.PLAYER);
-        return AdventureEvidence.reconnectPath() && player != null && !player.connection.getConnection().isConnected() ? null : player;
+        return (AdventureEvidence.reconnectPath() || AdventureEvidence.removalReconnectPath()) && player != null && !player.connection.getConnection().isConnected() ? null : player;
     }
     @SubscribeEvent(priority = EventPriority.HIGHEST) public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (AdventureEvidence.removalReconnectPath() && !finished && !failed && event.getEntity() instanceof ServerPlayer player)
+            try { AdventureRemoval.logout(player); } catch (Throwable failure) { fail(failure); }
         if (AdventureEvidence.reconnectPath() && !finished && !failed && event.getEntity() instanceof ServerPlayer player)
             try { AdventureReconnect.logout(player); } catch (Throwable failure) { fail(failure); }
     }
     @SubscribeEvent(priority = EventPriority.LOWEST) public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (AdventureEvidence.removalReconnectPath() && !finished && !failed && event.getEntity() instanceof ServerPlayer player)
+            try { AdventureRemoval.login(player); } catch (Throwable failure) { fail(failure); }
         if (AdventureEvidence.reconnectPath() && !finished && !failed && event.getEntity() instanceof ServerPlayer player)
             try { AdventureReconnect.login(player); } catch (Throwable failure) { fail(failure); }
     }
@@ -205,11 +210,16 @@ public final class AdventureServer {
         result.add("raid", observeRaid(player));
         return result;
     }
-    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdate.observe(player) : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.observe(player) : AdventureEvidence.reconnectPath() ? AdventureReconnect.observe(player) : AdventureEvidence.defeatPath() ? AdventureDefeat.observe(player) : AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true) public static void broken(net.neoforged.neoforge.event.level.BlockEvent.BreakEvent event) {
+        if (AdventureEvidence.removalReconnectPath() && !finished && !failed)
+            try { AdventureRemoval.breakAttempt(event); } catch (Throwable failure) { fail(failure); }
+    }
+    private static JsonObject observeRaid(ServerPlayer player) { return AdventureEvidence.removalReconnectPath() ? AdventureRemoval.observe(player) : AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdate.observe(player) : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.observe(player) : AdventureEvidence.reconnectPath() ? AdventureReconnect.observe(player) : AdventureEvidence.defeatPath() ? AdventureDefeat.observe(player) : AdventureEvidence.exitPath() ? AdventureExit.observe(player) : AdventureRaid.observe(player); }
     private static void publish() throws Exception { AdventureEvidence.write("server-state.json", state()); }
     private static void finish(ServerPlayer player) throws Exception {
         require((AdventureEvidence.continuation() ? MARKS.isEmpty() : MARKS.keySet().equals(MANUAL)) && !player.hasPermissions(2), "Unexpected manual execution or ordinary permissions incomplete");
-        if (AdventureEvidence.candidate()) require(AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdate.completed() : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.completed() : AdventureEvidence.reconnectPath() ? AdventureReconnect.completed() : AdventureEvidence.defeatPath() ? AdventureDefeat.completed() : AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Scoped native scenario is incomplete");
+        if (AdventureEvidence.candidate()) require(AdventureEvidence.removalReconnectPath() ? AdventureRemoval.completed() : AdventureEvidence.occupiedUpdatePath() ? AdventureOccupiedUpdate.completed() : AdventureEvidence.manualSpawnPath() ? AdventureManualSpawn.completed() : AdventureEvidence.reconnectPath() ? AdventureReconnect.completed() : AdventureEvidence.defeatPath() ? AdventureDefeat.completed() : AdventureEvidence.exitPath() ? AdventureExit.completed() : AdventureRaid.completed(), "Scoped native scenario is incomplete");
+        if (AdventureEvidence.removalReconnectPath()) pass("manual_den_removal_reconnect", "One ordinary Survival mining input removed the idle breakable den; zero den blocks/entities and unchanged 2022 neighbors before logout, while offline and after the same profile reconnected. Native removal only, no repair or replacement; 100 stable ticks in each phase.");
         if (AdventureEvidence.occupiedUpdatePath()) {
             pass("one_native_occupied_update", "One OP2 native existing-den branch changes the seeded Magikarp/CONFIG den to Aerodactyl/NONE, with native derived tier/type/adventure changes, the same block entity and UUID, one den and unchanged 2022 neighboring block/entity snapshots for at least 100 ticks.");
             pass("updated_den_native_usability", "The updated same-UUID den hosts one ordinary no-addon player and a genuine native first-room battle. No completed lifecycle suite is repeated.");
