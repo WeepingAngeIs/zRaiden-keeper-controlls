@@ -149,8 +149,8 @@ public final class PackagedRuntimeProbe {
             versions.put("minecraft", "1.21.1");
             versions.put("neoforge", "21.1.249");
             versions.put("cobblemon", "1.8.4+1.21.1");
-            versions.put("cobblemonraiddens", "0.14.2+1.21.1");
-            versions.put("asymmetricbattles", "1.4.2+1.21.1");
+            versions.put("cobblemonraiddens", "0.14.5+1.21.1");
+            versions.put("asymmetricbattles", "1.5.5+1.21.1");
             versions.put("mega_showdown", "1.3.3+1.8.4+1.21.1-release");
             versions.put("raidkeeper", target.get("version").getAsString());
             JsonObject expectedVersions = new JsonObject();
@@ -163,8 +163,8 @@ public final class PackagedRuntimeProbe {
             require(SharedConstants.getCurrentVersion().getName().equals("1.21.1"),
                     "Actual Minecraft runtime is not 1.21.1", failures);
             verifyPinnedHash(loaded, "cobblemon", "89306baca7b4332fc4dcc448507b45ca0133254c70f77990a63c500ed9a7b863", failures);
-            verifyPinnedHash(loaded, "cobblemonraiddens", "d3926cfcd26af4a35fd1382fe0bb48de915dba87a84741c9ebe2e593a730616b", failures);
-            verifyPinnedHash(loaded, "asymmetricbattles", "5d56bc196f041250811e6e27b83a37074fe72ccbba3d2ef639775b4b6ad9e8ab", failures);
+            verifyPinnedHash(loaded, "cobblemonraiddens", "727ef6f46f9fa468f5c817c67163826516c92b84f2eb4ebd3128a928b82d2992", failures);
+            verifyPinnedHash(loaded, "asymmetricbattles", "9a369734efb8cb1326ea9ca3ddfbca7a5134cc1415ac341a86f9fe07be3d42c7", failures);
             verifyPinnedHash(loaded, "mega_showdown", "58f00a27068bcdfdb2c7866b54ef818e7f7812911346b6e9b59b0ff0bb1956ac", failures);
             if (loaded.has("openpartiesandclaims")) {
                 verifyPinnedHash(loaded, "openpartiesandclaims", "77eadbbb7cbd7298d9a99070ebde552b765dd91bdad5054c9f845a17d2931765", failures);

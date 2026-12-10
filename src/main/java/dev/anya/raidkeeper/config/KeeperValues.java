@@ -91,21 +91,14 @@ public record KeeperValues(
         return id;
     }
 
-    /** Native 0.14.2 constructor weights and empty-cache-map fallback. */
+    /** Raid Dens 0.14.5 constructor and native selector defaults. */
     public static List<Double> defaultsWeights() {
         return DEFAULT_WEIGHTS;
     }
 
-    /**
-     * Mirrors the native 0.14.2 cache's in-memory fallback without adding an explicit setting.
-     * Pass effective native values for display; raw file omissions still inherit constructor defaults.
-     */
+    /** A missing dimension uses the selector's constant defaults even with a custom Overworld. */
     public List<Double> effectiveTierWeights(String dimension) {
-        List<Double> explicit = tierWeights.get(dimension);
-        if (explicit != null) return explicit;
-        List<Double> overworld = tierWeights.get("minecraft:overworld");
-        if (overworld != null) return overworld;
-        return tierWeights.isEmpty() ? DEFAULT_WEIGHTS : tierWeights.values().iterator().next();
+        return tierWeights.getOrDefault(dimension, DEFAULT_WEIGHTS);
     }
 
     /** Native Jankson loading keeps constructor map defaults and inserts stored overrides. */

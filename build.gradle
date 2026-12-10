@@ -341,13 +341,13 @@ neoForge {
 }
 
 dependencies {
-    // Exact live target supplied by Anya; the preserved pack references are not installed here.
+    // Isolated 0.14.5 target; the preserved pack references are not installed here.
     implementation 'curse.maven:cobblemon-687131:9341850'
-    implementation 'curse.maven:cobblemonraiddens-1349231:9523022'
+    implementation 'curse.maven:cobblemonraiddens-1349231:10110130'
     implementation 'curse.maven:cloth-config-348521:5729127'
     implementation 'curse.maven:geckolib-388172:8893490'
     runtimeOnly 'curse.maven:kotlin-for-forge-351264:8335665'
-    runtimeOnly 'curse.maven:asymmetric-battles-api-1717490:9524450'
+    implementation 'curse.maven:asymmetric-battles-api-1717490:10107731'
     runtimeOnly 'curse.maven:cobblemon-mega-showdown-1189523:9343427'
     runtimeOnly 'curse.maven:architectury-419699:8492726'
     runtimeOnly 'curse.maven:accessories-938917:7583320'
@@ -525,7 +525,7 @@ tasks.register('prepareUiVerification') {
         File target = file('build/reports/ui-launches.json')
         target.parentFile.mkdirs()
         target.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
-            schema_version: 1, scenario: providers.gradleProperty('keeperUiCompactVisual').getOrElse('false') == 'true' ? 'compact_scroll_unhovered' : 'world_visible_settings',
+            schema_version: 1, scenario: System.getenv('KEEPER_PROVIDER_PORT') == '0.14.5' ? 'provider_0145' : providers.gradleProperty('keeperUiCompactVisual').getOrElse('false') == 'true' ? 'compact_scroll_unhovered' : 'world_visible_settings',
             server_script: serverScript.absolutePath, client_script: clientScript.absolutePath,
             server_directory: file('run-ui-server').canonicalPath, client_directory: file('run-ui-client').canonicalPath,
             evidence_directory: file('build/ui-evidence').canonicalPath,

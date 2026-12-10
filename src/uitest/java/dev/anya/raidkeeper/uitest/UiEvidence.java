@@ -66,14 +66,16 @@ public final class UiEvidence {
         JsonObject identity = PackagedRuntimeProbe.capture(phase, productionClasses);
         JsonObject product = identity.getAsJsonObject("packaged_jar");
         require(PRODUCT_SHA.equals(product.get("sha256").getAsString())
-                        && "0.1.0-beta.3".equals(identity.getAsJsonObject("loaded_mods").getAsJsonObject("raidkeeper").get("version").getAsString()),
-                "UI verification must load the exact hosted beta.3 archive");
+                        && "0.1.0-beta.4".equals(identity.getAsJsonObject("loaded_mods").getAsJsonObject("raidkeeper").get("version").getAsString()),
+                "UI verification must load the exact hosted beta.4 archive");
         JsonObject carry = identity.getAsJsonObject("loaded_mods").getAsJsonObject("carryon");
         require(carry != null && "2.2.6".equals(carry.get("version").getAsString())
                         && CARRY_SHA.equals(carry.get("sha256").getAsString()),
                 "Connected verification requires the exact verified official Carry On 2.2.6 fixture");
         return identity;
     }
+
+    public static boolean providerPort() { return "0.14.5".equals(System.getenv("KEEPER_PROVIDER_PORT")); }
 
     public static boolean compactVisual() { return Boolean.getBoolean("raidkeeper.uitest.compact_visual"); }
 
@@ -85,7 +87,7 @@ public final class UiEvidence {
         result.addProperty("commit", System.getenv("GITHUB_SHA"));
         result.addProperty("run_url", "https://github.com/" + System.getenv("GITHUB_REPOSITORY")
                 + "/actions/runs/" + System.getenv("GITHUB_RUN_ID"));
-        result.addProperty("scenario", compactVisual() ? "compact_scroll_unhovered" : "world_visible_settings");
+        result.addProperty("scenario", providerPort() ? "provider_0145" : compactVisual() ? "compact_scroll_unhovered" : "world_visible_settings");
         result.addProperty("product_sha256", PRODUCT_SHA);
         result.addProperty("scope", scope);
         return result;

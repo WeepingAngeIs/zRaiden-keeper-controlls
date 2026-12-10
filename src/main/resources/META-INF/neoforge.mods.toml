@@ -30,7 +30,7 @@ side="BOTH"
 [[dependencies.raidkeeper]]
 modId="cobblemonraiddens"
 type="required"
-versionRange="[0.14.2+1.21.1]"
+versionRange="[0.14.5+1.21.1]"
 ordering="AFTER"
 side="BOTH"
 [[dependencies.raidkeeper]]

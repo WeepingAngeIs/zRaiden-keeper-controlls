@@ -1,4 +1,4 @@
-name: Keeper provider comparison
+name: Keeper beta.4 with Raid Dens 0.14.5
 on:
   push:
     branches: ['work/raid-den-keeper-controls']
@@ -13,14 +13,63 @@ concurrency:
 env:
   KEEPER_JDK_URL: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   KEEPER_JDK_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+  KEEPER_PROVIDER_PORT: '0.14.5'
 jobs:
-  binary-audit:
+  packaged-provider-check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 30
+    env:
+      LIBGL_ALWAYS_SOFTWARE: 'true'
     steps:
       - uses: actions/checkout@v4
-      - name: Read published NeoForge binary signatures without running the mods
+        with:
+          persist-credentials: false
+      - name: Use the pinned Temurin runtime
         run: |
-          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
-          javap -version
-          python3 ci/audit_0145.py
+          keeper_jdk_archive="$RUNNER_TEMP/keeper-temurin.tar.gz"
+          keeper_jdk_home="$RUNNER_TEMP/keeper-temurin"
+          curl --fail --location --retry 3 --output "$keeper_jdk_archive" "$KEEPER_JDK_URL"
+          printf '%s  %s\n' "$KEEPER_JDK_SHA256" "$keeper_jdk_archive" | sha256sum --check --strict
+          mkdir -p "$keeper_jdk_home"
+          tar -xzf "$keeper_jdk_archive" -C "$keeper_jdk_home" --strip-components=1
+          printf 'JAVA_HOME=%s\n' "$keeper_jdk_home" >> "$GITHUB_ENV"
+          printf '%s/bin\n' "$keeper_jdk_home" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Compile against published providers and test the new candidate
+        run: |
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME test jar dependencyEvidence
+          keeper_jar="$(realpath build/libs/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.4.jar)"
+          sha256sum "$keeper_jar"
+          printf 'KEEPER_PACKAGED_JAR=%s\n' "$keeper_jar" >> "$GITHUB_ENV"
+          printf 'KEEPER_PACKAGED_SHA256=%s\n' "$(sha256sum "$keeper_jar" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Check pins and prepare launch scripts with the packaged JAR
+        run: |
+          python3 ci/provider_0145.py archive
+          ./gradlew --no-daemon -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.java.installations.auto-download=false -Dorg.gradle.java.installations.fromEnv=JAVA_HOME prepareUiVerification -PkeeperPackagedJar="$KEEPER_PACKAGED_JAR" -PkeeperExpectedSha256="$KEEPER_PACKAGED_SHA256"
+      - name: Start dedicated server and rendered client for native den management
+        timeout-minutes: 18
+        run: python3 ci/ui_fixture.py --launches build/reports/ui-launches.json --evidence build/ui-evidence
+      - name: Match production JAR, runtime identities and original captures
+        run: python3 ci/provider_0145.py results
+      - name: Retain original evidence and synthetic observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Keeper-beta.4-0145-evidence
+          path: |
+            build/ui-evidence/*.json
+            build/ui-evidence/screenshots/*.png
+            build/reports/provider-0145.json
+            build/reports/dependencies.sha256
+            build/test-results/test/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Return the verified packaged archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Keeper-beta.4-0145-candidate
+          path: build/libs/Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.4.jar
+          if-no-files-found: error
+          retention-days: 30

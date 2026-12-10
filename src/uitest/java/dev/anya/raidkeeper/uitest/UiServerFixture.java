@@ -35,7 +35,7 @@ public final class UiServerFixture {
         try {
             UiEvidence.requireHosted(); server=event.getServer(); require(server instanceof DedicatedServer,"Dedicated server required");
             identity=UiEvidence.identity("ui-server");
-            pass("exact_packaged_runtime","Exact hosted beta.3 archive, deployed JVM and approved dependency hashes on a native dedicated server."); publish();
+            pass("exact_packaged_runtime","Exact hosted beta.4 archive, deployed JVM and approved dependency hashes on a native dedicated server."); publish();
         } catch(Throwable t) { fail(t); }
     }
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
@@ -69,8 +69,12 @@ public final class UiServerFixture {
         level.setDayTime(6000);level.setWeatherParameters(100000,0,false,false);
         server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false,server);
         server.getGameRules().getRule(GameRules.RULE_WEATHER_CYCLE).set(false,server);
+        if (UiEvidence.providerPort()) {
+            Provider0145.before(level);
+            pass("native_provider_policy","The native spawner rejected an eligible point with spawning off at rate 1. Native tier selection and per-dimension defaults matched the disposable policy. RaidRegion loaded with required mixins.");
+        }
         p.teleportTo(level,0.5,200,12.5,Set.of(),180F,0F);prepared=true;
-        pass("real_connected_landmark_fixture","Real OP2 client in a fresh owned static landmark scene; native blocks only, no config mutation or raid case.");publish();
+        pass("real_connected_landmark_fixture","Real OP2 client in a fresh owned static landmark scene; native blocks only, no setup command edits the running configuration.");publish();
     }
     private static JsonObject controls() throws Exception {
         JsonObject c=new JsonObject();c.addProperty("revision",KeeperService.revision());c.add("stored",KeeperService.storedValues().toJson());
@@ -84,9 +88,13 @@ public final class UiServerFixture {
     }
     private static JsonObject snapshot(ServerPlayer p) throws Exception {JsonObject j=new JsonObject();j.addProperty("tick",server.getTickCount());j.add("player",player(p));j.add("controls",controls());return j;}
     private static void mark(ServerPlayer p,String name) throws Exception {
-        real(p);require(prepared&&!MARKS.has(name)&&name.matches("(normal|compact)_(initial|saved|reload|closed)|compact_denied"),"Unexpected or duplicate observation marker");
+        real(p);require(prepared&&!MARKS.has(name)&&(name.matches("(normal|compact)_(initial|saved|reload|closed)|compact_denied") || (UiEvidence.providerPort() && name.equals("native_den"))),"Unexpected or duplicate observation marker");
         var current=snapshot(p);MARKS.add(name,current);String mode=name.startsWith("normal")?"normal":"compact";
-        if(name.endsWith("_saved")) {
+        if (name.equals("native_den")) {
+            require(p.hasPermissions(2) && MARKS.getAsJsonObject("normal_closed").get("controls").equals(current.get("controls")), "Unexpected native command scope or settings change");
+            current.add("den", Provider0145.observe(server.overworld()));
+            pass("native_dens_command","One active protected Magikarp den at the requested location with no adjacent change after Keeper Save and Reload.");
+        } else if(name.endsWith("_saved")) {
             var initial=MARKS.getAsJsonObject(mode+"_initial").getAsJsonObject("controls");
             var expected=initial.getAsJsonObject("stored").deepCopy();expected.getAsJsonObject("spawnRates").addProperty("minecraft:the_end",mode.equals("normal")?37:41);
             require(p.hasPermissions(2)&&expected.equals(current.getAsJsonObject("controls").getAsJsonObject("stored")),"UI save altered unexpected native controls");
@@ -112,12 +120,23 @@ public final class UiServerFixture {
             pass("visual_config_unchanged","Compact scrolling-only observation preserved every stored/effective control, revision and config file byte; no Save, Reload, de-op or raid.");
             finished=true;publish();var result=report(true);result.add("final_state",UiEvidence.read("server-state.json"));UiEvidence.write("server-results.json",result);return;
         }
+        if (UiEvidence.providerPort()) {
+            require(MARKS.size()==5 && MARKS.has("native_den") && MARKS.has("normal_reload")
+                    && allowedRequests>=2 && deniedRequests==0, "Provider sequence incomplete");
+            require(Provider0145.observe(server.overworld()).equals(MARKS.getAsJsonObject("native_den").get("den")),
+                    "Native den state changed before client capture completed");
+            finished=true; publish();
+            var result=report(true);
+            result.add("final_state",UiEvidence.read("server-state.json"));
+            UiEvidence.write("server-results.json",result);
+            return;
+        }
         require(MARKS.size()==9&&allowedRequests>=4&&deniedRequests>=1,"New UI observation sequence incomplete");
         for(String mode:new String[]{"normal","compact"})for(String name:new String[]{"initial","saved","reload","closed"})require(MARKS.has(mode+"_"+name),"Missing UI marker");
         require(MARKS.has("compact_denied"),"Missing ordinary-player compact feedback");finished=true;publish();var result=report(true);result.add("final_state",UiEvidence.read("server-state.json"));UiEvidence.write("server-results.json",result);
     }
     private static void pass(String name,String scope){JsonObject j=new JsonObject();j.addProperty("check",name);j.addProperty("status","passed");j.addProperty("scope",scope);CHECKS.add(j);}
-    private static JsonObject report(boolean passed){var j=UiEvidence.provenance("Only the world-visible settings fixture; previous gameplay scenarios are preserved, not rerun.");j.addProperty("passed",passed);j.add("runtime_identity",identity);j.add("checks",CHECKS.deepCopy());j.add("marks",MARKS.deepCopy());j.addProperty("allowed_permission_checks",allowedRequests);j.addProperty("denied_permission_checks",deniedRequests);return j;}
+    private static JsonObject report(boolean passed){var j=UiEvidence.provenance(UiEvidence.providerPort()?"0.14.5 provider and native den management checks.":"Only the world-visible settings fixture; previous gameplay scenarios are preserved, not rerun.");j.addProperty("passed",passed);j.add("runtime_identity",identity);j.add("checks",CHECKS.deepCopy());j.add("marks",MARKS.deepCopy());j.addProperty("allowed_permission_checks",allowedRequests);j.addProperty("denied_permission_checks",deniedRequests);return j;}
     private static void fail(Throwable t){failed=true;t.printStackTrace();try{var j=report(false);j.addProperty("error",t.toString());UiEvidence.write("server-results.json",j);}catch(Throwable write){write.printStackTrace();}}
     private static void require(boolean c,String m){UiEvidence.require(c,m);}
     @FunctionalInterface private interface Action{void run()throws Exception;}

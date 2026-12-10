@@ -4,6 +4,7 @@ import com.necro.raid.dens.common.blocks.block.RaidCrystalBlock;
 import com.necro.raid.dens.common.blocks.block.RaidHomeBlock;
 import com.necro.raid.dens.common.blocks.entity.RaidCrystalBlockEntity;
 import com.necro.raid.dens.common.util.RaidUtils;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
@@ -15,15 +16,16 @@ import net.neoforged.neoforge.event.level.PistonEvent;
 
 /** Only adds den protection. It never grants permission or clears another mod's denial. */
 public final class KeeperProtection {
-    private static final ThreadLocal<Level> NATIVE_PLACEMENT = new ThreadLocal<>();
+    private record ArenaWrite(Level level, BlockPos pos) {}
+    private static final ThreadLocal<ArenaWrite> NATIVE_PLACEMENT = new ThreadLocal<>();
     private KeeperProtection() {}
 
     /** Only the audited upstream arena placement method enters this exception-safe scope. */
-    public static void nativeArenaPlacement(Level level, Runnable action) {
-        if (!RaidUtils.isRaidDimension(level)) { action.run(); return; }
-        Level previous = NATIVE_PLACEMENT.get();
-        NATIVE_PLACEMENT.set(level);
-        try { action.run(); }
+    public static boolean nativeArenaPlacement(Level level, BlockPos pos, BooleanSupplier action) {
+        if (!RaidUtils.isRaidDimension(level)) return action.getAsBoolean();
+        ArenaWrite previous = NATIVE_PLACEMENT.get();
+        NATIVE_PLACEMENT.set(new ArenaWrite(level, pos.immutable()));
+        try { return action.getAsBoolean(); }
         finally {
             if (previous == null) NATIVE_PLACEMENT.remove();
             else NATIVE_PLACEMENT.set(previous);
@@ -36,7 +38,8 @@ public final class KeeperProtection {
 
     public static boolean isProtected(Level level, BlockPos pos, BlockState state) {
         if (!isDen(state)) return false;
-        if (NATIVE_PLACEMENT.get() == level && RaidUtils.isRaidDimension(level)) return false;
+        ArenaWrite write = NATIVE_PLACEMENT.get();
+        if (write != null && write.level() == level && write.pos().equals(pos)) return false;
         if (state.getBlock() instanceof RaidHomeBlock) return true;
         if (!KeeperService.configuration().can_break || RaidUtils.isRaidDimension(level)) return true;
         if (state.hasProperty(RaidCrystalBlock.IS_ADVENTURE) && state.getValue(RaidCrystalBlock.IS_ADVENTURE)) return true;

@@ -50,19 +50,20 @@ class KeeperValuesTest {
     }
 
     @Test
-    void nativeFallbackUsesOverworldWhileExplicitDimensionsKeepTheirOwnWeights() {
+    void nativeFallbackIgnoresOtherDimensionOverrides() {
         List<Double> overworld = List.of(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         List<Double> end = List.of(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
         KeeperValues values = new KeeperValues(true, true, Map.of(),
                 Map.of(OVERWORLD, overworld, "minecraft:the_end", end));
 
         assertEquals(end, values.effectiveTierWeights("minecraft:the_end"));
-        assertEquals(overworld, values.effectiveTierWeights("aether:the_aether"));
+        assertEquals(overworld, values.effectiveTierWeights(OVERWORLD));
+        assertEquals(KeeperValues.defaultsWeights(), values.effectiveTierWeights("aether:the_aether"));
         assertFalse(values.tierWeights().containsKey("aether:the_aether"));
     }
 
     @Test
-    void inMemoryFallbackWithoutOverworldUsesTheFirstNativeEntry() {
+    void missingDimensionsUseConstantsRegardlessOfMapOrder() {
         List<Double> first = List.of(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
         List<Double> second = List.of(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         Map<String, List<Double>> weights = new LinkedHashMap<>();
@@ -71,8 +72,8 @@ class KeeperValuesTest {
         KeeperValues original = new KeeperValues(true, true, Map.of(), weights);
         KeeperValues roundTrip = KeeperValues.fromNativeJson(original.toNativeJson());
 
-        assertEquals(first, roundTrip.effectiveTierWeights(OVERWORLD));
-        assertEquals(first, roundTrip.effectiveTierWeights("eternal_starlight:starlight"));
+        assertEquals(KeeperValues.defaultsWeights(), roundTrip.effectiveTierWeights(OVERWORLD));
+        assertEquals(KeeperValues.defaultsWeights(), roundTrip.effectiveTierWeights("eternal_starlight:starlight"));
         assertEquals(second, roundTrip.effectiveTierWeights("aether:the_aether"));
         assertEquals(List.of("minecraft:the_end", "aether:the_aether"),
                 new ArrayList<>(roundTrip.tierWeights().keySet()));

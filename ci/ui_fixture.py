@@ -73,6 +73,9 @@ def seed_fixture(server: Path, client: Path, evidence: Path) -> None:
         directory.mkdir(parents=True, exist_ok=True)
         require(not any(directory.iterdir()), f"Disposable game directory is not empty: {directory.name}")
     controls = {"enable_spawning": False, "can_break": False, "reset_time": 3, "reset_mode": "GAME_TIME"}
+    if os.getenv("KEEPER_PROVIDER_PORT") == "0.14.5":
+        controls.update(dimension_spawn_rate={"minecraft:overworld": 1},
+                        dimension_tier_weights={"minecraft:overworld": [0, 1, 0, 0, 0, 0, 0]})
     for directory in (server, client):
         target=directory/"config/cobblemonraiddens/common.json5"
         target.parent.mkdir(parents=True,exist_ok=True)
@@ -138,18 +141,27 @@ def main() -> None:
     require(server_script.is_file() and client_script.is_file(), "Native ModDev launch scripts are missing")
     require(shutil.which("xvfb-run") is not None, "The standard hosted runner lacks xvfb-run")
     visual=launch.get("scenario")=="compact_scroll_unhovered"
-    reuse=read_json(ROOT/("build/ui-compact-reuse.json" if visual else "build/ui-prior-reuse.json"))
-    require(reuse.get("verified") is True and reuse.get("source",{}).get("run_id")==("46940652663" if visual else "46934184397"), "Previous evidence must be verified without rerunning it")
-    product=read_json(ROOT/"build/ui-product/build-identity.json")
-    require(product.get("jar",{}).get("sha256")==PRODUCT_SHA and product.get("gameplay_entries_unchanged") is True, "New product was not independently compared with the original archive")
-    require(launch.get("scenario") in ("world_visible_settings","compact_scroll_unhovered"), "Unexpected fixture scope")
+    port = launch.get("scenario") == "provider_0145"
+    if port:
+        manifest = read_json(inside_root(launch["packaged_manifest"], "Manifest"))
+        jar = inside_root(manifest["jar_path"], "Candidate")
+        require(os.environ.get("KEEPER_PROVIDER_PORT") == "0.14.5"
+                and jar.name == "Raid-Den-Keeper-Controls-1.21.1-neoforge-0.1.0-beta.4.jar"
+                and manifest["sha256"] == PRODUCT_SHA == hashlib.sha256(jar.read_bytes()).hexdigest(),
+                "Provider port requires the new packaged beta.4 archive")
+    else:
+        reuse=read_json(ROOT/("build/ui-compact-reuse.json" if visual else "build/ui-prior-reuse.json"))
+        require(reuse.get("verified") is True and reuse.get("source",{}).get("run_id")==("46940652663" if visual else "46934184397"), "Previous evidence must be verified without rerunning it")
+        product=read_json(ROOT/"build/ui-product/build-identity.json")
+        require(product.get("jar",{}).get("sha256")==PRODUCT_SHA and product.get("gameplay_entries_unchanged") is True, "New product was not independently compared with the original archive")
+        require(launch.get("scenario") in ("world_visible_settings","compact_scroll_unhovered"), "Unexpected fixture scope")
     seed_fixture(server_dir, client_dir, evidence)
 
     server = client = None
     result = {"schema_version": 1, "passed": False, "run_id": os.environ.get("GITHUB_RUN_ID"),
               "commit": os.environ.get("GITHUB_SHA"), "server_address": launch["address"],
               "scenario": launch["scenario"],
-              "scope": "Only compact scrolling with the native pointer outside the panel; original successful UI and gameplay scenarios are not executed again." if visual else "Only the changed Keeper UI at normal and compact sizes, native input/persistence and compact permission feedback. Prior gameplay tests are preserved without execution.",
+              "scope": "Beta.4 connected Save, Reload and native /crd dens on 0.14.5." if port else "Only compact scrolling with the native pointer outside the panel; original successful UI and gameplay scenarios are not executed again." if visual else "Only the changed Keeper UI at normal and compact sizes, native input/persistence and compact permission feedback. Prior gameplay tests are preserved without execution.",
               "product_sha256": PRODUCT_SHA}
     started = time.monotonic()
     try:
@@ -204,7 +216,11 @@ def main() -> None:
             path = evidence / name
             if path.is_file():
                 print(f"Recent {name}:", flush=True)
-                print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-100:]), flush=True)
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                diagnostics = [line[:850] for line in lines
+                               if any(key in line for key in ("ERROR", "Exception", "Caused by", "FATAL", "raidkeeper.", "Mixin apply", "mixin failed", "Missing or unsupported"))
+                               and not any(key in line.lower() for key in ("token", "authlib", "session", "uuid", "secret", "password", "http", "launch arguments"))]
+                print("\n".join(diagnostics[-65:]), flush=True)
         raise
     finally:
         if client is not None and client.poll() is None:

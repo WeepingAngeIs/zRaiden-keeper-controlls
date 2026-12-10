@@ -7,7 +7,6 @@ import com.google.gson.JsonParser;
 import com.necro.raid.dens.common.CobblemonRaidDens;
 import com.necro.raid.dens.common.config.RaidConfig;
 import com.necro.raid.dens.common.blocks.ModBlocks;
-import com.necro.raid.dens.common.data.raid.RaidTier;
 import com.necro.raid.dens.common.util.RaidUtils;
 import dev.anya.raidkeeper.RaidKeeper;
 import dev.anya.raidkeeper.config.Json5Patcher;
@@ -234,15 +233,11 @@ public final class KeeperService {
 
     /** The pinned upstream holder's setConfig is a plain assignment; preparation already completed. */
     private static void publish(PreparedConfig prepared) {
-        KeeperTierCache.runWithLock(() -> {
-            prepared.holder().setConfig(prepared.config());
-            CobblemonRaidDens.CONFIG = prepared.config();
-            active = prepared.config();
-            // Keep the native selector and its tier-presence filtering. Readers use this same
-            // reentrant monitor, so they cannot observe updateRandom's clear/repopulate window.
-            RaidTier.updateRandom();
-            acceptedRaw = prepared.raw();
-        });
+        prepared.holder().setConfig(prepared.config());
+        CobblemonRaidDens.CONFIG = prepared.config();
+        // Raid Dens 0.14.5 reads weights directly on each selection.
+        active = prepared.config();
+        acceptedRaw = prepared.raw();
     }
 
     private record PreparedConfig(RaidConfig config, ConfigHolder<RaidConfig> holder, KeeperValues raw) {}
@@ -290,8 +285,7 @@ public final class KeeperService {
             row.addProperty("nativeDefaultRate", defaults.spawnRates().getOrDefault(id, 0));
             row.addProperty("weightsExplicit", raw.tierWeights().containsKey(id));
             row.add("weights", GSON.toJsonTree(value.effectiveTierWeights(id)));
-            List<Double> nativeWeights = id.equals("minecraft:overworld")
-                    ? defaults.effectiveTierWeights(id) : value.effectiveTierWeights("minecraft:overworld");
+            List<Double> nativeWeights = defaults.effectiveTierWeights(id);
             row.add("nativeDefaultWeights", GSON.toJsonTree(nativeWeights));
             dimensions.add(row);
         }

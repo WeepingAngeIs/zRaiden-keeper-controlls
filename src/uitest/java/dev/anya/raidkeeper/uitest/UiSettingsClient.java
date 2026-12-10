@@ -65,7 +65,7 @@ public final class UiSettingsClient {
             case 6 -> {
                 var mark=mark(name()+"_initial");if(mark==null)return false;initial=mark.getAsJsonObject("controls").deepCopy();
                 var s=screen(mc);require(stored(s).equals(initial.getAsJsonObject("stored")),"Opened form differs from server data");
-                layout(s,"top");UiClientHarness.pass(name()+"_world_visibility","Connected packaged form leaves broad clear margins and uses no vanilla full-screen background; original open/closed PNGs are independently compared.");
+                layout(s,"top");UiClientHarness.pass(name()+"_world_visibility","Connected packaged form leaves broad clear margins and uses no vanilla full-screen background; original open/closed PNGs are retained.");
                 capture("02","settings","Original connected Keeper administration screen. Compact centered local backing, clear world margins, live server snapshot and native controls.");next(7);
             }
             case 7 -> {
@@ -112,8 +112,28 @@ public final class UiSettingsClient {
             }
             case 16 -> {
                 var mark=mark(name()+"_closed");if(mark==null)return false;require(mark.get("controls").equals(saved),"Close changed saved controls");
-                UiClientHarness.pass(name()+"_close_world","Native Close restored the unobstructed connected world with no saved-value mutation.");capture("06","closed","Actual world immediately after native Close, retained as an original comparison frame.");next(17);
+                UiClientHarness.pass(name()+"_close_world","Native Close restored the unobstructed connected world with no saved-value mutation.");capture("06","closed","Actual world immediately after native Close, retained as an original comparison frame.");next(UiEvidence.providerPort()?23:17);
             }
+            case 23 -> {
+                require(mc.screen==null && mc.level.isEmptyBlock(Provider0145.TARGET), "Native target must begin empty");
+                UiClientHarness.command(Provider0145.COMMAND);
+                next(24);
+            }
+            case 24 -> {
+                if (!Provider0145.clientReady(mc.level)) return false;
+                UiClientHarness.fixture("mark native_den");
+                next(25);
+            }
+            case 25 -> {
+                if (mark("native_den")==null) return false;
+                require(mc.screen==null && Provider0145.clientReady(mc.level), "Native block disappeared");
+                mc.player.setYRot(180f);
+                mc.player.setXRot(19f);
+                UiClientHarness.pass("native_den_visible","ChatScreen and Enter placed an active crystal synchronized to the connected client.");
+                capture("07","native-den","Real client after /"+Provider0145.COMMAND+" on 0.14.5. Server checked the active boss, protected crystal and surrounding blocks.");
+                next(26);
+            }
+            case 26 -> {completed=true; return true;}
             case 17 -> {if(mode==0){mode=1;next(2);}else{if(System.nanoTime()-lastOpen<750_000_000L)return false;boundary=count();UiClientHarness.command("raidkeeper");lastOpen=System.nanoTime();next(18);}}
             case 18 -> {
                 if(fullResponse()==null||!(mc.screen instanceof KeeperSettingsScreen s))return false;
@@ -149,7 +169,7 @@ public final class UiSettingsClient {
         var item=viewport(Minecraft.getInstance());item.addProperty("stage",stage);item.addProperty("mode",name());item.addProperty("visible_widgets",widgets.size());item.addProperty("bounds_and_non_overlap",true);LAYOUTS.add(item);
     }
     public static JsonObject viewport(Minecraft mc){JsonObject j=new JsonObject();j.addProperty("base_background_calls",backgroundCalls);j.addProperty("mode",name());j.addProperty("phase",UiEvidence.compactVisual()?UiCompactVisualClient.phase():phase);j.addProperty("screen_present",mc.screen instanceof KeeperSettingsScreen);if(mc.screen instanceof KeeperSettingsScreen s){var v=access(s);j.addProperty("left",v.raidkeeperUi$left());j.addProperty("right",v.raidkeeperUi$right());j.addProperty("top",v.raidkeeperUi$panelTop());j.addProperty("bottom",v.raidkeeperUi$panelBottom());j.addProperty("body_top",v.raidkeeperUi$top());j.addProperty("body_bottom",v.raidkeeperUi$bottom());j.addProperty("scroll",v.raidkeeperUi$scroll());j.addProperty("status",v.raidkeeperUi$status());if(UiEvidence.compactVisual())j.add("hover",UiHoverObserver.snapshot(mc));}return j;}
-    public static synchronized JsonObject evidence(){JsonObject j=UiEvidence.provenance(UiEvidence.compactVisual()?"Only a real compact scrolled view with native pointer outside the panel; no editing cases repeated.":"Native production-screen interaction at two real window/GUI sizes; no synthetic settings or direct config setters.");j.addProperty("passed",completed);j.addProperty("base_background_calls",backgroundCalls);j.addProperty("native_scroll_inputs",inputScrolls);j.add("layouts",LAYOUTS.deepCopy());JsonArray r=new JsonArray();RECEIPTS.forEach(x->r.add(x.deepCopy()));j.add("received_production_payloads",r);if(UiEvidence.compactVisual())j.add("compact_visual",UiCompactVisualClient.evidence());return j;}
+    public static synchronized JsonObject evidence(){JsonObject j=UiEvidence.provenance(UiEvidence.providerPort()?"Native operator Save, Reload, Close and /crd dens in a disposable world.":UiEvidence.compactVisual()?"Only a real compact scrolled view with native pointer outside the panel; no editing cases repeated.":"Native production-screen interaction at two real window/GUI sizes; no synthetic settings or direct config setters.");j.addProperty("passed",completed);j.addProperty("base_background_calls",backgroundCalls);j.addProperty("native_scroll_inputs",inputScrolls);j.add("layouts",LAYOUTS.deepCopy());JsonArray r=new JsonArray();RECEIPTS.forEach(x->r.add(x.deepCopy()));j.add("received_production_payloads",r);if(UiEvidence.compactVisual())j.add("compact_visual",UiCompactVisualClient.evidence());return j;}
     private static JsonObject stored(KeeperSettingsScreen s){var v=access(s);JsonObject j=new JsonObject();j.addProperty("enableSpawning",v.raidkeeperUi$enableSpawning());j.addProperty("canBreak",v.raidkeeperUi$canBreak());j.add("spawnRates",v.raidkeeperUi$originalRates().deepCopy());j.add("tierWeights",v.raidkeeperUi$originalWeights().deepCopy());return j;}
     private static synchronized int count(){return RECEIPTS.size();}
     private static synchronized JsonObject fullResponse(){for(int i=boundary;i<RECEIPTS.size();i++){var j=RECEIPTS.get(i);require(!j.has("error")||!j.get("error").getAsBoolean(),"Unexpected server rejection: "+j);if(j.has("enableSpawning"))return j;}return null;}

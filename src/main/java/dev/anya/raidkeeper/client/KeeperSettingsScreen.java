@@ -3,7 +3,6 @@ package dev.anya.raidkeeper.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.anya.raidkeeper.config.KeeperValues;
 import dev.anya.raidkeeper.net.KeeperNetwork;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
@@ -192,7 +191,7 @@ public final class KeeperSettingsScreen extends Screen {
                         dimension.weightsExplicit = !dimension.weightsExplicit;
                         draftChanged();
                         rebuild();
-                    }, "Native inherits the raid mod's Overworld weights. Removing the Overworld override restores its native startup defaults. Override edits this exact dimension. Weights are relative, not percentages."), 176);
+                    }, "Native uses the raid mod's default tier weights. Override changes only this dimension. Higher weights make a tier more likely."), 176);
 
             int columns = 4;
             int gap = 6;
@@ -249,26 +248,8 @@ public final class KeeperSettingsScreen extends Screen {
         rebuild();
     }
 
-    /** Mirrors the submitted map order, including unsaved changes to native fallback sources. */
     private List<String> effectiveDraftWeights(DimensionDraft dimension) {
-        if (dimension.weightsExplicit) return dimension.weights;
-        DimensionDraft overworld = byId.get("minecraft:overworld");
-        if (overworld != null && overworld.weightsExplicit) return overworld.weights;
-        if (overworld != null) return overworld.nativeDefaultWeights;
-        // Existing entries keep their original order when submit replaces their values.
-        for (Map.Entry<String, JsonElement> entry : originalWeights.entrySet()) {
-            DimensionDraft existing = byId.get(entry.getKey());
-            if (existing != null && existing.weightsExplicit) return existing.weights;
-            if (existing == null) {
-                List<String> retained = new ArrayList<>(7);
-                entry.getValue().getAsJsonArray().forEach(value -> retained.add(value.getAsString()));
-                return retained;
-            }
-        }
-        // New entries are appended in the same dimension order as submit.
-        for (DimensionDraft candidate : dimensions)
-            if (candidate.weightsExplicit && !originalWeights.has(candidate.id)) return candidate.weights;
-        return KeeperValues.defaultsWeights().stream().map(String::valueOf).toList();
+        return dimension.weightsExplicit ? dimension.weights : dimension.nativeDefaultWeights;
     }
 
     private void submit() {
