@@ -1,0 +1,103 @@
+name: Synthetic arena safety
+on:
+  push:
+    branches: [checks/arena-safety-synthetic-01]
+permissions: {}
+jobs:
+  contract:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check synthetic grids and reject unsafe mutations
+        shell: python3 -I {0}
+        run: |
+          # Independent coordinate model. No checkout, game code, art, saves or network inputs.
+          from itertools import product
+
+          labels = "normal fire water electric grass ice fighting poison ground flying psychic bug rock ghost dragon dark steel fairy".split()
+          assert len(set(labels)) == len(labels) == 18
+          directions = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+          def accepts(label, landing, tiles, ceiling, decorations):
+              # Each entry in decorations is (horizontal position, height, solid).
+              if not tiles or set(tiles.values()) != {label + "-plain", label + "-stripe"}:
+                  return False
+              x, z = landing
+              pad = {(x+i, z+j) for i, j in product(range(-1, 2), repeat=2)}
+              if not pad <= tiles.keys() or pad.intersection(ceiling):
+                  return False
+              seen = {landing}
+              work = [landing]
+              while work:
+                  a, b = work.pop()
+                  for dx, dz in directions:
+                      point = a+dx, b+dz
+                      if point in tiles and point not in seen:
+                          seen.add(point)
+                          work.append(point)
+              if seen != tiles.keys():
+                  return False
+              if label != "fairy" and decorations:
+                  return False
+              columns = set()
+              for point, height, solid in decorations:
+                  if height <= 0 or solid or point in seen or point in columns:
+                      return False
+                  columns.add(point)
+              return True
+
+          def clear_matching(placed, current, protected):
+              return {p: v for p, v in current.items() if protected or placed.get(p) != v}
+
+          def checks(label, index, turn, mirror):
+              # Toy rectangular pad with a one-cell neck and a small tab.
+              def transform(a, b):
+                  if mirror:
+                      a = -a
+                  for _ in range(turn):
+                      a, b = -b, a
+                  return a + 7*index, b - 3*turn
+
+              landing = transform(0, 0)
+              points = set(product(range(-2, 3), repeat=2))
+              points.update([(3, 0), (4, 0), (4, 1)])
+              tiles = {transform(a, b): label + ("-stripe" if b == 1 else "-plain") for a, b in points}
+              clear = set()
+              outside = transform(-6, 1)
+              neck = transform(3, 0)
+              dec = [(outside, 2, False), (transform(6, 4), 5, False)] if label == "fairy" else []
+              def valid(t=tiles, spawn=landing, roof=clear, decor=dec):
+                  return accepts(label, spawn, t, roof, decor)
+
+              foreign = labels[(index+1) % len(labels)]
+              yield "intact", valid()
+              yield "wrong-type", not valid({**tiles, landing: foreign + "-plain"})
+              yield "lining-missing", not valid(dict.fromkeys(tiles, label + "-plain"))
+              yield "narrow-landing", not valid(spawn=neck)
+              yield "blocked-pad", not valid(roof={transform(1, -1)})
+              yield "disconnected", not valid({p:v for p,v in tiles.items() if p != neck})
+              yield "empty-cleanup", clear_matching(tiles, tiles, False) == {}
+              changed = {**tiles, landing: "replacement", outside: "unrelated"}
+              yield "retain-foreign", clear_matching(tiles, changed, False) == {landing:"replacement", outside:"unrelated"}
+              yield "protected-cleanup", clear_matching(tiles, changed, True) == changed
+              yield "solid-decoration", not valid(decor=[(outside, 1, True)])
+              if label == "fairy":
+                  yield "decor-on-floor", not valid(decor=[(landing, 2, False)])
+                  yield "decor-too-low", not valid(decor=[(outside, 0, False)])
+                  yield "duplicate-column", not valid(decor=dec + [(outside, 4, False)])
+                  yield "decor-not-footing", not valid(spawn=outside)
+
+          passed = 0
+          for index, label in enumerate(labels):
+              count = 0
+              for turn, mirror in product(range(4), (False, True)):
+                  for case, ok in checks(label, index, turn, mirror):
+                      if not ok:
+                          raise AssertionError((label, turn, mirror, case))
+                      count += 1
+              assert count == (112 if label == "fairy" else 80)
+              passed += count
+              print(f"SYNTHETIC type={label} passed={count} failed=0")
+          assert passed == 1472
+          print(f"SYNTHETIC total={passed} types={len(labels)} failed=0")
