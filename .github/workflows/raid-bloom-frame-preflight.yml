@@ -1,0 +1,342 @@
+name: Raid Bloom dev.15 public frame preflight
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-frame-preflight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-dev15-frame-preflight
+  cancel-in-progress: false
+jobs:
+  frames:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 48
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare public-only synthetic harness
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-render'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.CameraType;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.server.MinecraftServer;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import org.lwjgl.opengl.GL11;
+          
+          @Mod("raidbloom_frame_probe")
+          public final class Probe {
+              private static int stage = -1, ticks = 0, total = 0;
+              private static final double[] Z = {-14.5, -4.5, -14.5};
+              private static final String[] NAME = {"far-before", "near", "far-return"};
+              private static final Path OUT = Path.of(System.getProperty("raidbloom.frames"));
+              public Probe() { NeoForge.EVENT_BUS.addListener(Probe::tick); }
+          
+              private static void cmd(MinecraftServer s, String command) {
+                  s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), command);
+              }
+              private static void position(Minecraft mc, int step) {
+                  MinecraftServer s = mc.getSingleplayerServer();
+                  s.execute(() -> {
+                      if (step == 0) {
+                          cmd(s,"gamerule doDaylightCycle false");
+                          cmd(s,"gamerule doWeatherCycle false");
+                          cmd(s,"gamerule doMobSpawning false");
+                          cmd(s,"weather clear");
+                          cmd(s,"time set 6000");
+                          cmd(s,"gamemode creative @a");
+                          cmd(s,"fill -20 -61 -20 20 -61 20 minecraft:smooth_stone");
+                          cmd(s,"fill -12 -60 -17 14 -56 3 minecraft:air");
+                          cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
+                          cmd(s,"setblock 8 -60 0 raidblooms:bloom[raid_type=water]");
+                      }
+                      cmd(s,"tp @a 0.5 -60 "+Z[step]+" 0 -5");
+                  });
+              }
+              private static void tick(ClientTickEvent.Post event) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (stage == 3 || mc.player == null || mc.level == null || mc.getSingleplayerServer() == null) return;
+                  if (mc.level.dimension() != Level.OVERWORLD) throw new IllegalStateException("Overworld required");
+                  if (++total > 3000) throw new IllegalStateException("Probe tick deadline");
+                  if (stage == -1) {
+                      if (total < 80 || mc.screen != null) return;
+                      if (!ModList.get().isLoaded("iris") || !ModList.get().isLoaded("sodium")) throw new IllegalStateException("Iris and Sodium must both load");
+                      mc.options.hideGui = true;
+                      mc.options.setCameraType(CameraType.FIRST_PERSON);
+                      stage = 0; position(mc,stage); return;
+                  }
+                  if (mc.screen != null || Math.abs(mc.player.getX()-.5) > .05 ||
+                      Math.abs(mc.player.getY()+60) > .05 || Math.abs(mc.player.getZ()-Z[stage]) > .05 ||
+                      Math.abs(mc.player.getYRot()) > 1 || Math.abs(mc.player.getXRot()+5) > 1) {ticks=0;return;}
+                  var fire=mc.level.getBlockState(new BlockPos(0,-60,0));
+                  var water=mc.level.getBlockState(new BlockPos(8,-60,0));
+                  if (!BuiltInRegistries.BLOCK.getKey(fire.getBlock()).toString().equals("raidblooms:bloom") ||
+                      !BuiltInRegistries.BLOCK.getKey(water.getBlock()).toString().equals("raidblooms:bloom") ||
+                      !fire.toString().contains("raid_type=fire") || !water.toString().contains("raid_type=water")) {ticks=0;return;}
+                  ticks++;
+                  // Long enough to clear the prior state's particles; several actual framebuffer samples.
+                  if (ticks != 240 && ticks != 280 && ticks != 320) return;
+                  try {
+                      Files.createDirectories(OUT);
+                      try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                          image.writeToFile(OUT.resolve(NAME[stage]+"-"+ticks+".png"));
+                      }
+                      Files.writeString(OUT.resolve("receipt.txt"),
+                          NAME[stage]+" tick="+ticks+" feet="+mc.player.position()+" eyeY="+mc.player.getEyeY()+
+                          " yaw="+mc.player.getYRot()+" pitch="+mc.player.getXRot()+" fire="+fire+" water="+water+
+                          " iris=true sodium=true renderer="+GL11.glGetString(GL11.GL_RENDERER)+" gl="+GL11.glGetString(GL11.GL_VERSION)+"\n",
+                          StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+                      if (ticks == 320) {
+                          stage++;ticks=0;
+                          if (stage == 3) Files.writeString(OUT.resolve("complete.txt"),"9 framebuffer captures; no private shader staged\n");
+                          else position(mc,stage);
+                      }
+                  } catch (Exception e) {throw new RuntimeException("Frame write failed",e);}
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_frame_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-frame-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_frame_probe"
+          version="1"
+          displayName="Disposable Raid Bloom frame observer"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="raidblooms"
+          type="required"
+          versionRange="[0.1.0-dev.15]"
+          ordering="AFTER"
+          side="CLIENT"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          [
+            {
+              "name": "Cobblemon-neoforge-1.8.4+1.21.1.jar",
+              "size": 141635727,
+              "sha512": "060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04",
+              "url": "https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar"
+            },
+            {
+              "name": "iris-neoforge-1.8.14-beta.1+mc1.21.1.jar",
+              "size": 2540723,
+              "sha512": "33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5",
+              "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar"
+            },
+            {
+              "name": "kotlinforforge-5.12.0-all.jar",
+              "size": 7279276,
+              "sha512": "a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8",
+              "url": "https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar"
+            },
+            {
+              "name": "sodium-neoforge-0.8.13+mc1.21.1.jar",
+              "size": 1292934,
+              "sha512": "4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390",
+              "url": "https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar"
+            }
+          ]
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import hashlib, json, os, shutil, subprocess, sys, threading, time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image, ImageStat
+          
+          if os.name != "nt" or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_REF") != "refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only the existing disposable hosted Windows branch is allowed")
+          root = Path(os.environ["RUNNER_TEMP"]) / "raidbloom-render"
+          game, launcher, frames = (root / n for n in ("game","launcher","frames"))
+          java = Path(os.environ["JAVA_HOME"]) / "bin/java.exe"
+          repo = Path(os.environ["GITHUB_WORKSPACE"])
+          jar = repo / "test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar"
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r = requests.get(url,timeout=(15,150)); r.raise_for_status(); return r.content
+                  except requests.RequestException:
+                      if i==2: raise RuntimeError("Public dependency download failed") from None
+                      time.sleep(2**i)
+          def checked(body, algorithm, digest):
+              if hashlib.new(algorithm,body).hexdigest()!=digest: raise RuntimeError("Public binary digest mismatch")
+              return body
+          def seed():
+              print("Creating new official flat Overworld",flush=True)
+              manifest=json.loads(fetch("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))
+              record=next(v for v in manifest["versions"] if v["id"]=="1.21.1")
+              metadata=json.loads(checked(fetch(record["url"]),"sha1",record["sha1"]))
+              server=metadata["downloads"]["server"]
+              seed_dir=root/"seed"; seed_dir.mkdir()
+              (seed_dir/"server.jar").write_bytes(checked(fetch(server["url"]),"sha1",server["sha1"]))
+              (seed_dir/"eula.txt").write_text("eula=true\n")
+              (seed_dir/"server.properties").write_text(
+                  "server-ip=127.0.0.1\nserver-port=0\nonline-mode=false\nlevel-type=minecraft:flat\n"
+                  "level-name=BloomFrames\ngamemode=creative\ndifficulty=peaceful\nlevel-seed=123\ngenerate-structures=false\n"
+                  "view-distance=5\nsimulation-distance=5\n")
+              with subprocess.Popen([str(java),"-Xmx1500m","-jar","server.jar","nogui"],cwd=seed_dir,
+                                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace") as p:
+                  timer=threading.Timer(240,p.kill);timer.start()
+                  try:
+                      for line in p.stdout:
+                          if "Done (" in line:
+                              p.stdin.write("gamerule spawnChunkRadius 0\nsetworldspawn 0 -60 0\nstop\n"); p.stdin.flush();break
+                      p.communicate(timeout=90)
+                      if p.returncode!=0 or not (seed_dir/"BloomFrames/level.dat").is_file(): raise RuntimeError("Fresh seed failed")
+                  finally:
+                      timer.cancel()
+                      if p.poll() is None:p.kill()
+              (game/"saves").mkdir(); shutil.move(seed_dir/"BloomFrames",game/"saves/BloomFrames")
+          
+          def main():
+              mods=game/"mods"; mods.mkdir(parents=True)
+              frames.mkdir()
+              checked(jar.read_bytes(),"sha256","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368")
+              assert jar.stat().st_size==315590
+              shutil.copy2(jar,mods/jar.name)
+              deps=json.loads((root/"deps.json").read_text(encoding="utf-8-sig"))
+              for d in deps:
+                  body=checked(fetch(d["url"]),"sha512",d["sha512"])
+                  assert len(body)==d["size"]
+                  (mods/d["name"]).write_bytes(body)
+                  print("Verified public dependency",d["name"],flush=True)
+              observer=list((root/"probe/build/libs").glob("*.jar")); assert len(observer)==1
+              shutil.copy2(observer[0],mods/observer[0].name)
+              # No shader ZIP, resource pack, profile, save, or token is imported.
+              (game/"config").mkdir()
+              (game/"config/iris.properties").write_text("enableShaders=false\n")
+              (game/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "tutorialStep:none\nnarrator:0\nrenderDistance:5\nsimulationDistance:5\nenableVsync:false\nmaxFps:30\n"
+                  "graphicsMode:0\nparticles:0\nfov:0.0\nsoundCategory_master:0.0\nguiScale:2\n")
+              seed()
+              launcher.mkdir()
+              loader=mod_loader.get_mod_loader("neoforge")
+              version=loader.get_installed_version("1.21.1","21.1.249")
+              print("Installing official NeoForge 21.1.249",flush=True)
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              options=utils.generate_test_options()
+              options.update(username="BloomFixture",executablePath=str(java),gameDirectory=str(game),
+                  jvmArguments=["-Xms1G","-Xmx6G","-XX:+UseG1GC","-XX:ActiveProcessorCount=4",f"-Draidbloom.frames={frames}"],
+                  customResolution=True,resolutionWidth="854",resolutionHeight="480",quickPlaySingleplayer="BloomFrames")
+              args=command.get_minecraft_command(version,str(launcher),options)
+              if "--quickPlaySingleplayer" not in args:args.extend(["--quickPlaySingleplayer","BloomFrames"])
+              print("Launching actual client with Iris and Sodium; shaders disabled",flush=True)
+              with (root/"client-private-local.log").open("wb") as raw:
+                  p=subprocess.Popen(args,cwd=game,stdout=raw,stderr=subprocess.STDOUT)
+                  try:
+                      deadline=time.monotonic()+23*60
+                      while time.monotonic()<deadline and p.poll() is None:
+                          if (frames/"complete.txt").is_file():break
+                          time.sleep(3)
+                      if not (frames/"complete.txt").is_file():
+                          # Print only fixed categories, never raw output or credentials.
+                          log=(root/"client-private-local.log").read_text(encoding="utf8",errors="replace")
+                          for marker in ("OpenGL Version","Starting integrated minecraft server","Loading Minecraft","ModLoadingException",
+                                         "MixinApplyError","GLFW error","Iris","Sodium","OutOfMemoryError"):
+                              print("CLIENT_MARKER",marker,marker.lower() in log.lower())
+                          raise RuntimeError("Native client did not produce all nine frames; exit="+str(p.poll()))
+                  finally:
+                      if p.poll() is None:p.kill()
+                      p.wait(timeout=30)
+              for name in ("far-before","near","far-return"):
+                  for tick in (240,280,320):
+                      file=frames/f"{name}-{tick}.png"
+                      with Image.open(file) as img:
+                          img.verify()
+                      with Image.open(file) as img:
+                          stat=ImageStat.Stat(img.convert("RGB"))
+                          if max(stat.stddev)<3: raise RuntimeError("Blank framebuffer: "+file.name)
+                          print("FRAME",file.name,img.size,hashlib.sha256(file.read_bytes()).hexdigest(),flush=True)
+              print((frames/"receipt.txt").read_text(),flush=True)
+              print("Nine nonblank native framebuffer samples; visual comparison requires reviewing PNGs.",flush=True)
+          
+          if __name__=="__main__":
+              main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-render'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile independent frame observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-render'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Start disposable client and capture real framebuffer
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-render/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Actual frame preflight failed' }
+      - name: Upload generated frames and fixed receipt only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: raid-bloom-dev15-public-frames-no-shader
+          path: |
+            ${{ runner.temp }}/raidbloom-render/frames/*.png
+            ${{ runner.temp }}/raidbloom-render/frames/receipt.txt
+            ${{ runner.temp }}/raidbloom-render/frames/complete.txt
+          if-no-files-found: ignore
+          retention-days: 3
