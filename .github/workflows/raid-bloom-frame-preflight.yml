@@ -43,6 +43,15 @@ jobs:
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.CameraType;
           import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.TitleScreen;
+          import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+          import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.world.Difficulty;
+          import net.minecraft.world.level.GameRules;
+          import net.minecraft.world.level.levelgen.presets.WorldPresets;
           import net.minecraft.core.BlockPos;
           import net.minecraft.core.registries.BuiltInRegistries;
           import net.minecraft.world.level.Level;
@@ -55,11 +64,76 @@ jobs:
           
           @Mod("raidbloom_frame_probe")
           public final class Probe {
-              private static int stage = -1, ticks = 0, total = 0;
+              private static int stage = -1, ticks = 0, total = 0, clientTicks = 0, titleTicks = 0;
+              private static boolean opened = false, configured = false, created = false;
+              private static String lastGate = "";
               private static final double[] Z = {-14.5, -4.5, -14.5};
               private static final String[] NAME = {"far-before", "near", "far-return"};
               private static final Path OUT = Path.of(System.getProperty("raidbloom.frames"));
-              public Probe() { NeoForge.EVENT_BUS.addListener(Probe::tick); }
+              public Probe() {
+                  record("observer_registered");
+                  NeoForge.EVENT_BUS.addListener(Probe::tick);
+              }
+          
+              // Only fixed stages, screen classes and translation keys; never arbitrary screen text.
+              private static void record(String value) {
+                  try {
+                      Files.createDirectories(OUT);
+                      Files.writeString(OUT.resolve("progress.txt"),value+"\n",
+                          StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+                  } catch (Exception e) {throw new IllegalStateException("Observer diagnostic write failed",e);}
+              }
+              private static void progress(Minecraft mc, String gate) {
+                  String key = "none";
+                  if (mc.screen != null && mc.screen.getTitle().getContents() instanceof TranslatableContents t
+                      && t.getKey().matches("[a-zA-Z0-9_.-]{1,120}")) key=t.getKey();
+                  String state = gate+" screen="+(mc.screen==null?"none":mc.screen.getClass().getSimpleName())+
+                      " titleKey="+key+" overlay="+(mc.getOverlay()==null?"none":mc.getOverlay().getClass().getSimpleName())+
+                      " player="+(mc.player!=null)+" level="+(mc.level!=null)+
+                      " integrated="+(mc.getSingleplayerServer()!=null)+" active="+mc.isWindowActive()+" stage="+stage;
+                  if (!state.equals(lastGate) || clientTicks%200==0) {
+                      lastGate=state;
+                      record("tick="+clientTicks+" "+state+" settled="+ticks);
+                  }
+              }
+              private static void onboard(Minecraft mc) {
+                  if (mc.getSingleplayerServer()!=null || mc.player!=null) {
+                      progress(mc,"waiting_for_player"); return;
+                  }
+                  progress(mc,"waiting_world_entry");
+                  if (!opened && mc.screen instanceof TitleScreen title && mc.getOverlay()==null) {
+                      if (++titleTicks>=80) {
+                          opened=true;
+                          record("native_world_open_from_title");
+                          CreateWorldScreen.openFresh(mc,title);
+                      }
+                  } else titleTicks=0;
+                  if (opened && !created && mc.screen instanceof CreateWorldScreen create && mc.getOverlay()==null) {
+                      if (!configured) {
+                          var state=create.getUiState();
+                          state.setName("BloomFrames");
+                          state.setSeed("123");
+                          state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
+                          state.setAllowCommands(true);
+                          state.setDifficulty(Difficulty.PEACEFUL);
+                          state.setWorldType(state.getNormalPresetList().stream()
+                              .filter(entry->entry.preset()!=null && entry.preset().is(WorldPresets.FLAT))
+                              .findFirst().orElseThrow(()->new IllegalStateException("Flat preset missing")));
+                          state.setGenerateStructures(false);
+                          state.getGameRules().getRule(GameRules.RULE_SPAWN_CHUNK_RADIUS).set(0,null);
+                          configured=true;
+                          record("native_flat_world_configured");
+                      }
+                      String label=Component.translatable("selectWorld.create").getString();
+                      for (var child:create.children()) if (child instanceof Button b && b.visible && b.active
+                          && b.getMessage().getString().equals(label)) {
+                          created=true;
+                          record("native_create_pressed");
+                          b.onPress();
+                          break;
+                      }
+                  }
+              }
           
               private static void cmd(MinecraftServer s, String command) {
                   s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), command);
@@ -84,7 +158,12 @@ jobs:
               }
               private static void tick(ClientTickEvent.Post event) {
                   Minecraft mc = Minecraft.getInstance();
-                  if (stage == 3 || mc.player == null || mc.level == null || mc.getSingleplayerServer() == null) return;
+                  clientTicks++;
+                  if (stage == 3) return;
+                  if (mc.player == null || mc.level == null || mc.getSingleplayerServer() == null) {
+                      onboard(mc); return;
+                  }
+                  if (stage==-1) progress(mc,"world_joined");
                   if (mc.level.dimension() != Level.OVERWORLD) throw new IllegalStateException("Overworld required");
                   if (++total > 3000) throw new IllegalStateException("Probe tick deadline");
                   if (stage == -1) {
@@ -92,23 +171,25 @@ jobs:
                       if (!ModList.get().isLoaded("iris") || !ModList.get().isLoaded("sodium")) throw new IllegalStateException("Iris and Sodium must both load");
                       mc.options.hideGui = true;
                       mc.options.setCameraType(CameraType.FIRST_PERSON);
-                      stage = 0; position(mc,stage); return;
+                      stage = 0; record("fixture_position_requested="+stage); position(mc,stage); return;
                   }
                   if (mc.screen != null || Math.abs(mc.player.getX()-.5) > .05 ||
                       Math.abs(mc.player.getY()+60) > .05 || Math.abs(mc.player.getZ()-Z[stage]) > .05 ||
-                      Math.abs(mc.player.getYRot()) > 1 || Math.abs(mc.player.getXRot()+5) > 1) {ticks=0;return;}
+                      Math.abs(mc.player.getYRot()) > 1 || Math.abs(mc.player.getXRot()+5) > 1) {ticks=0;progress(mc,"waiting_camera");return;}
                   var fire=mc.level.getBlockState(new BlockPos(0,-60,0));
                   var water=mc.level.getBlockState(new BlockPos(8,-60,0));
                   if (!BuiltInRegistries.BLOCK.getKey(fire.getBlock()).toString().equals("raidblooms:bloom") ||
                       !BuiltInRegistries.BLOCK.getKey(water.getBlock()).toString().equals("raidblooms:bloom") ||
-                      !fire.toString().contains("raid_type=fire") || !water.toString().contains("raid_type=water")) {ticks=0;return;}
+                      !fire.toString().contains("raid_type=fire") || !water.toString().contains("raid_type=water")) {ticks=0;progress(mc,"waiting_bloom_updates");return;}
                   ticks++;
+                  progress(mc,"settling_frame");
                   // Long enough to clear the prior state's particles; several actual framebuffer samples.
                   if (ticks != 240 && ticks != 280 && ticks != 320) return;
                   try {
                       Files.createDirectories(OUT);
                       try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
                           image.writeToFile(OUT.resolve(NAME[stage]+"-"+ticks+".png"));
+                          record("frame_written="+NAME[stage]+"-"+ticks);
                       }
                       Files.writeString(OUT.resolve("receipt.txt"),
                           NAME[stage]+" tick="+ticks+" feet="+mc.player.position()+" eyeY="+mc.player.getEyeY()+
@@ -118,7 +199,7 @@ jobs:
                       if (ticks == 320) {
                           stage++;ticks=0;
                           if (stage == 3) Files.writeString(OUT.resolve("complete.txt"),"9 framebuffer captures; no private shader staged\n");
-                          else position(mc,stage);
+                          else {record("fixture_position_requested="+stage);position(mc,stage);}
                       }
                   } catch (Exception e) {throw new RuntimeException("Frame write failed",e);}
               }
@@ -183,7 +264,7 @@ jobs:
           ]
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
           @'
-          import hashlib, json, os, shutil, subprocess, sys, threading, time
+          import hashlib, json, os, re, shutil, subprocess, time
           from pathlib import Path
           import requests
           from minecraft_launcher_lib import command, mod_loader, utils
@@ -206,32 +287,30 @@ jobs:
           def checked(body, algorithm, digest):
               if hashlib.new(algorithm,body).hexdigest()!=digest: raise RuntimeError("Public binary digest mismatch")
               return body
-          def seed():
-              print("Creating new official flat Overworld",flush=True)
-              manifest=json.loads(fetch("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))
-              record=next(v for v in manifest["versions"] if v["id"]=="1.21.1")
-              metadata=json.loads(checked(fetch(record["url"]),"sha1",record["sha1"]))
-              server=metadata["downloads"]["server"]
-              seed_dir=root/"seed"; seed_dir.mkdir()
-              (seed_dir/"server.jar").write_bytes(checked(fetch(server["url"]),"sha1",server["sha1"]))
-              (seed_dir/"eula.txt").write_text("eula=true\n")
-              (seed_dir/"server.properties").write_text(
-                  "server-ip=127.0.0.1\nserver-port=0\nonline-mode=false\nlevel-type=minecraft:flat\n"
-                  "level-name=BloomFrames\ngamemode=creative\ndifficulty=peaceful\nlevel-seed=123\ngenerate-structures=false\n"
-                  "view-distance=5\nsimulation-distance=5\n")
-              with subprocess.Popen([str(java),"-Xmx1500m","-jar","server.jar","nogui"],cwd=seed_dir,
-                                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace") as p:
-                  timer=threading.Timer(240,p.kill);timer.start()
-                  try:
-                      for line in p.stdout:
-                          if "Done (" in line:
-                              p.stdin.write("gamerule spawnChunkRadius 0\nsetworldspawn 0 -60 0\nstop\n"); p.stdin.flush();break
-                      p.communicate(timeout=90)
-                      if p.returncode!=0 or not (seed_dir/"BloomFrames/level.dat").is_file(): raise RuntimeError("Fresh seed failed")
-                  finally:
-                      timer.cancel()
-                      if p.poll() is None:p.kill()
-              (game/"saves").mkdir(); shutil.move(seed_dir/"BloomFrames",game/"saves/BloomFrames")
+          def thread_snapshot(pid):
+              # Do not publish raw dumps, paths, launcher arguments, or arbitrary log text.
+              try:
+                  result=subprocess.run([str(java.with_name("jcmd.exe")),str(pid),"Thread.print"],
+                                        capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=15)
+              except (OSError,subprocess.TimeoutExpired):
+                  print("THREAD_SNAPSHOT unavailable",flush=True);return
+              if result.returncode:
+                  print("THREAD_SNAPSHOT unavailable",flush=True);return
+              for block in re.split(r"\r?\n\r?\n",result.stdout):
+                  first=block.splitlines()[0] if block else ""
+                  match=re.match(r'^"(Render thread|Server thread|main)"',first)
+                  if match:
+                      frames_only=re.findall(r"(?m)^\s+at ([A-Za-z0-9_.$/@<>+-]+)\(",block)[:18]
+                      print("THREAD_SNAPSHOT",match.group(1)," | ".join(frames_only),flush=True)
+          
+          def progress_report(seen):
+              progress=frames/"progress.txt"
+              if not progress.is_file():return seen
+              lines=progress.read_text(encoding="utf-8",errors="replace").splitlines()
+              for line in lines[seen:]:
+                  if re.fullmatch(r"[A-Za-z0-9_.=+ -]{1,600}",line):
+                      print("FRAME_STAGE",line,flush=True)
+              return len(lines)
           
           def main():
               mods=game/"mods"; mods.mkdir(parents=True)
@@ -253,7 +332,7 @@ jobs:
               (game/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
                   "tutorialStep:none\nnarrator:0\nrenderDistance:5\nsimulationDistance:5\nenableVsync:false\nmaxFps:30\n"
                   "graphicsMode:0\nparticles:0\nfov:0.0\nsoundCategory_master:0.0\nguiScale:2\n")
-              seed()
+              assert not (game/"saves").exists(), "Fresh native world required"
               launcher.mkdir()
               loader=mod_loader.get_mod_loader("neoforge")
               version=loader.get_installed_version("1.21.1","21.1.249")
@@ -262,18 +341,30 @@ jobs:
               options=utils.generate_test_options()
               options.update(username="BloomFixture",executablePath=str(java),gameDirectory=str(game),
                   jvmArguments=["-Xms1G","-Xmx6G","-XX:+UseG1GC","-XX:ActiveProcessorCount=4",f"-Draidbloom.frames={frames}"],
-                  customResolution=True,resolutionWidth="854",resolutionHeight="480",quickPlaySingleplayer="BloomFrames")
+                  customResolution=True,resolutionWidth="854",resolutionHeight="480")
               args=command.get_minecraft_command(version,str(launcher),options)
-              if "--quickPlaySingleplayer" not in args:args.extend(["--quickPlaySingleplayer","BloomFrames"])
-              print("Launching actual client with Iris and Sodium; shaders disabled",flush=True)
+              assert "--quickPlaySingleplayer" not in args, "Native creation must start from title"
+              print("Launching actual client at title for native flat world creation; shaders disabled",flush=True)
               with (root/"client-private-local.log").open("wb") as raw:
                   p=subprocess.Popen(args,cwd=game,stdout=raw,stderr=subprocess.STDOUT)
                   try:
-                      deadline=time.monotonic()+23*60
+                      started=time.monotonic()
+                      deadline=started+23*60
+                      seen=0; samples=set()
                       while time.monotonic()<deadline and p.poll() is None:
+                          seen=progress_report(seen)
                           if (frames/"complete.txt").is_file():break
+                          age=int(time.monotonic()-started)
+                          for sample in (90,240,480,720,1080):
+                              if age>=sample and sample not in samples:
+                                  samples.add(sample)
+                                  print("CLIENT_ELAPSED",age,"progress_lines",seen,flush=True)
+                                  thread_snapshot(p.pid)
                           time.sleep(3)
+                      seen=progress_report(seen)
                       if not (frames/"complete.txt").is_file():
+                          thread_snapshot(p.pid) if p.poll() is None else None
+                          print("FINAL_PROGRESS_LINES",seen,flush=True)
                           # Print only fixed categories, never raw output or credentials.
                           log=(root/"client-private-local.log").read_text(encoding="utf8",errors="replace")
                           for marker in ("OpenGL Version","Starting integrated minecraft server","Loading Minecraft","ModLoadingException",
@@ -338,5 +429,7 @@ jobs:
             ${{ runner.temp }}/raidbloom-render/frames/*.png
             ${{ runner.temp }}/raidbloom-render/frames/receipt.txt
             ${{ runner.temp }}/raidbloom-render/frames/complete.txt
+            ${{ runner.temp }}/raidbloom-render/frames/progress.txt
           if-no-files-found: ignore
           retention-days: 3
+
