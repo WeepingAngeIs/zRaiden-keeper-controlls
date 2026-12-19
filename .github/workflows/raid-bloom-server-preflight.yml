@@ -1,0 +1,37 @@
+name: Raid Bloom dedicated server preflight
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths:
+      - '.github/workflows/raid-bloom-server-preflight.yml'
+      - '.github/raid-bloom/server-preflight.py'
+      - 'test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-dedicated-server-preflight
+  cancel-in-progress: false
+jobs:
+  server:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Start, verify, save, restart and verify dedicated server
+        run: python3 .github/raid-bloom/server-preflight.py
+      - name: Preserve server evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: raid-bloom-dedicated-server-evidence
+          path: ${{ runner.temp }}/raidbloom-server/evidence/
+          if-no-files-found: error
+          retention-days: 3
