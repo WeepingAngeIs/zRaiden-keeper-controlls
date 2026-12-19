@@ -1,0 +1,462 @@
+name: Exact pair ordinary dedicated survival permission
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-ordinary-dedicated.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-ordinary-dedicated
+  cancel-in-progress: false
+jobs:
+  ordinary-dedicated:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 48
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare ordinary dedicated survival harness
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-ordinary-dedicated'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+
+          import java.nio.file.*;
+          import java.util.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.Direction;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.level.GameType;
+          import net.minecraft.world.level.storage.LevelResource;
+          import net.minecraft.world.phys.BlockHitResult;
+          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.bus.api.EventPriority;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+          @Mod("raidbloom_frame_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("raidbloom.ordinaryEvidence"));
+              private static final String ROLE=System.getProperty("raidbloom.ordinaryRole","server");
+              private static final String PLAYER="OrdinaryFixture";
+              private static final BlockPos FIRE=new BlockPos(0,-60,0),FAIRY=new BlockPos(8,-60,0);
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null||Boolean.getBoolean("raidblooms.devPortals"))
+                      throw new IllegalStateException("Developer portal property must be absent");
+                  record("DEVELOPER_PORTAL_PROPERTY_ABSENT");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientProbe.install();else ServerProbe.install();
+              }
+              private static synchronized void record(String value){
+                  try{Files.createDirectories(OUT);Files.writeString(OUT.resolve(ROLE+".log"),value+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static boolean exists(String name){return Files.isRegularFile(OUT.resolve(name));}
+              private static void mark(String name){
+                  try{Files.writeString(OUT.resolve(name),"observed\n");}catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static void requirePair(){
+                  if(!ModList.get().isLoaded("raidblooms")||!ModList.get().isLoaded("anyas_true_origins")||
+                      !ModList.get().isLoaded("cobblemon")||ModList.get().isLoaded("asymmetricbattles"))
+                      throw new IllegalStateException("Unexpected fixture mod list");
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  Class<?> c=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var m=c.getDeclaredMethod("active",ServerPlayer.class);m.setAccessible(true);return(String)m.invoke(null,p);
+              }
+              private static final class ClientProbe{
+                  private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+                  private static boolean requested,chosen,ready,fireClicked,fairyClicked;
+                  private static int ticks,bookTicks;
+                  private static String lastConnection="";
+                  static void install(){NeoForge.EVENT_BUS.addListener(ClientProbe::tick);}
+                  private static void screenshot(Minecraft mc,String name){
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(name+".png"));record("NATIVE_FRAME_"+name);}
+                      catch(Exception e){throw new IllegalStateException(e);}
+                  }
+                  private static boolean choose(Minecraft mc){
+                      for(var child:mc.screen.children())if(child instanceof Button b&&b.visible&&b.active){
+                          var t=b.getMessage().getContents();
+                          if((t instanceof TranslatableContents key&&key.getKey().equals("book.anyas_true_origins.choose"))||
+                              b.getMessage().getString().equals("Choose this Origin")){b.onPress();return true;}
+                      }return false;
+                  }
+                  private static void book(Minecraft mc){
+                      if(mc.screen!=null&&mc.screen.getClass().getName().equals(BOOK)){
+                          if(++bookTicks>=30&&!chosen){
+                              screenshot(mc,"ordinary-dedicated-book");
+                              if(choose(mc)){chosen=true;record("NATIVE_BOOK_SELECTION_SENT");}
+                          }return;
+                      }
+                      if(chosen&&mc.screen==null){requirePair();ready=true;record("NATIVE_BOOK_SELECTION_CLOSED");mark("client-ready");return;}
+                      if(!requested&&ticks>100&&mc.screen==null){requested=true;mc.player.connection.sendCommand("trueorigins book");}
+                  }
+                  private static void click(Minecraft mc,BlockPos pos,String type){
+                      for(int i=0;i<9;i++)if(mc.player.getInventory().getItem(i).isEmpty()){mc.player.getInventory().selected=i;break;}
+                      if(!mc.player.getMainHandItem().isEmpty())throw new IllegalStateException("Empty native hand required");
+                      var hit=new BlockHitResult(Vec3.atCenterOf(pos).add(0,0,-.5),Direction.NORTH,pos,false);
+                      record("CLIENT_NATIVE_CLICK_"+type);
+                      var result=mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);
+                      record("CLIENT_NATIVE_RESULT_"+type+"_"+result);
+                  }
+                  private static boolean atBloom(Minecraft mc,BlockPos pos){
+                      var state=mc.level.getBlockState(pos);
+                      return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals("raidblooms:bloom")&&
+                          state.toString().contains("open=true")&&Math.abs(mc.player.getX()-(pos.getX()+.5))<.1&&
+                          Math.abs(mc.player.getY()+60)<.1&&Math.abs(mc.player.getZ()+2.5)<.1;
+                  }
+                  private static void tick(ClientTickEvent.Post event){
+                      var mc=Minecraft.getInstance();
+                      if(exists("server-complete")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null){
+                          String current=mc.screen==null?"none":mc.screen.getClass().getSimpleName();
+                          if(!current.equals(lastConnection)){lastConnection=current;record("NATIVE_CONNECTION_SCREEN_"+current);}return;
+                      }
+                      if(++ticks>6000)throw new IllegalStateException("Dedicated client observer deadline");
+                      if(!ready){book(mc);return;}
+                      if(mc.screen!=null)return;
+                      if(exists("fire-ready")&&!fireClicked&&atBloom(mc,FIRE)){fireClicked=true;click(mc,FIRE,"FIRE");}
+                      if(exists("fairy-ready")&&!fairyClicked&&atBloom(mc,FAIRY)){fairyClicked=true;click(mc,FAIRY,"FAIRY");}
+                  }
+              }
+              private static final class ServerProbe{
+                  private static int stage=-1,ticks,wait;
+                  private static boolean interaction,qualified;
+                  private static String fireResult="UNTESTED",fairyResult="UNTESTED";
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ServerProbe::tick);
+                      NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,ServerProbe::interaction);
+                  }
+                  private static void cmd(MinecraftServer s,String value){s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),value);}
+                  private static boolean ordinary(ServerPlayer p){
+                      return p.serverLevel().getServer().isDedicatedServer()&&!p.hasPermissions(2)&&
+                          p.gameMode.getGameModeForPlayer()==GameType.SURVIVAL&&
+                          System.getProperty("raidblooms.devPortals")==null&&!ModList.get().isLoaded("asymmetricbattles");
+                  }
+                  private static boolean near(ServerPlayer p,BlockPos b){
+                      return Math.abs(p.getX()-b.getX()-.5)<.1&&Math.abs(p.getY()+60)<.1&&Math.abs(p.getZ()+2.5)<.1;
+                  }
+                  private static boolean room(MinecraftServer s,ServerPlayer p)throws Exception{
+                      Class<?> c=Class.forName("dev.anya.raidblooms.PreviewPortals");
+                      var m=c.getDeclaredMethod("roomFor",MinecraftServer.class,UUID.class);m.setAccessible(true);
+                      return m.invoke(null,s,p.getUUID())!=null;
+                  }
+                  private static boolean ticket(MinecraftServer s,ServerPlayer p)throws Exception{
+                      var folder=s.getWorldPath(LevelResource.ROOT).resolve("raidblooms-preview");
+                      if(!Files.isDirectory(folder))return false;
+                      try(var stream=Files.list(folder)){return stream.anyMatch(f->f.getFileName().toString().contains(p.getUUID().toString())&&f.getFileName().toString().endsWith(".json"));}
+                  }
+                  private static void interaction(PlayerInteractEvent.RightClickBlock event){
+                      if(stage!=2&&stage!=4)return;
+                      if(interaction||!(event.getEntity() instanceof ServerPlayer p)||!p.getName().getString().equals(PLAYER)||
+                         event.getHand()!=InteractionHand.MAIN_HAND)return;
+                      BlockPos expected=stage==2?FIRE:FAIRY;
+                      if(!event.getPos().equals(expected))return;
+                      var block=p.serverLevel().getBlockState(expected);
+                      qualified=ordinary(p)&&block.toString().contains("open=true")&&p.getMainHandItem().isEmpty();
+                      interaction=true;
+                      record("SERVER_ORDINARY_PRE_INTERACTION type="+(stage==2?"fire":"fairy")+" survival="+
+                          (p.gameMode.getGameModeForPlayer()==GameType.SURVIVAL)+" op="+p.hasPermissions(2)+
+                          " open="+block.toString().contains("open=true")+" qualified="+qualified);
+                  }
+                  private static void finish(MinecraftServer s)throws Exception{
+                      Files.writeString(OUT.resolve("dedicated-result.txt"),"DEDICATED_REGULAR_SURVIVAL=true\nDEVELOPER_PORTAL_PROPERTY_ABSENT=true\nNPC_FREE=true\nFIRE_PERMISSION="+fireResult+"\nFAIRY_PERMISSION="+fairyResult+"\n");
+                      mark("server-complete");stage=5;
+                  }
+                  private static void tick(ServerTickEvent.Post event){
+                      var s=event.getServer();
+                      try{
+                          if(stage==-1){requirePair();if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");mark("server-ready");record("DEDICATED_EXACT_PAIR_LOADED");stage=0;return;}
+                          if(stage==5)return;
+                          if(++ticks>9000)throw new IllegalStateException("Dedicated permission deadline stage "+stage);
+                          var p=s.getPlayerList().getPlayerByName(PLAYER);if(p==null)return;
+                          if(stage==0){
+                              if(!exists("client-ready"))return;
+                              if(!ordinary(p)||!active(p).equals("cave_dweller"))throw new IllegalStateException("Regular survival origin player required");
+                              record("SERVER_ORDINARY_PERMISSION survival=true op=false dedicated=true developer_flag_absent=true asymmetric_absent=true");
+                              cmd(s,"gamerule doMobSpawning false");cmd(s,"gamerule doDaylightCycle false");cmd(s,"time set 6000");
+                              cmd(s,"fill -12 -61 -12 12 -61 12 minecraft:stone");
+                              cmd(s,"fill -12 -60 -12 12 -56 12 minecraft:air");
+                              cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
+                              cmd(s,"setblock 8 -60 0 raidblooms:bloom[raid_type=fairy]");
+                              cmd(s,"tp "+PLAYER+" 0.5 -60 -2.5 0 15");stage=1;wait=0;return;
+                          }
+                          if(stage==1||stage==3){
+                              BlockPos pos=stage==1?FIRE:FAIRY;
+                              if(!near(p,pos)||!p.serverLevel().getBlockState(pos).toString().contains("open=true"))return;
+                              if(++wait<40)return;
+                              interaction=false;qualified=false;
+                              mark(stage==1?"fire-ready":"fairy-ready");stage=stage==1?2:4;wait=0;return;
+                          }
+                          if(stage==2||stage==4){
+                              if(++wait<160)return;
+                              if(!interaction||!qualified)throw new IllegalStateException("Qualified native ordinary interaction missing");
+                              BlockPos pos=stage==2?FIRE:FAIRY;
+                              String type=stage==2?"FIRE":"FAIRY";
+                              boolean moved=!p.serverLevel().dimension().location().toString().equals("minecraft:overworld")||!near(p,pos);
+                              boolean room=room(s,p),ticket=ticket(s,p);
+                              String result=!moved&&!room&&!ticket?"BLOCKED":"ENTRY_OR_ROOM_OBSERVED";
+                              record("SERVER_ORDINARY_"+type+"_OUTCOME_"+result+" moved="+moved+" room="+room+" ticket="+ticket);
+                              if(stage==2){fireResult=result;if(!result.equals("BLOCKED")){finish(s);return;}
+                                  cmd(s,"tp "+PLAYER+" 8.5 -60 -2.5 0 15");stage=3;wait=0;return;}
+                              fairyResult=result;finish(s);
+                          }
+                      }catch(Exception e){record("DEDICATED_FIXTURE_ERROR_"+e.getClass().getSimpleName());throw new IllegalStateException(e);}
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_frame_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-frame-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_frame_probe"
+          version="1"
+          displayName="Disposable ordinary dedicated observer"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="raidblooms"
+          type="required"
+          versionRange="[0.1.0-dev.15]"
+          ordering="AFTER"
+          side="BOTH"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="anyas_true_origins"
+          type="required"
+          versionRange="[0.3.0-standalone.3-integration.review.4-cumulative-private]"
+          ordering="AFTER"
+          side="BOTH"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          [
+            {
+              "name": "Cobblemon-neoforge-1.8.4+1.21.1.jar",
+              "size": 141635727,
+              "sha512": "060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04",
+              "url": "https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar"
+            },
+            {
+              "name": "iris-neoforge-1.8.14-beta.1+mc1.21.1.jar",
+              "size": 2540723,
+              "sha512": "33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5",
+              "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar"
+            },
+            {
+              "name": "kotlinforforge-5.12.0-all.jar",
+              "size": 7279276,
+              "sha512": "a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8",
+              "url": "https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar"
+            },
+            {
+              "name": "sodium-neoforge-0.8.13+mc1.21.1.jar",
+              "size": 1292934,
+              "sha512": "4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390",
+              "url": "https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar"
+            }
+          ]
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import hashlib,json,os,re,shutil,subprocess,time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command,mod_loader,utils
+          from PIL import Image,ImageStat
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only the bounded disposable hosted branch is allowed")
+          root=Path(os.environ["RUNNER_TEMP"])/"raidbloom-ordinary-dedicated"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]);java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames";shared=root/"shared";launcher=root/"launcher";server=root/"dedicated";client=root/"client"
+          raid=repo/"test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar"
+          origins=repo/"test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar"
+          def checked(body,alg,digest):
+              if hashlib.new(alg,body).hexdigest()!=digest:raise RuntimeError("Digest mismatch")
+              return body
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError("Public download failed") from None
+                      time.sleep(2**i)
+          def report(seen):
+              for role in ("server","client"):
+                  p=frames/(role+".log")
+                  if not p.is_file():continue
+                  lines=p.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:
+                      if re.fullmatch(r"[A-Za-z0-9_.=+ -]{1,600}",line):print("ORDINARY_DEDICATED",role,line,flush=True)
+                  seen[role]=len(lines)
+          def wait_marker(name,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(seen)
+                  if (frames/name).is_file():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(role+" stopped before "+name+" exit="+str(p.returncode))
+                  time.sleep(3)
+              raise TimeoutError(name)
+          def populate(folder,render):
+              mods=folder/"mods";mods.mkdir(parents=True)
+              for jar in shared.glob("*.jar"):
+                  if jar.name=="neoforge-installer.jar":continue
+                  if not render and (jar.name.startswith("iris-")or jar.name.startswith("sodium-")):continue
+                  os.link(jar,mods/jar.name)
+          def prepare():
+              for path in (frames,shared,launcher,server,client):path.mkdir()
+              for jar,sha,size in ((raid,"60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368",315590),
+                  (origins,"2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66",716267)):
+                  body=checked(jar.read_bytes(),"sha256",sha);assert len(body)==size
+                  (shared/jar.name).write_bytes(body);print("EXACT_INPUT",jar.name,"sha256="+sha,flush=True)
+              for dep in json.loads((root/"deps.json").read_text(encoding="utf-8-sig")):
+                  body=checked(fetch(dep["url"]),"sha512",dep["sha512"]);assert len(body)==dep["size"];(shared/dep["name"]).write_bytes(body)
+              observer=list((root/"probe/build/libs").glob("*.jar"));assert len(observer)==1
+              shutil.copy2(observer[0],shared/observer[0].name)
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a"))
+              populate(server,False);populate(client,True)
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=4\nsimulation-distance=4\nmax-players=1\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              (client/"config").mkdir();(client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:4\nsimulationDistance:4\n"
+                  "enableVsync:false\nmaxFps:30\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java));return version
+          def main():
+              version=prepare();processes={};logs={};seen={}
+              try:
+                  server_args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",
+                    f"-Draidbloom.ordinaryEvidence={frames}","-Draidbloom.ordinaryRole=server",
+                    "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+                  logs["server"]=(root/"server-local.log").open("wb")
+                  processes["server"]=subprocess.Popen(server_args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
+                  wait_marker("server-ready",processes,seen,360)
+                  opts=utils.generate_test_options()
+                  opts.update(username="OrdinaryFixture",executablePath=str(java),gameDirectory=str(client),
+                    jvmArguments=["-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=3",f"-Draidbloom.ordinaryEvidence={frames}","-Draidbloom.ordinaryRole=client"],
+                    customResolution=True,resolutionWidth="854",resolutionHeight="480")
+                  args=command.get_minecraft_command(version,str(launcher),opts)
+                  assert not any("raidblooms.devPortals" in x for x in args+server_args)
+                  args.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+                  logs["client"]=(root/"client-local.log").open("wb")
+                  processes["client"]=subprocess.Popen(args,cwd=client,stdout=logs["client"],stderr=subprocess.STDOUT)
+                  wait_marker("server-complete",processes,seen,720)
+                  processes["client"].wait(timeout=120)
+                  if processes["client"].returncode!=0:raise RuntimeError("Native client shutdown failure")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush();processes["server"].wait(timeout=120)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated shutdown failure")
+                  report(seen)
+                  receipt=(frames/"dedicated-result.txt").read_text()
+                  print("ORDINARY_DEDICATED_RECEIPT\n"+receipt,flush=True)
+                  file=frames/"ordinary-dedicated-book.png"
+                  with Image.open(file) as img:
+                      img.load();assert max(ImageStat.Stat(img.convert("RGB")).stddev)>=3
+                      print("NATIVE_FRAME ordinary-dedicated-book",img.size,hashlib.sha256(file.read_bytes()).hexdigest(),flush=True)
+                  if "FIRE_PERMISSION=BLOCKED" not in receipt or "FAIRY_PERMISSION=BLOCKED" not in receipt:
+                      raise RuntimeError("Observed dedicated behavior differed from the permission gate under test")
+                  print("PASS reproduced dedicated flag-off portal refusal for regular survival on both types; production gameplay permission remains blocked",flush=True)
+              finally:
+                  report(seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-ordinary-dedicated'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile ordinary dedicated observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-ordinary-dedicated'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Start flag-off dedicated server and ordinary native client
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-ordinary-dedicated/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary dedicated survival check failed' }
+      - name: Upload portal lifecycle receipt and progress
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-pair-ordinary-dedicated-permission
+          path: |
+            ${{ runner.temp }}/raidbloom-ordinary-dedicated/frames/*.png
+            ${{ runner.temp }}/raidbloom-ordinary-dedicated/frames/*.log
+            ${{ runner.temp }}/raidbloom-ordinary-dedicated/frames/dedicated-result.txt
+            ${{ runner.temp }}/raidbloom-ordinary-dedicated/frames/server-complete
+          if-no-files-found: ignore
+          retention-days: 3
