@@ -54,6 +54,10 @@ jobs:
           import net.minecraft.world.level.GameRules;
           import net.minecraft.world.level.levelgen.presets.WorldPresets;
           import net.minecraft.core.BlockPos;
+          import net.minecraft.core.particles.DustParticleOptions;
+          import net.minecraft.core.particles.ParticleType;
+          import net.minecraft.resources.ResourceLocation;
+          import org.joml.Vector3f;
           import net.minecraft.core.registries.BuiltInRegistries;
           import net.minecraft.world.level.Level;
           import net.minecraft.server.MinecraftServer;
@@ -176,6 +180,21 @@ jobs:
                       cmd(s,"tp @a 0.5 -60 "+Z[step]+" 0 -5");
                   });
               }
+              @SuppressWarnings("unchecked")
+              private static void particleControl(Minecraft mc) {
+                  var id = ResourceLocation.fromNamespaceAndPath("raidblooms","bloom_light");
+                  var registered = BuiltInRegistries.PARTICLE_TYPE.getOptional(id).orElseThrow();
+                  final var type = (ParticleType<DustParticleOptions>) registered;
+                  int created = 0;
+                  for (int side : new int[]{-1,1}) {
+                      var options = new DustParticleOptions(side<0 ? new Vector3f(1f,.12f,.07f) : new Vector3f(.07f,.65f,1f),2f) {
+                          @Override public ParticleType<DustParticleOptions> getType() {return type;}
+                      };
+                      for (int i=0;i<18;i++)
+                          if (mc.particleEngine.createParticle(options,.5+side*(2.4+(i%3)*.12),-57.4+(i/3)*.18,0,0,0,0)!=null) created++;
+                  }
+                  record("INJECTED_CONTROL provider_created="+created+"/36 total_particles="+mc.particleEngine.countParticles());
+              }
               private static void tick(ClientTickEvent.Post event) {
                   Minecraft mc = Minecraft.getInstance();
                   clientTicks++;
@@ -204,21 +223,25 @@ jobs:
                   ticks++;
                   progress(mc,"settling_frame");
                   // Long enough to clear the prior state's particles; several actual framebuffer samples.
-                  if (ticks != 240 && ticks != 280 && ticks != 320) return;
+                  boolean baseline=ticks==240 || ticks==280 || ticks==320;
+                  boolean control=stage==2 && ticks==328;
+                  if (stage==2 && ticks==324) particleControl(mc);
+                  if (!baseline && !control) return;
                   try {
                       Files.createDirectories(OUT);
                       try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-                          image.writeToFile(OUT.resolve(NAME[stage]+"-"+ticks+".png"));
-                          record("frame_written="+NAME[stage]+"-"+ticks);
+                          String frame=control ? "INJECTED-positive-control" : NAME[stage]+"-"+ticks;
+                          image.writeToFile(OUT.resolve(frame+".png"));
+                          record("frame_written="+frame+" total_particles="+mc.particleEngine.countParticles());
                       }
                       Files.writeString(OUT.resolve("receipt.txt"),
                           NAME[stage]+" tick="+ticks+" feet="+mc.player.position()+" eyeY="+mc.player.getEyeY()+
                           " yaw="+mc.player.getYRot()+" pitch="+mc.player.getXRot()+" fire="+fire+" water="+water+
                           " iris=true sodium=true renderer="+GL11.glGetString(GL11.GL_RENDERER)+" gl="+GL11.glGetString(GL11.GL_VERSION)+"\n",
                           StandardOpenOption.CREATE,StandardOpenOption.APPEND);
-                      if (ticks == 320) {
+                      if (control || (ticks == 320 && stage != 2)) {
                           stage++;ticks=0;
-                          if (stage == 3) Files.writeString(OUT.resolve("complete.txt"),"9 framebuffer captures; no private shader staged\n");
+                          if (stage == 3) Files.writeString(OUT.resolve("complete.txt"),"9 natural framebuffer captures; 1 separately labeled injected control; no private shader staged\n");
                           else {record("fixture_position_requested="+stage);position(mc,stage);}
                       }
                   } catch (Exception e) {throw new RuntimeException("Frame write failed",e);}
@@ -403,6 +426,11 @@ jobs:
                           stat=ImageStat.Stat(img.convert("RGB"))
                           if max(stat.stddev)<3: raise RuntimeError("Blank framebuffer: "+file.name)
                           print("FRAME",file.name,img.size,hashlib.sha256(file.read_bytes()).hexdigest(),flush=True)
+              control=frames/"INJECTED-positive-control.png"
+              with Image.open(control) as im:
+                  im.load()
+                  assert im.size == (854,480), im.size
+              print("INJECTED CONTROL",control.name,hashlib.sha256(control.read_bytes()).hexdigest(),flush=True)
               print((frames/"receipt.txt").read_text(),flush=True)
               print("Nine nonblank native framebuffer samples; visual comparison requires reviewing PNGs.",flush=True)
           
