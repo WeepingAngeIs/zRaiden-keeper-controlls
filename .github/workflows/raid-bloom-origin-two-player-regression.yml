@@ -1,0 +1,615 @@
+name: Origins healthy and fresh two-player recovery.1 regression
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-origin-two-player-regression.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-origin-two-player-regression
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 58
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare two-player Origins regression harness
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          
+          @Mod("raidbloom_player_regression_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("raidbloom.playerEvidence"));
+              private static final String PHASE=System.getProperty("raidbloom.playerPhase");
+              private static final String ROLE=System.getProperty("raidbloom.playerRole");
+              private static final String HEALTHY="HealthyFixture",FRESH="FreshFixture";
+              private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final String DEFAULT="anyas_true_origins:cave_dweller";
+              private static boolean serverInitialized,healthyPrepared,freshPrepared;
+              private static boolean clientInitialized,bookWasOpen,requested;
+              private static int healthyTicks,freshTicks,settle,clientTicks,bookTicks,bookOpenings,stage;
+              private static int healthyAnnouncements,freshAnnouncements;
+              private static int initialHealthyBooks,initialFreshBooks;
+              private static String lastScreen="",firstEntry="";
+              private static boolean seed(){return PHASE.equals("seed");}
+              private static boolean restart(){return PHASE.equals("restart");}
+              private static String nameForRole(){return ROLE.equals("healthy")?HEALTHY:FRESH;}
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null||
+                     System.getProperty("anyas_true_origins.farmMountTest")!=null)
+                      throw new IllegalStateException("Developer properties must be absent");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();
+                  else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+              }
+              private static void log(String line){
+                  try{Files.writeString(OUT.resolve(PHASE+"-"+ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception ex){throw new IllegalStateException(ex);}
+              }
+              private static void write(String name,String text){try{Files.writeString(OUT.resolve(name),text+"\n");}catch(Exception e){throw new IllegalStateException(e);}}
+              private static String read(String name){try{return Files.readString(OUT.resolve(name)).trim();}catch(Exception e){throw new IllegalStateException(e);}}
+              private static void mark(String name){write(PHASE+"-"+name,"observed");}
+              private static boolean exists(String name){return Files.exists(OUT.resolve(PHASE+"-"+name));}
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  for(String id:List.of("anyas_true_origins","raidblooms","cobblemon","cobblemonraiddens","asymmetricbattles","geckolib"))
+                      if(!mods.isLoaded(id))throw new IllegalStateException("Missing "+id);
+                  for(String id:List.of("neoorigins","origins_furries","origins_fantasy","origins_classes_ex"))
+                      if(mods.isLoaded(id))throw new IllegalStateException("Unexpected legacy mod "+id);
+                  var version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
+                  String expected="0.3.0-standalone.3-integration.review.4-cumulative-private"+(seed()?"":"-legacy-recovery.1");
+                  if(!version.equals(expected))throw new IllegalStateException("Unexpected Origins version "+version);
+                  log("EXACT_ORIGIN_VERSION "+version);
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static CompoundTag tag(ServerPlayer p)throws Exception{
+                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var selection=origins.getDeclaredField("SELECTION");selection.setAccessible(true);
+                  return (CompoundTag)p.getData((java.util.function.Supplier)selection.get(null));
+              }
+              private static String assigned(ServerPlayer p)throws Exception{
+                  var method=Class.forName("dev.anya.trueorigins.Selection").getDeclaredMethod("assigned",CompoundTag.class);
+                  method.setAccessible(true);Object id=method.invoke(null,tag(p));return id==null?"none":id.toString();
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  var method=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
+                  method.setAccessible(true);return (String)method.invoke(null,p);
+              }
+              private static int books(ServerPlayer p){
+                  int count=0;for(int i=0;i<p.getInventory().getContainerSize();i++){
+                      var stack=p.getInventory().getItem(i);
+                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=stack.getCount();
+                  }return count;
+              }
+              private static void ordinary(ServerPlayer p){
+                  if(p.hasPermissions(2)||p.isSpectator()||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)
+                      throw new IllegalStateException("Non-OP survival required: "+p.getName().getString());
+              }
+              private static void verify(ServerPlayer p,String expected,int bookCount)throws Exception{
+                  ordinary(p);
+                  String actual=assigned(p),effective=active(p);
+                  log("PLAYER_STATE "+p.getName().getString()+" uuid="+p.getUUID()+" assigned="+actual+
+                      " active="+effective+" books="+books(p)+" survival=true op=false");
+                  if(!actual.equals(expected)||!effective.equals(ResourceLocation.parse(expected).getPath()))
+                      throw new IllegalStateException("Unexpected active selection for "+p.getName().getString());
+                  if(books(p)!=bookCount||bookCount>1)throw new IllegalStateException("Book count changed");
+              }
+              private static void unassigned(ServerPlayer p)throws Exception{
+                  ordinary(p);String actual=assigned(p);
+                  log("UNASSIGNED_PLAYER "+p.getName().getString()+" uuid="+p.getUUID()+" assigned="+actual+" active="+active(p)+" books="+books(p)+" survival=true op=false");
+                  if(!actual.equals("none")||books(p)!=1)throw new IllegalStateException("Fresh player must be unassigned with exactly one initial Book");
+              }
+              private static void serverTick(ServerTickEvent.Post event){
+                  if(exists("done"))return;
+                  MinecraftServer s=event.getServer();
+                  if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");
+                  if(!serverInitialized){requireMods();serverInitialized=true;mark("server-started");}
+                  ServerPlayer h=s.getPlayerList().getPlayerByName(HEALTHY),f=s.getPlayerList().getPlayerByName(FRESH);
+                  try{
+                      if(h!=null){ordinary(h);healthyTicks++;if(healthyTicks>9000)throw new IllegalStateException("Healthy fixture deadline");}
+                      if(f!=null){ordinary(f);freshTicks++;if(freshTicks>9000)throw new IllegalStateException("Fresh fixture deadline");}
+                      if(!healthyPrepared&&h!=null&&healthyTicks>35){
+                          if(seed()){
+                              unassigned(h);initialHealthyBooks=books(h);
+                          }else{
+                              initialHealthyBooks=Integer.parseInt(read("healthy-book-count.txt"));
+                              verify(h,read("healthy-selected.txt"),initialHealthyBooks);
+                          }
+                          healthyPrepared=true;mark("healthy-before");
+                      }
+                      if(seed()){
+                          if(healthyPrepared&&h!=null&&exists("healthy-observed")&&++settle>60){
+                              String id=read("healthy-selected.txt");
+                              if(id.equals(DEFAULT))throw new IllegalStateException("Healthy seed and fresh default would be identical");
+                              verify(h,id,initialHealthyBooks);
+                              write("healthy-book-count.txt",Integer.toString(initialHealthyBooks));
+                              write("healthy-uuid.txt",h.getUUID().toString());
+                              log("R4_HEALTHY_SEED_PERSISTED");mark("done");
+                          }return;
+                      }
+                      if(!freshPrepared&&f!=null&&h!=null&&healthyPrepared&&freshTicks>35){
+                          if(h.getUUID().equals(f.getUUID()))throw new IllegalStateException("Players unexpectedly share identity");
+                          if(!h.getUUID().toString().equals(read("healthy-uuid.txt")))throw new IllegalStateException("Healthy UUID changed");
+                          verify(h,read("healthy-selected.txt"),initialHealthyBooks);
+                          if(restart()){
+                              if(!f.getUUID().toString().equals(read("fresh-uuid.txt")))throw new IllegalStateException("Fresh UUID changed");
+                              initialFreshBooks=Integer.parseInt(read("fresh-book-count.txt"));
+                              verify(f,read("fresh-selected.txt"),initialFreshBooks);
+                          }else{
+                              unassigned(f);initialFreshBooks=books(f);
+                              write("fresh-uuid.txt",f.getUUID().toString());
+                              write("fresh-book-count.txt",Integer.toString(initialFreshBooks));
+                          }
+                          freshPrepared=true;mark("fresh-before");mark("both-ready");
+                          log("TWO_DISTINCT_NON_OP_PLAYERS_CONNECTED");
+                      }
+                      if(healthyPrepared&&freshPrepared&&h!=null&&f!=null&&exists("healthy-observed")&&exists("fresh-observed")&&++settle>60){
+                          String healthy=read("healthy-selected.txt"),fresh=read("fresh-selected.txt");
+                          if(healthy.equals(fresh)||!fresh.equals(DEFAULT))throw new IllegalStateException("Distinct expected initial Origin selections missing");
+                          verify(h,healthy,initialHealthyBooks);verify(f,fresh,initialFreshBooks);
+                          log(restart()?"TWO_PLAYER_RESTART_STATE_PASS":"TWO_PLAYER_INDEPENDENT_SELECTION_PASS");
+                          mark("done");
+                      }
+                  }catch(Exception e){log("SERVER_REGRESSION_ERROR "+e);throw new IllegalStateException(e);}
+              }
+              private static final class ClientSide {
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ClientSide::tick);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::chat);
+                  }
+                  private static void chat(ClientChatReceivedEvent.System event){
+                      String message=event.getMessage().getString();
+                      if(message.startsWith(HEALTHY+" chose ")){healthyAnnouncements++;log("NATIVE_ANNOUNCEMENT healthy="+healthyAnnouncements+" "+message);}
+                      if(message.startsWith(FRESH+" chose ")){freshAnnouncements++;log("NATIVE_ANNOUNCEMENT fresh="+freshAnnouncements+" "+message);}
+                  }
+                  private static Object field(Object o,String name)throws Exception{
+                      var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);
+                  }
+                  private static Object invoke(Object o,String method)throws Exception{
+                      var m=o.getClass().getDeclaredMethod(method);m.setAccessible(true);return m.invoke(o);
+                  }
+                  private static String view(Object screen)throws Exception{return invoke(field(screen,"packet"),"view").toString();}
+                  private static String entry(Object screen)throws Exception{
+                      var entries=(List<?>)field(screen,"entries");int page=(Integer)field(screen,"page");
+                      if(page<0||page>=entries.size())throw new IllegalStateException("Displayed page index invalid");
+                      return invoke(entries.get(page),"id").toString();
+                  }
+                  private static Button button(Minecraft mc,String key,String fallback){
+                      for(var child:mc.screen.children())if(child instanceof Button b&&b.visible&&b.active){
+                          var t=b.getMessage().getContents();
+                          if((t instanceof TranslatableContents k&&k.getKey().equals(key))||b.getMessage().getString().equals(fallback))return b;
+                      }return null;
+                  }
+                  private static Button choose(Minecraft mc){return button(mc,"book.anyas_true_origins.choose","Choose this Origin");}
+                  private static void capture(Minecraft mc,String filename)throws Exception{
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(filename));}
+                  }
+                  private static boolean choosing(){return seed()||(!restart()&&ROLE.equals("fresh"));}
+                  private static boolean expectedAnnouncements(){
+                      if(seed())return healthyAnnouncements==1&&freshAnnouncements==0;
+                      if(restart())return healthyAnnouncements==0&&freshAnnouncements==0;
+                      return healthyAnnouncements==0&&freshAnnouncements==1;
+                  }
+                  private static void tick(ClientTickEvent.Post event){
+                      var mc=Minecraft.getInstance();
+                      if(exists("done")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++clientTicks>9000)throw new IllegalStateException("Native fixture deadline");
+                      if(!clientInitialized){
+                          requireMods();clientInitialized=true;
+                          log("NATIVE_CONNECTED name="+mc.player.getName().getString());
+                          if(!mc.player.getName().getString().equals(nameForRole()))throw new IllegalStateException("Wrong native player");
+                          mark(ROLE+"-connected");
+                      }
+                      var screen=mc.screen;
+                      String screenName=screen==null?"none":screen.getClass().getName();
+                      if(!lastScreen.equals(screenName)){lastScreen=screenName;log("NATIVE_SCREEN "+screenName);}
+                      boolean open=screenName.equals(BOOK);
+                      if(open&&!bookWasOpen){bookOpenings++;bookTicks=0;log("NATIVE_BOOK_OPENING "+bookOpenings);}
+                      bookWasOpen=open;if(open)bookTicks++;
+                      if(healthyAnnouncements>1||freshAnnouncements>1)throw new IllegalStateException("Duplicate selection announcement");
+                      try{
+                          if(open&&!choosing()&&!view(screen).equals("READ"))
+                              throw new IllegalStateException("Previously assigned player received a replacement prompt");
+                          if(stage==0&&!open&&screen==null&&!requested&&clientTicks>180&&exists(ROLE+"-before")){
+                              requested=true;mc.player.connection.sendCommand("trueorigins book");log("ORDINARY_BOOK_COMMAND_SENT");return;
+                          }
+                          if(stage==0&&open&&bookTicks>80&&exists(ROLE+"-before")){
+                              if(!seed()&&choosing()&&(!exists("both-ready")||!exists("healthy-read")))return;
+                              String mode=view(screen);
+                              log("NATIVE_BOOK_VIEW "+mode);
+                              if(!choosing()){
+                                  if(!mode.equals("READ")||choose(mc)!=null||!entry(screen).equals(read(ROLE+"-selected.txt"))||bookOpenings!=1)
+                                      throw new IllegalStateException("Healthy/readback Book differs from saved Origin");
+                                  capture(mc,PHASE+"-"+ROLE+"-readback.png");
+                                  log("NATIVE_READBACK "+entry(screen)+" openings=1");
+                                  mark(ROLE+"-read");stage=3;return;
+                              }
+                              if((!mode.equals("WELCOME")&&!mode.equals("OPTIONAL"))||choose(mc)==null)
+                                  throw new IllegalStateException("Fresh native chooser missing");
+                              firstEntry=entry(screen);
+                              if(seed()){
+                                  Button next=button(mc,"book.anyas_true_origins.next","Next");
+                                  if(next==null)throw new IllegalStateException("Need distinct healthy seed Origin");
+                                  next.onPress();stage=1;bookTicks=0;return;
+                              }
+                              if(!firstEntry.equals(DEFAULT))throw new IllegalStateException("Fresh configured first Origin was different: "+firstEntry);
+                              stage=1;
+                          }
+                          if(stage==1&&open&&bookTicks>35){
+                              String id=entry(screen);
+                              if(seed()&&(id.equals(firstEntry)||id.equals(DEFAULT)))throw new IllegalStateException("Healthy seed Next did not select distinct eligible entry");
+                              if(choose(mc)==null)throw new IllegalStateException("Eligible native selection button unavailable");
+                              write(ROLE+"-selected.txt",id);
+                              capture(mc,PHASE+"-"+ROLE+"-chooser.png");
+                              log("NATIVE_CHOOSE_PRESSED "+id+" count=1");
+                              choose(mc).onPress();stage=2;return;
+                          }
+                          if(stage==2&&!open&&screen==null&&expectedAnnouncements()){
+                              if(bookOpenings!=1)throw new IllegalStateException("Unexpected additional chooser");
+                              log("NATIVE_SELECTION_COMPLETE healthy_announcements="+healthyAnnouncements+" fresh_announcements="+freshAnnouncements);
+                              mark(ROLE+"-observed");stage=4;
+                          }
+                          if(stage==3&&expectedAnnouncements()&&(restart()||exists("fresh-observed"))){
+                              if(!open||bookOpenings!=1||choose(mc)!=null)throw new IllegalStateException("Readback changed into another prompt");
+                              log("NATIVE_READBACK_COMPLETE healthy_announcements="+healthyAnnouncements+" fresh_announcements="+freshAnnouncements);
+                              mark(ROLE+"-observed");stage=4;
+                          }
+                      }catch(Exception ex){log("NATIVE_REGRESSION_ERROR "+ex);throw new IllegalStateException(ex);}
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_player_regression_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-player-regression-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_player_regression_probe"
+          version="1"
+          displayName="Disposable two-player Origins observer"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, json, os, shutil, subprocess, time, uuid
+          from pathlib import Path
+          import nbtlib
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image
+          
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only bounded public hosted branch permitted")
+          root=Path(os.environ["RUNNER_TEMP"])/"raidbloom-player-regression"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]);java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames";shared=root/"shared";launcher=root/"launcher";server=root/"dedicated";world=server/"fixture"
+          players={"healthy":"HealthyFixture","fresh":"FreshFixture"}
+          common=[
+              ("Cobblemon-neoforge-1.8.4+1.21.1.jar","https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar","sha512","060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04"),
+              ("kotlinforforge-5.12.0-all.jar","https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar","sha512","a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8"),
+              ("cobblemonraiddens-neoforge-0.14.5-1.21.1.jar","https://edge.forgecdn.net/files/10110/130/cobblemonraiddens-neoforge-0.14.5-1.21.1.jar","sha256","727ef6f46f9fa468f5c817c67163826516c92b84f2eb4ebd3128a928b82d2992"),
+              ("asymmetricbattles-neoforge-1.5.5-1.21.1.jar","https://edge.forgecdn.net/files/10107/731/asymmetricbattles-neoforge-1.5.5-1.21.1.jar","sha256","9a369734efb8cb1326ea9ca3ddfbca7a5134cc1415ac341a86f9fe07be3d42c7"),
+              ("geckolib-neoforge-1.21.1-4.9.3.jar","https://edge.forgecdn.net/files/8893/490/geckolib-neoforge-1.21.1-4.9.3.jar","sha256","20a1995e4074f387ff549e2c57ea79dd7d41ee83c6afb9dd6a6e840e592d1c47"),
+          ]
+          
+          graphics=[
+              ("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar","https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar","sha512","33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5"),
+              ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
+          ]
+          
+          raid=("test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar",
+                "60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368",315590)
+          r4=("test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar",
+              "2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66",716267)
+          recovery=("test-builds/origins/review.4-legacy-recovery/Anyas-True-Origins-1.21.1-review.4-legacy-recovery-private.jar",
+                    "a4bb2b3088d6cc1a606609c19e6bc72e2d51412dd95d25c3fb1305910c1b7131",717847)
+          def note(msg):
+              print(msg,flush=True)
+              with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
+          
+          def checked(body,alg,digest,filename):
+              actual=hashlib.new(alg,body).hexdigest()
+              if actual!=digest:raise RuntimeError(f"Digest mismatch for {filename}: {actual}")
+              note(f"VERIFIED {filename} {alg}={actual}")
+              return body
+          
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError(f"Official public download failed: {url}") from None
+                      time.sleep(2**i)
+          
+          
+          def prepare():
+              for path in (frames,shared,launcher,server):path.mkdir()
+              for filename,url,algorithm,digest in common+graphics:
+                  (shared/filename).write_bytes(checked(fetch(url),algorithm,digest,filename))
+              for path,sha,size in (raid,r4,recovery):
+                  jar=repo/path
+                  body=checked(jar.read_bytes(),"sha256",sha,jar.name)
+                  if len(body)!=size:raise RuntimeError(f"Input size mismatch: {jar.name}")
+                  (shared/jar.name).write_bytes(body)
+              obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
+              shutil.copy2(obs[0],shared/"probe.jar")
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a",installer.name))
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=2\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+          
+          def populate(folder,phase,render):
+              mods=folder/"mods";mods.mkdir(parents=True,exist_ok=True)
+              for existing in mods.glob("*.jar"):existing.unlink()
+              selected=r4 if phase=="seed" else recovery
+              files=[item[0] for item in common]+["probe.jar",Path(raid[0]).name,Path(selected[0]).name]
+              if render:files += [item[0] for item in graphics]
+              for name in files:os.link(shared/name,mods/name)
+              return files
+          
+          def report(phase,seen):
+              for role in ("server","healthy","fresh"):
+                  path=frames/f"{phase}-{role}.log"
+                  if not path.is_file():continue
+                  lines=path.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:note(f"{phase.upper()} {role} {line}")
+                  seen[role]=len(lines)
+          
+          def wait_marker(phase,marker,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(phase,seen)
+                  if (frames/f"{phase}-{marker}").exists():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(f"{phase} {role} stopped before {marker}: exit={p.returncode}")
+                  time.sleep(2)
+              raise TimeoutError(f"{phase} {marker}")
+          
+          def properties(phase,role):
+              return [f"-Draidbloom.playerEvidence={frames}",f"-Draidbloom.playerPhase={phase}",f"-Draidbloom.playerRole={role}"]
+          
+          def assert_flags(args):
+              prohibited=("raidblooms.devPortals","anyas_true_origins.farmMountTest")
+              for key in ("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"):
+                  if any(flag in os.getenv(key,"") for flag in prohibited):raise RuntimeError("Unexpected developer property")
+              if any(flag in arg for arg in args for flag in prohibited):raise RuntimeError("Unexpected developer property")
+          
+          def client_args(phase,role,version):
+              client=root/f"{phase}-{role}-game";client.mkdir()
+              populate(client,phase,True)
+              (client/"config").mkdir()
+              (client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
+                  "enableVsync:false\nmaxFps:20\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              opts=utils.generate_test_options()
+              opts.update(username=players[role],executablePath=str(java),gameDirectory=str(client),
+                  jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",*properties(phase,role)],
+                  customResolution=True,resolutionWidth="854",resolutionHeight="480")
+              args=command.get_minecraft_command(version,str(launcher),opts)
+              assert_flags(args)
+              args.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+              return client,args
+          
+          def run_phase(phase,roles,version):
+              note("START_PHASE "+phase)
+              note("SERVER_MODS "+", ".join(populate(server,phase,False)))
+              processes={};logs={};seen={}
+              args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",*properties(phase,"server"),
+                  "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+              assert_flags(args)
+              try:
+                  logs["server"]=(frames/f"{phase}-server-runtime.log").open("wb")
+                  processes["server"]=subprocess.Popen(args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
+                  wait_marker(phase,"server-started",processes,seen,420)
+                  for role in roles:
+                      game,native_args=client_args(phase,role,version)
+                      logs[role]=(frames/f"{phase}-{role}-runtime.log").open("wb")
+                      processes[role]=subprocess.Popen(native_args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
+                      wait_marker(phase,role+"-connected",processes,seen,480)
+                  wait_marker(phase,"done",processes,seen,720)
+                  for role in roles:
+                      processes[role].wait(timeout=150)
+                      if processes[role].returncode!=0:raise RuntimeError(role+" client shutdown failed")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
+                  processes["server"].wait(timeout=150)
+                  if processes["server"].returncode!=0:raise RuntimeError("Server shutdown failed")
+                  report(phase,seen);note("PHASE_STOP "+phase+" all_exit=0")
+              finally:
+                  report(phase,seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  if not (frames/f"{phase}-done").exists():
+                      for role in ("server",*roles):
+                          path=frames/f"{phase}-{role}-runtime.log"
+                          if path.exists():
+                              print(f"{phase} {role} LAST RUNTIME LINES",flush=True)
+                              print("\n".join(path.read_text(encoding="utf8",errors="replace").splitlines()[-70:]),flush=True)
+          
+          def offline_uuid(name):
+              return str(uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:"+name).encode()).digest(),version=3))
+          
+          def find_key(node,key):
+              if isinstance(node,nbtlib.Compound):
+                  if key in node:return node[key]
+                  for child in node.values():
+                      found=find_key(child,key)
+                      if found is not None:return found
+              elif isinstance(node,nbtlib.List):
+                  for child in node:
+                      found=find_key(child,key)
+                      if found is not None:return found
+              return None
+          
+          def snapshot(phase,role):
+              player_id=offline_uuid(players[role])
+              doc=nbtlib.load(world/"playerdata"/(player_id+".dat"),gzipped=True)
+              selection=find_key(doc,"anyas_true_origins:selection")
+              if selection is None:raise RuntimeError("Saved standalone selection missing")
+              inv={int(stack["Slot"]):stack.snbt() for stack in doc["Inventory"]}
+              assigned=str(selection["layers"]["neoorigins:origin"])
+              expected=(frames/f"{role}-selected.txt").read_text().strip()
+              if assigned!=expected:raise RuntimeError(f"Saved selection mismatch: {assigned} != {expected}")
+              count=sum(int(stack.get("count",1)) for stack in doc["Inventory"] if str(stack["id"])=="anyas_true_origins:origin_book")
+              book_count=int((frames/f"{role}-book-count.txt").read_text().strip())
+              if count!=book_count:raise RuntimeError("Saved Book count differs from verified server inventory")
+              note(f"SAVED_STATE {phase} {role} uuid={player_id} assigned={assigned} books={count} inventory_slots={sorted(inv)}")
+              (frames/f"{phase}-{role}-saved.json").write_text(json.dumps({"selection":selection.snbt(),"inventory":inv,"uuid":player_id,"book_count":count},indent=2),encoding="utf8")
+              return assigned,inv,count
+          
+          def require_same(before,after,role):
+              if before!=after:raise RuntimeError(f"Origin or inventory changed across phase for {role}")
+              note(f"SAVED_ORIGIN_AND_INVENTORY_IDENTICAL {role}")
+          
+          def verify_announcements(phase,role,expected_healthy,expected_fresh):
+              log=(frames/f"{phase}-{role}.log").read_text(encoding="utf8")
+              actual=(log.count("NATIVE_ANNOUNCEMENT healthy="),log.count("NATIVE_ANNOUNCEMENT fresh="))
+              if actual!=(expected_healthy,expected_fresh):raise RuntimeError(f"{phase} {role} unexpected announcements: {actual}")
+              note(f"SINGLE_ANNOUNCEMENT_CHECK {phase} {role} healthy={actual[0]} fresh={actual[1]}")
+          
+          def screenshots():
+              for file in sorted(frames.glob("*.png")):
+                  with Image.open(file) as img:
+                      img.load();note(f"NATIVE_BOOK_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
+                  payload=base64.b64encode(file.read_bytes()).decode("ascii")
+                  for i in range(0,len(payload),4000):print(f"PLAYER_BOOK_PNG_B64 {file.name} {i//4000} {payload[i:i+4000]}",flush=True)
+          
+          def main():
+              version=prepare()
+              run_phase("seed",["healthy"],version)
+              old=snapshot("seed","healthy")
+              verify_announcements("seed","healthy",1,0)
+              new_id=offline_uuid(players["fresh"])
+              if (world/"playerdata"/(new_id+".dat")).exists():
+                  raise RuntimeError("Fresh account already had saved player data")
+              note("GENUINELY_NEW_ACCOUNT_NO_PRIOR_PLAYERDATA "+new_id)
+              run_phase("regression",["healthy","fresh"],version)
+              healthy=snapshot("regression","healthy");fresh=snapshot("regression","fresh")
+              require_same(old,healthy,"healthy R4 -> recovery.1")
+              if healthy[0]==fresh[0]:raise RuntimeError("Independent test selections not distinct")
+              for role in players:verify_announcements("regression",role,0,1)
+              run_phase("restart",["healthy","fresh"],version)
+              for role,previous in (("healthy",healthy),("fresh",fresh)):
+                  require_same(previous,snapshot("restart",role),role+" after independent reconnect")
+                  verify_announcements("restart",role,0,0)
+              screenshots()
+              note("PASS R4 healthy selection unaffected by recovery.1, ordinary fresh configured first selection, independent two-player state and reconnect without extra Book or duplicate announcements")
+              note("LIMIT no raid entry, riding, full pack, optional integrations, or live server tested; ordinary Raid Bloom dedicated entry remains blocked")
+          
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile two-player Origins observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Verify healthy and fresh non-OP selection and state after restart
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-player-regression/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Two-player Origins regression failed' }
+      - name: Preserve two-player observations and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-origins-two-player-state-evidence
+          path: |
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*.log
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*.json
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*-selected.txt
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*-book-count.txt
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*-uuid.txt
+          if-no-files-found: ignore
+          retention-days: 3
