@@ -170,13 +170,13 @@ jobs:
                   s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), command);
               }
               private static final BlockPos FIRE = new BlockPos(0,-60,0);
-              private static final BlockPos FAIRY = new BlockPos(2,-60,0);
+              private static final BlockPos FAIRY = new BlockPos(8,-60,0);
               private static final String POCKETS = "raidblooms:raid_pockets";
               private static final String BOOK_SCREEN = "dev.anya.trueorigins.client.OriginBookScreen";
               private static volatile boolean enteredServer, returnedServer, battleSeen, battleEnded;
               private static volatile UUID actionBattle;
               private static volatile int partyBefore=-1, partyAfter=-1;
-              private static int cycle, bookTicks, actions, captureTicks;
+              private static int cycle, bookTicks, actions, captureTicks, entryWait, entryAttempts;
               private static boolean bookCaptured, bookRequested, bookChosen, selectedBall, confirmedBall;
               private static boolean reopenRequested, battleFrame;
               private static void screenshot(Minecraft mc, String name) {
@@ -234,7 +234,7 @@ jobs:
                       cmd(s,"fill -10 -61 -10 10 -61 10 minecraft:smooth_stone");
                       cmd(s,"fill -5 -60 -5 5 -56 5 minecraft:air");
                       cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
-                      cmd(s,"setblock 2 -60 0 raidblooms:bloom[raid_type=fairy]");
+                      cmd(s,"setblock 8 -60 0 raidblooms:bloom[raid_type=fairy]");
                       try {
                           var player=s.getPlayerList().getPlayer(playerId);
                           if (player==null || partyCount(player)!=0) throw new IllegalStateException("Fresh empty player required");
@@ -254,17 +254,27 @@ jobs:
                       }
                       cmd(s,"tp @a 0.5 -60 -2.5 0 15");
                   });
+                  selectEmptyHand(mc);
+              }
+              private static void selectEmptyHand(Minecraft mc) {
                   for (int i=0;i<9;i++) if (mc.player.getInventory().getItem(i).isEmpty()) {
                       mc.player.getInventory().selected=i;return;
                   }
                   throw new IllegalStateException("No empty hotbar slot");
               }
+              private static void positionFairy(Minecraft mc) {
+                  selectEmptyHand(mc);
+                  var s=mc.getSingleplayerServer();
+                  s.execute(() -> cmd(s,"tp @a 8.5 -60 -2.5 0 15"));
+                  record("FIXTURE_FAIRY_POSITION_REQUESTED");
+              }
+              private static double returnX() {return cycle==0 ? .5 : 8.5;}
               private static String dimension(Minecraft mc) {
                   return mc.level.dimension().location().toString();
               }
               private static boolean atReturn(Minecraft mc) {
                   return dimension(mc).equals("minecraft:overworld") &&
-                      Math.abs(mc.player.getX()-.5)<1.0 &&
+                      Math.abs(mc.player.getX()-returnX())<1.0 &&
                       Math.abs(mc.player.getY()+60)<1.0 &&
                       Math.abs(mc.player.getZ()+2.5)<1.0;
               }
@@ -296,7 +306,7 @@ jobs:
                           enteredServer=true;
                       }
                       if (!entry && dim.equals("minecraft:overworld") &&
-                          Math.abs(player.getX()-.5)<1.0 &&
+                          Math.abs(player.getX()-returnX())<1.0 &&
                           Math.abs(player.getY()+60)<1.0 &&
                           Math.abs(player.getZ()+2.5)<1.0) {
                           record(cycle==0?"SERVER_FIRE_OVERWORLD_RETURN":"SERVER_FAIRY_OVERWORLD_RETURN");
@@ -411,12 +421,23 @@ jobs:
                           !BuiltInRegistries.BLOCK.getKey(bloom.getBlock()).toString().equals("raidblooms:bloom") ||
                           !bloom.toString().contains(cycle==0?"raid_type=fire":"raid_type=fairy")) {ticks=0;return;}
                       if (++ticks<70) return;
+                      selectEmptyHand(mc);
                       record(cycle==0?"CLIENT_RIGHT_CLICK_FIRE_BLOOM":"CLIENT_RIGHT_CLICK_FAIRY_BLOOM");
-                      click(mc,pos,Direction.NORTH,false);stage=1;ticks=0;return;
+                      click(mc,pos,Direction.NORTH,false);stage=1;ticks=0;entryWait=0;entryAttempts=1;return;
                   }
                   if (stage==1) {
                       progress(mc,"waiting_pocket_entry");
-                      if (!dimension(mc).equals(POCKETS) || mc.screen!=null) {ticks=0;return;}
+                      if (!dimension(mc).equals(POCKETS) || mc.screen!=null) {
+                          ticks=0;
+                          if (atReturn(mc) && mc.screen==null && ++entryWait>=240) {
+                              if (entryAttempts>=2) throw new IllegalStateException("Bloom entry did not arrive after two native clicks");
+                              selectEmptyHand(mc);
+                              record("CLIENT_BLOOM_ENTRY_RETRY");
+                              click(mc,cycle==0?FIRE:FAIRY,Direction.NORTH,false);
+                              entryAttempts++;entryWait=0;
+                          }
+                          return;
+                      }
                       if (++ticks<80) return;
                       record(cycle==0?"CLIENT_FIRE_POCKET_ENTRY":"CLIENT_FAIRY_POCKET_ENTRY");
                       verifyServer(mc,true);stage=2;ticks=0;return;
@@ -456,7 +477,8 @@ jobs:
                       }
                       if (!returnedServer) return;
                       if (cycle==0) {
-                          cycle=1;enteredServer=false;returnedServer=false;stage=0;ticks=0;return;
+                          cycle=1;enteredServer=false;returnedServer=false;ticks=0;
+                          positionFairy(mc);stage=0;return;
                       }
                       try {
                           Files.writeString(OUT.resolve("receipt.txt"),
