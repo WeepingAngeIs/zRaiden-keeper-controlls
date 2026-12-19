@@ -1,0 +1,525 @@
+name: Synthetic NeoOrigins to standalone Origins migration
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-origin-migration.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-origin-migration
+  cancel-in-progress: false
+jobs:
+  migration:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 58
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare synthetic migration harness
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-migration'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.Items;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          
+          @Mod("raidbloom_migration_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("raidbloom.migrationEvidence"));
+              private static final String PHASE=System.getProperty("raidbloom.migrationPhase");
+              private static final String ROLE=FMLEnvironment.dist==Dist.CLIENT?"client":"server";
+              private static final String NAME="MigrationFixture";
+              private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final Map<String,String> LEGACY=Map.of("neoorigins:origin","origins_fantasy:dwarf",
+                  "neoorigins:class","origins_classes_ex:ninja");
+              private static final List<String> OLD=List.of("neoorigins","origins_furries","origins_fantasy","origins_classes_ex");
+              private static int ticks,serverTicks,settle,bookTicks,bookOpenings,closedTicks;
+              private static boolean prepared,selected,requested,bookWasOpen,observed;
+              private static String lastScreen="";
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null)throw new IllegalStateException("Developer flag absent required");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+              }
+              private static void log(String line){
+                  try{Files.writeString(OUT.resolve(PHASE+"-"+ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception ex){throw new IllegalStateException(ex);}
+              }
+              private static void mark(String name){try{Files.writeString(OUT.resolve(PHASE+"-"+name),"observed\n");}catch(Exception e){throw new IllegalStateException(e);}}
+              private static boolean exists(String name){return Files.exists(OUT.resolve(PHASE+"-"+name));}
+              private static boolean candidate(){return PHASE.equals("candidate");}
+              private static boolean seeded(){return PHASE.equals("legacy");}
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  for(String id:List.of("cobblemon","cobblemonraiddens","asymmetricbattles","geckolib"))
+                      if(!mods.isLoaded(id))throw new IllegalStateException("Missing "+id);
+                  for(String id:OLD)if(mods.isLoaded(id)==candidate())throw new IllegalStateException("Unexpected "+id);
+                  if(mods.isLoaded("anyas_true_origins")!=candidate()||mods.isLoaded("raidblooms")!=candidate())
+                      throw new IllegalStateException("Unexpected pair presence");
+                  log("PHASE_MODS_VERIFIED candidate="+candidate()+" legacy="+!candidate());
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static Map<String,String> legacy(ServerPlayer p)throws Exception{
+                  var attachments=Class.forName("com.cyberday1.neoorigins.attachment.OriginAttachments");
+                  var data=p.getData((java.util.function.Supplier)attachments.getField("ORIGIN_DATA").get(null));
+                  var actual=(Map<?,?>)data.getClass().getMethod("getOrigins").invoke(data);
+                  Map<String,String> values=new TreeMap<>();
+                  actual.forEach((k,v)->values.put(k.toString(),v.toString()));
+                  return values;
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static String assigned(ServerPlayer p)throws Exception{
+                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var selection=origins.getDeclaredField("SELECTION");selection.setAccessible(true);
+                  Object tag=p.getData((java.util.function.Supplier)selection.get(null));
+                  var rule=Class.forName("dev.anya.trueorigins.Selection");
+                  var method=rule.getDeclaredMethod("assigned",net.minecraft.nbt.CompoundTag.class);method.setAccessible(true);
+                  Object result=method.invoke(null,tag);return result==null?"none":result.toString();
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  var method=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
+                  method.setAccessible(true);return (String)method.invoke(null,p);
+              }
+              private static int books(ServerPlayer p){
+                  int count=0;for(int i=0;i<p.getInventory().getContainerSize();i++){
+                      var stack=p.getInventory().getItem(i);
+                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=stack.getCount();
+                  }return count;
+              }
+              private static void inventory(ServerPlayer p){
+                  int diamonds=p.getInventory().countItem(Items.DIAMOND),amethyst=p.getInventory().countItem(Items.AMETHYST_SHARD);
+                  log("FIXTURE_INVENTORY diamonds="+diamonds+" amethyst="+amethyst+" origins_books="+books(p));
+                  if(diamonds!=7||amethyst!=11)throw new IllegalStateException("Synthetic inventory altered");
+              }
+              private static void world(ServerPlayer p)throws Exception{
+                  String[] saved=Files.readString(OUT.resolve("fixture-state.txt")).trim().split(",");
+                  if(!p.getUUID().toString().equals(saved[0]))throw new IllegalStateException("Player UUID changed");
+                  BlockPos pos=new BlockPos(Integer.parseInt(saved[1]),Integer.parseInt(saved[2]),Integer.parseInt(saved[3]));
+                  if(!p.serverLevel().hasChunkAt(pos)||!p.serverLevel().getBlockState(pos).is(Blocks.GOLD_BLOCK))
+                      throw new IllegalStateException("Old world marker absent");
+                  log("FIXTURE_WORLD_PRESERVED uuid="+saved[0]+" block="+saved[1]+","+saved[2]+","+saved[3]);
+              }
+              private static void serverTick(ServerTickEvent.Post e){
+                  if(exists("ready"))return;
+                  MinecraftServer s=e.getServer();
+                  if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");
+                  if(!observed){requireMods();observed=true;mark("server-started");}
+                  ServerPlayer p=s.getPlayerList().getPlayerByName(NAME);
+                  if(p==null)return;
+                  if(++serverTicks>5000)throw new IllegalStateException("Migration observer deadline");
+                  if(p.hasPermissions(2)||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)throw new IllegalStateException("Regular survival fixture required");
+                  try{
+                      if(seeded()){
+                          if(!prepared && serverTicks>40){
+                              // These are console admin setup commands for the synthetic legacy fixture only.
+                              s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),"neoorigins set "+NAME+" neoorigins:origin origins_fantasy:dwarf");
+                              s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),"neoorigins set "+NAME+" neoorigins:class origins_classes_ex:ninja");
+                              prepared=true;return;
+                          }
+                          if(prepared && ++settle>40){
+                              var values=legacy(p);log("LEGACY_ORIGINS "+values);
+                              if(!values.entrySet().containsAll(LEGACY.entrySet()))throw new IllegalStateException("Legacy fixture selections missing");
+                              p.getInventory().add(new ItemStack(Items.DIAMOND,7));p.getInventory().add(new ItemStack(Items.AMETHYST_SHARD,11));
+                              BlockPos pos=p.blockPosition().offset(3,-1,0);
+                              p.serverLevel().setBlockAndUpdate(pos,Blocks.GOLD_BLOCK.defaultBlockState());
+                              Files.writeString(OUT.resolve("fixture-state.txt"),p.getUUID()+","+pos.getX()+","+pos.getY()+","+pos.getZ());
+                              inventory(p);world(p);mark("ready");
+                          }
+                          return;
+                      }
+                      if(!prepared && serverTicks>30){
+                          inventory(p);world(p);
+                          if(candidate()){
+                              String prior=assigned(p);log("CANDIDATE_BEFORE_SELECTION assigned="+prior+" active="+active(p));
+                              if(!prior.equals("none"))throw new IllegalStateException("Unexpected assigned Origin before deliberate new choice");
+                              mark("before-selection");
+                          }else{
+                              var values=legacy(p);log("ROLLBACK_LEGACY_ORIGINS "+values);
+                              if(!values.entrySet().containsAll(LEGACY.entrySet()))throw new IllegalStateException("Rollback legacy selection missing");
+                              mark("ready");
+                          }
+                          prepared=true;
+                      }
+                      if(candidate()&&prepared&&exists("client-chosen")&&++settle>60){
+                          String choice=assigned(p);log("CANDIDATE_AFTER_SELECTION assigned="+choice+" active="+active(p));
+                          if(choice.equals("none")||!choice.startsWith("anyas_true_origins:"))throw new IllegalStateException("Actual fresh selection missing");
+                          inventory(p);world(p);mark("ready");
+                      }
+                  }catch(Exception ex){log("MIGRATION_SERVER_ERROR "+ex);throw new IllegalStateException(ex);}
+              }
+              private static final class ClientSide {
+                  static void install(){NeoForge.EVENT_BUS.addListener(ClientSide::tick);}
+                  static void tick(ClientTickEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(exists("ready")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++ticks>5000)throw new IllegalStateException("Native migration client deadline");
+                      if(!observed){requireMods();observed=true;}
+                      var screen=mc.screen;
+                      String name=screen==null?"none":screen.getClass().getName();
+                      if(!lastScreen.equals(name)){lastScreen=name;log("NATIVE_SCREEN "+name);}
+                      if(!candidate())return;
+                      if(name.contains("neoorigins")&&!name.equals(BOOK))throw new IllegalStateException("Legacy screen in new profile");
+                      boolean open=name.equals(BOOK);
+                      if(open&&!bookWasOpen){bookOpenings++;log("NATIVE_BOOK_OPENING "+bookOpenings);}
+                      bookWasOpen=open;
+                      if(open&&!selected&&exists("before-selection")&&++bookTicks>30){
+                          for(var child:screen.children())if(child instanceof Button b&&b.visible&&b.active){
+                              var t=b.getMessage().getContents();
+                              if((t instanceof TranslatableContents k&&k.getKey().equals("book.anyas_true_origins.choose"))||b.getMessage().getString().equals("Choose this Origin")){
+                                  try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve("migration-book.png"));}
+                                  catch(Exception ex){throw new IllegalStateException(ex);}
+                                  b.onPress();selected=true;log("NATIVE_FRESH_CHOICE_SENT");break;
+                              }
+                          }return;
+                      }
+                      if(selected&&!open&&screen==null&&++closedTicks>20&&!exists("client-chosen")){
+                          if(bookOpenings!=1)throw new IllegalStateException("Expected one chooser opening");
+                          log("NATIVE_BOOK_CLOSED openings="+bookOpenings);mark("client-chosen");
+                      }
+                      if(!requested&&!selected&&!open&&screen==null&&ticks>100&&exists("before-selection")){
+                          requested=true;mc.player.connection.sendCommand("trueorigins book");
+                      }
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_migration_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-migration-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_migration_probe"
+          version="1"
+          displayName="Disposable migration observer"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import hashlib, json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          import nbtlib
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image
+          
+          if os.name != "nt" or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_REF") != "refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only bounded public hosted branch permitted")
+          
+          root=Path(os.environ["RUNNER_TEMP"])/"raidbloom-migration"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]); java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames"; shared=root/"shared"; launcher=root/"launcher"; server=root/"dedicated"
+          world=server/"fixture"; backup=root/"legacy-world-backup"
+          name="MigrationFixture"
+          # URLs are public official distribution endpoints, downloaded only on the disposable runner.
+          common=[
+              ("Cobblemon-neoforge-1.8.4+1.21.1.jar","https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar","sha512","060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04"),
+              ("kotlinforforge-5.12.0-all.jar","https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar","sha512","a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8"),
+              ("cobblemonraiddens-neoforge-0.14.5-1.21.1.jar","https://edge.forgecdn.net/files/10110/130/cobblemonraiddens-neoforge-0.14.5-1.21.1.jar","sha256","727ef6f46f9fa468f5c817c67163826516c92b84f2eb4ebd3128a928b82d2992"),
+              ("asymmetricbattles-neoforge-1.5.5-1.21.1.jar","https://edge.forgecdn.net/files/10107/731/asymmetricbattles-neoforge-1.5.5-1.21.1.jar","sha256","9a369734efb8cb1326ea9ca3ddfbca7a5134cc1415ac341a86f9fe07be3d42c7"),
+              ("geckolib-neoforge-1.21.1-4.9.3.jar","https://edge.forgecdn.net/files/8893/490/geckolib-neoforge-1.21.1-4.9.3.jar","sha256","20a1995e4074f387ff549e2c57ea79dd7d41ee83c6afb9dd6a6e840e592d1c47"),
+          ]
+          legacy=[
+              ("neoorigins-2.2.27+1.21.1.jar","https://edge.forgecdn.net/files/8839/526/neoorigins-2.2.27%2b1.21.1.jar","sha256","731e35d0623207b32431026ca0bf3a69626ae2abc07ac9706245373d0fc9a0d7"),
+              ("Origins-Furries-1.21.1-NeoOrigins-1.0.3.jar","https://edge.forgecdn.net/files/8891/687/Origins-Furries-1.21.1-NeoOrigins-1.0.3.jar","sha256","aab5732baad8ffaccefe1796f9e7179353bb3ff6ab93daa5fc5d0c9e34d82a29"),
+              ("Origins-Fantasy-1.21.1-NeoOrigins-1.1.3.jar","https://edge.forgecdn.net/files/8816/68/Origins-Fantasy-1.21.1-NeoOrigins-1.1.3.jar","sha256","ca075a878e78e5312d3df0ccc4292b805189ef32e7ba9f501d1889e49486ad8c"),
+              ("Origins-Classes-Ex-1.21.1-NeoOrigins-1.0.1.jar","https://edge.forgecdn.net/files/8393/343/Origins-Classes-Ex-1.21.1-NeoOrigins-1.0.1.jar","sha256","88dd5aa802c9e8fadb90c44e47555e0e245c1a611233ee5f77eddaf42054a024"),
+          ]
+          # Client-only renderer pins from the verified hosted native fixture.
+          graphics=[
+              ("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar","https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar","sha512","33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5"),
+              ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
+          ]
+          candidates=[
+              ("test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368"),
+              ("test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar","2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66"),
+          ]
+          
+          def note(msg):
+              print(msg,flush=True)
+              with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
+          
+          def checked(body,alg,digest,filename):
+              actual=hashlib.new(alg,body).hexdigest()
+              if actual!=digest:raise RuntimeError(f"Digest mismatch for {filename}: {actual}")
+              note(f"VERIFIED {filename} {alg}={actual}")
+              return body
+          
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError(f"Official public download failed: {url}") from None
+                      time.sleep(2**i)
+          
+          def prepare():
+              for path in (frames,shared,launcher,server):path.mkdir()
+              for filename,url,alg,digest in common+legacy+graphics:
+                  (shared/filename).write_bytes(checked(fetch(url),alg,digest,filename))
+              for path,sha in candidates:
+                  jar=repo/path
+                  (shared/jar.name).write_bytes(checked(jar.read_bytes(),"sha256",sha,jar.name))
+              obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
+              shutil.copy2(obs[0],shared/"probe.jar")
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a",installer.name))
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=4\nsimulation-distance=4\nmax-players=1\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              loader=mod_loader.get_mod_loader("neoforge")
+              version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+          
+          def populate(folder,phase,render):
+              mods=folder/"mods";mods.mkdir(parents=True,exist_ok=True)
+              for existing in mods.glob("*.jar"):existing.unlink()
+              jars=[d[0] for d in common]+["probe.jar"]
+              jars += [Path(path).name for path,_ in candidates] if phase=="candidate" else [d[0] for d in legacy]
+              if render:jars += [d[0] for d in graphics]
+              for jar in jars:os.link(shared/jar,mods/jar)
+              return jars
+          
+          def report(phase,seen):
+              for role in ("server","client"):
+                  path=frames/f"{phase}-{role}.log"
+                  if not path.is_file():continue
+                  lines=path.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:note(f"{phase.upper()} {role} {line}")
+                  seen[role]=len(lines)
+          
+          def wait_marker(phase,marker,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(phase,seen)
+                  if (frames/f"{phase}-{marker}").exists():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(f"{phase} {role} stopped before {marker}: exit={p.returncode}")
+                  time.sleep(2)
+              raise TimeoutError(f"{phase} {marker}")
+          
+          def native_phase(phase,version):
+              note("START_PHASE "+phase)
+              client=root/f"client-{phase}";client.mkdir()
+              note("SERVER_MODS "+", ".join(populate(server,phase,False)))
+              populate(client,phase,True)
+              (client/"config").mkdir()
+              (client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:4\nsimulationDistance:4\n"
+                  "enableVsync:false\nmaxFps:30\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              processes={};logs={};seen={}
+              properties=[f"-Draidbloom.migrationEvidence={frames}",f"-Draidbloom.migrationPhase={phase}"]
+              server_args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",*properties,
+                  "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+              try:
+                  logs["server"]=(frames/f"{phase}-server-runtime.log").open("wb")
+                  processes["server"]=subprocess.Popen(server_args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
+                  wait_marker(phase,"server-started",processes,seen,420)
+                  opts=utils.generate_test_options()
+                  opts.update(username=name,executablePath=str(java),gameDirectory=str(client),
+                      jvmArguments=["-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=3",*properties],
+                      customResolution=True,resolutionWidth="854",resolutionHeight="480")
+                  args=command.get_minecraft_command(version,str(launcher),opts)
+                  for key in ("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"):
+                      if "raidblooms.devPortals" in os.getenv(key,""):raise RuntimeError("Unexpected developer property")
+                  assert not any("raidblooms.devPortals" in x for x in args+server_args)
+                  args.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+                  logs["client"]=(frames/f"{phase}-client-runtime.log").open("wb")
+                  processes["client"]=subprocess.Popen(args,cwd=client,stdout=logs["client"],stderr=subprocess.STDOUT)
+                  wait_marker(phase,"ready",processes,seen,720)
+                  processes["client"].wait(timeout=120)
+                  if processes["client"].returncode!=0:raise RuntimeError("Native client shutdown failure")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
+                  processes["server"].wait(timeout=150)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated shutdown failure")
+                  report(phase,seen);note("PHASE_STOP "+phase+" server=0 client=0")
+              finally:
+                  report(phase,seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  if not (frames/f"{phase}-ready").exists():
+                      for role in ("server","client"):
+                          path=frames/f"{phase}-{role}-runtime.log"
+                          if path.exists():
+                              print(f"{phase} {role} LAST RUNTIME LINES",flush=True)
+                              print("\n".join(path.read_text(encoding="utf8",errors="replace").splitlines()[-65:]),flush=True)
+          
+          def find_key(node,key):
+              if isinstance(node,nbtlib.Compound):
+                  if key in node:return node[key]
+                  for child in node.values():
+                      value=find_key(child,key)
+                      if value is not None:return value
+              elif isinstance(node,nbtlib.List):
+                  for child in node:
+                      value=find_key(child,key)
+                      if value is not None:return value
+              return None
+          
+          def snapshot(phase):
+              player_id=(frames/"fixture-state.txt").read_text().split(",")[0]
+              path=world/"playerdata"/(player_id+".dat")
+              doc=nbtlib.load(path,gzipped=True)
+              attachment=find_key(doc,"neoorigins:origin_data")
+              inv={int(stack["Slot"]):stack.snbt() for stack in doc["Inventory"]}
+              # Preserve all existing stack snapshots for comparison; no actual worlds/JARs are uploaded.
+              note(f"SAVED_PLAYER {phase} uuid={player_id} inventory_slots={sorted(inv)} legacy_attachment_present={attachment is not None}")
+              if attachment is not None:
+                  selected=attachment.get("origins")
+                  note(f"SAVED_LEGACY_ORIGINS {phase} {selected.snbt() if selected is not None else 'missing'}")
+              (frames/f"{phase}-inventory.json").write_text(json.dumps(inv,indent=2),encoding="utf8")
+              return inv,attachment
+          
+          def compare(old,new,phase):
+              changes={slot:(stack,new.get(slot)) for slot,stack in old.items() if new.get(slot)!=stack}
+              note(f"INVENTORY_COMPARISON {phase} original_slots={len(old)} unchanged={len(old)-len(changes)} changes={json.dumps(changes,sort_keys=True)}")
+              return changes
+          
+          def main():
+              version=prepare()
+              native_phase("legacy",version)
+              original,old=snapshot("legacy")
+              if old is None or "origins_fantasy:dwarf" not in old.snbt() or "origins_classes_ex:ninja" not in old.snbt():
+                  raise RuntimeError("Original legacy selections absent from actual saved NBT")
+              shutil.copytree(world,backup)
+              note("FROZEN_LEGACY_WORLD_BACKUP_CREATED")
+              for directory in ("config","defaultconfigs"):
+                  if (server/directory).exists():shutil.copytree(server/directory,root/(directory+"-legacy-backup"))
+              candidate_error=None
+              changes={}
+              try:
+                  native_phase("candidate",version)
+                  migrated,old_after=snapshot("candidate")
+                  changes=compare(original,migrated,"candidate")
+                  note(f"LEGACY_ATTACHMENT_AFTER_CANDIDATE {'retained' if old_after is not None else 'absent'}")
+                  file=frames/"migration-book.png"
+                  with Image.open(file) as img:
+                      img.load();note("NATIVE_BOOK_SCREENSHOT "+str(img.size)+" SHA256 "+hashlib.sha256(file.read_bytes()).hexdigest())
+              except Exception as error:
+                  candidate_error=error
+                  note(f"CANDIDATE_FAILURE {type(error).__name__}: {error}")
+              # Preserve the candidate fixture and restore the original world plus server configs.
+              if world.exists():world.rename(root/"candidate-world")
+              shutil.copytree(backup,world)
+              for directory in ("config","defaultconfigs"):
+                  active=server/directory
+                  original_dir=root/(directory+"-legacy-backup")
+                  if active.exists():active.rename(root/(directory+"-candidate"))
+                  if original_dir.exists():shutil.copytree(original_dir,active)
+              native_phase("rollback",version)
+              restored,restored_legacy=snapshot("rollback")
+              if compare(original,restored,"rollback") or restored_legacy is None or restored_legacy.get("origins")!=old.get("origins"):
+                  raise RuntimeError("Rollback comparison failed")
+              note("ROLLBACK_PASS exact restored legacy selections and inventory; world marker preserved")
+              if candidate_error is not None:raise RuntimeError("Candidate transition failed; rollback passed") from candidate_error
+              if changes:raise RuntimeError("MIGRATION_INVENTORY_DISCREPANCY original slot changes observed; review before production")
+              note("PASS synthetic legacy world migrated; exact restored legacy selection/inventory verified")
+              note("LIMIT single synthetic player, public mandatory Raid Dens subset, no private pack configs/datapacks, no gameplay permission bypass or live server tested")
+          
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-migration'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile synthetic migration observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-migration'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Rehearse legacy world transition and restore
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-migration/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Migration rehearsal check failed' }
+      - name: Preserve migration receipts and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-origin-migration-evidence
+          path: |
+            ${{ runner.temp }}/raidbloom-migration/frames/*.png
+            ${{ runner.temp }}/raidbloom-migration/frames/*.log
+            ${{ runner.temp }}/raidbloom-migration/frames/*.json
+            ${{ runner.temp }}/raidbloom-migration/frames/fixture-state.txt
+          if-no-files-found: ignore
+          retention-days: 3
