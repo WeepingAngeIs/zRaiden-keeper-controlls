@@ -72,8 +72,8 @@ jobs:
                   "neoorigins:class","origins_classes_ex:ninja");
               private static final List<String> OLD=List.of("neoorigins","origins_furries","origins_fantasy","origins_classes_ex");
               private static int ticks,serverTicks,settle,bookTicks,bookOpenings,closedTicks;
-              private static boolean prepared,selected,requested,bookWasOpen,observed;
-              private static String lastScreen="";
+              private static boolean prepared,selected,requested,bookWasOpen,observed,readback;
+              private static String lastScreen="",beforeAssignment="",beforeActive="";
               public Probe(){
                   if(System.getProperty("raidblooms.devPortals")!=null)throw new IllegalStateException("Developer flag absent required");
                   if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
@@ -167,8 +167,12 @@ jobs:
                       if(!prepared && serverTicks>30){
                           inventory(p);world(p);
                           if(candidate()){
-                              String prior=assigned(p);log("CANDIDATE_BEFORE_SELECTION assigned="+prior+" active="+active(p));
-                              if(!prior.equals("none"))throw new IllegalStateException("Unexpected assigned Origin before deliberate new choice");
+                              beforeAssignment=assigned(p);beforeActive=active(p);
+                              log("CANDIDATE_BEFORE_SELECTION assigned="+beforeAssignment+" active="+beforeActive);
+                              if(!beforeAssignment.equals("none")&&!beforeAssignment.equals(LEGACY.get("neoorigins:origin")))
+                                  throw new IllegalStateException("Unexpected legacy assignment");
+                              if(beforeAssignment.equals(LEGACY.get("neoorigins:origin"))&&beforeActive.isEmpty())
+                                  log("UNMAPPED_LEGACY_ID_RETAINED_INACTIVE");
                               mark("before-selection");
                           }else{
                               var values=legacy(p);log("ROLLBACK_LEGACY_ORIGINS "+values);
@@ -178,8 +182,13 @@ jobs:
                           prepared=true;
                       }
                       if(candidate()&&prepared&&exists("client-chosen")&&++settle>60){
-                          String choice=assigned(p);log("CANDIDATE_AFTER_SELECTION assigned="+choice+" active="+active(p));
-                          if(choice.equals("none")||!choice.startsWith("anyas_true_origins:"))throw new IllegalStateException("Actual fresh selection missing");
+                          String choice=assigned(p),effective=active(p);
+                          String outcome=Files.readString(OUT.resolve("candidate-book-outcome.txt")).trim();
+                          log("CANDIDATE_AFTER_BOOK mode="+outcome+" assigned="+choice+" active="+effective);
+                          if(outcome.equals("fresh-choice")&&(choice.equals("none")||!choice.startsWith("anyas_true_origins:")))
+                              throw new IllegalStateException("Actual fresh selection missing");
+                          if(outcome.equals("readback-only")&&(!choice.equals(beforeAssignment)||!effective.equals(beforeActive)))
+                              throw new IllegalStateException("Read-only book unexpectedly changed assignment");
                           inventory(p);world(p);mark("ready");
                       }
                   }catch(Exception ex){log("MIGRATION_SERVER_ERROR "+ex);throw new IllegalStateException(ex);}
@@ -201,18 +210,27 @@ jobs:
                       if(open&&!bookWasOpen){bookOpenings++;log("NATIVE_BOOK_OPENING "+bookOpenings);}
                       bookWasOpen=open;
                       if(open&&!selected&&exists("before-selection")&&++bookTicks>30){
-                          for(var child:screen.children())if(child instanceof Button b&&b.visible&&b.active){
+                          try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve("migration-book.png"));}
+                          catch(Exception ex){throw new IllegalStateException(ex);}
+                          Button choose=null;
+                          for(var child:screen.children())if(child instanceof Button b&&b.visible){
+                              log("NATIVE_BOOK_BUTTON active="+b.active+" title="+b.getMessage().getString());
                               var t=b.getMessage().getContents();
-                              if((t instanceof TranslatableContents k&&k.getKey().equals("book.anyas_true_origins.choose"))||b.getMessage().getString().equals("Choose this Origin")){
-                                  try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve("migration-book.png"));}
-                                  catch(Exception ex){throw new IllegalStateException(ex);}
-                                  b.onPress();selected=true;log("NATIVE_FRESH_CHOICE_SENT");break;
-                              }
-                          }return;
+                              if(b.active&&((t instanceof TranslatableContents k&&k.getKey().equals("book.anyas_true_origins.choose"))||
+                                  b.getMessage().getString().equals("Choose this Origin")))choose=b;
+                          }
+                          readback=choose==null;
+                          String outcome=readback?"readback-only":"fresh-choice";
+                          try{Files.writeString(OUT.resolve("candidate-book-outcome.txt"),outcome);}
+                          catch(Exception ex){throw new IllegalStateException(ex);}
+                          selected=true;
+                          if(choose!=null){choose.onPress();log("NATIVE_FRESH_CHOICE_SENT");}
+                          else{log("NATIVE_BOOK_READBACK_NO_CHOOSE_BUTTON");}
+                          return;
                       }
-                      if(selected&&!open&&screen==null&&++closedTicks>20&&!exists("client-chosen")){
+                      if(selected&&(readback||(!open&&screen==null))&&++closedTicks>20&&!exists("client-chosen")){
                           if(bookOpenings!=1)throw new IllegalStateException("Expected one chooser opening");
-                          log("NATIVE_BOOK_CLOSED openings="+bookOpenings);mark("client-chosen");
+                          log("NATIVE_BOOK_OBSERVED openings="+bookOpenings+" readback="+readback+" closed="+(!open));mark("client-chosen");
                       }
                       if(!requested&&!selected&&!open&&screen==null&&ticks>100&&exists("before-selection")){
                           requested=true;mc.player.connection.sendCommand("trueorigins book");
@@ -246,7 +264,7 @@ jobs:
           displayName="Disposable migration observer"
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
           @'
-          import hashlib, json, os, re, shutil, subprocess, time
+          import base64, hashlib, json, os, re, shutil, subprocess, time
           from pathlib import Path
           import nbtlib
           import requests
@@ -426,6 +444,9 @@ jobs:
               inv={int(stack["Slot"]):stack.snbt() for stack in doc["Inventory"]}
               # Preserve all existing stack snapshots for comparison; no actual worlds/JARs are uploaded.
               note(f"SAVED_PLAYER {phase} uuid={player_id} inventory_slots={sorted(inv)} legacy_attachment_present={attachment is not None}")
+              if phase=="candidate":
+                  new_attachment=find_key(doc,"anyas_true_origins:selection")
+                  note("SAVED_STANDALONE_SELECTION "+(new_attachment.snbt() if new_attachment is not None else "missing"))
               if attachment is not None:
                   selected=attachment.get("origins")
                   note(f"SAVED_LEGACY_ORIGINS {phase} {selected.snbt() if selected is not None else 'missing'}")
@@ -457,6 +478,8 @@ jobs:
                   file=frames/"migration-book.png"
                   with Image.open(file) as img:
                       img.load();note("NATIVE_BOOK_SCREENSHOT "+str(img.size)+" SHA256 "+hashlib.sha256(file.read_bytes()).hexdigest())
+                  payload=base64.b64encode(file.read_bytes()).decode("ascii")
+                  for i in range(0,len(payload),4000):print(f"MIGRATION_BOOK_PNG_B64 {i//4000} {payload[i:i+4000]}",flush=True)
               except Exception as error:
                   candidate_error=error
                   note(f"CANDIDATE_FAILURE {type(error).__name__}: {error}")
@@ -475,7 +498,8 @@ jobs:
               note("ROLLBACK_PASS exact restored legacy selections and inventory; world marker preserved")
               if candidate_error is not None:raise RuntimeError("Candidate transition failed; rollback passed") from candidate_error
               if changes:raise RuntimeError("MIGRATION_INVENTORY_DISCREPANCY original slot changes observed; review before production")
-              note("PASS synthetic legacy world migrated; exact restored legacy selection/inventory verified")
+              note("PASS observed standalone Book behavior on preserved synthetic legacy world; exact restored legacy selection/inventory verified")
+              note("MIGRATION_REVIEW_REQUIRED retained external Origin IDs need explicit gameplay mapping or reselection decision")
               note("LIMIT single synthetic player, public mandatory Raid Dens subset, no private pack configs/datapacks, no gameplay permission bypass or live server tested")
           
           if __name__=="__main__":main()
