@@ -45,6 +45,7 @@ jobs:
           import net.minecraft.client.Screenshot;
           import net.minecraft.client.gui.components.Button;
           import net.minecraft.client.gui.screens.TitleScreen;
+          import net.minecraft.client.gui.screens.ConfirmScreen;
           import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
           import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
           import net.minecraft.network.chat.Component;
@@ -66,6 +67,7 @@ jobs:
           public final class Probe {
               private static int stage = -1, ticks = 0, total = 0, clientTicks = 0, titleTicks = 0;
               private static boolean opened = false, configured = false, created = false;
+              private static boolean acceptedExperimentalFixture = false;
               private static String lastGate = "";
               private static final double[] Z = {-14.5, -4.5, -14.5};
               private static final String[] NAME = {"far-before", "near", "far-return"};
@@ -101,6 +103,24 @@ jobs:
                       progress(mc,"waiting_for_player"); return;
                   }
                   progress(mc,"waiting_world_entry");
+                  if (opened && configured && created && !acceptedExperimentalFixture && mc.getOverlay()==null
+                      && mc.screen instanceof ConfirmScreen confirm
+                      && confirm.getTitle().getContents() instanceof TranslatableContents title
+                      && title.getKey().equals("selectWorld.warning.experimental.title")) {
+                      Button proceed = null;
+                      for (var child:confirm.children()) if (child instanceof Button b && b.visible && b.active
+                          && b.getMessage().getContents() instanceof TranslatableContents label
+                          && label.getKey().equals("gui.yes")) {
+                          if (proceed != null) throw new IllegalStateException("Ambiguous disposable-world confirmation");
+                          proceed=b;
+                      }
+                      if (proceed != null) {
+                          acceptedExperimentalFixture=true;
+                          record("native_experimental_fixture_confirmed");
+                          proceed.onPress();
+                          return;
+                      }
+                  }
                   if (!opened && mc.screen instanceof TitleScreen title && mc.getOverlay()==null) {
                       if (++titleTicks>=80) {
                           opened=true;
