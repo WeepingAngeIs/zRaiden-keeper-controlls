@@ -1,0 +1,36 @@
+name: Unyielding pinned Raid Dens dependency coexistence
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths:
+      - '.github/workflows/raid-bloom-unyielding-dependencies.yml'
+      - '.github/raid-bloom/unyielding-dependencies.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-unyielding-dependencies
+  cancel-in-progress: false
+jobs:
+  dedicated:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify dedicated coexistence with pinned Raid Dens dependencies
+        run: python3 .github/raid-bloom/unyielding-dependencies.py
+      - name: Preserve actual dedicated evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unyielding-pinned-raid-dens-coexistence
+          path: ${{ runner.temp }}/raidbloom-server/evidence/
+          if-no-files-found: error
+          retention-days: 3
