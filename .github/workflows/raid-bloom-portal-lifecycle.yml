@@ -226,6 +226,7 @@ jobs:
               }
               private static void prepare(Minecraft mc) {
                   var s=mc.getSingleplayerServer();
+                  var playerId=mc.player.getUUID();
                   s.execute(() -> {
                       cmd(s,"gamerule doDaylightCycle false");
                       cmd(s,"gamerule doMobSpawning false");
@@ -234,7 +235,23 @@ jobs:
                       cmd(s,"fill -5 -60 -5 5 -56 5 minecraft:air");
                       cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
                       cmd(s,"setblock 2 -60 0 raidblooms:bloom[raid_type=fairy]");
-                      cmd(s,"givepokemonother @a blastoise level=100 moves=surf");
+                      try {
+                          var player=s.getPlayerList().getPlayer(playerId);
+                          if (player==null || partyCount(player)!=0) throw new IllegalStateException("Fresh empty player required");
+                          Class<?> properties=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+                          Object companion=properties.getField("Companion").get(null);
+                          Object fixture=companion.getClass().getMethod("parse",String.class).invoke(companion,"blastoise level=100 moves=surf shiny=false");
+                          Object pokemon=properties.getMethod("create",net.minecraft.server.level.ServerPlayer.class).invoke(fixture,player);
+                          Class<?> pokemonClass=Class.forName("com.cobblemon.mod.common.pokemon.Pokemon");
+                          Object store=partyStore(player);
+                          if (!(Boolean)store.getClass().getMethod("add",pokemonClass).invoke(store,pokemon) || partyCount(player)!=1)
+                              throw new IllegalStateException("Native party insertion failed");
+                          record("FIXTURE_NATIVE_PARTY_READY_1");
+                      } catch (Exception e) {
+                          record("FIXTURE_NATIVE_PARTY_ERROR_"+e.getClass().getSimpleName());
+                          if(e.getCause()!=null)record("FIXTURE_NATIVE_PARTY_CAUSE_"+e.getCause().getClass().getSimpleName());
+                          throw new IllegalStateException("Fixture Pokemon setup failed",e);
+                      }
                       cmd(s,"tp @a 0.5 -60 -2.5 0 15");
                   });
                   for (int i=0;i<9;i++) if (mc.player.getInventory().getItem(i).isEmpty()) {
@@ -251,10 +268,13 @@ jobs:
                       Math.abs(mc.player.getY()+60)<1.0 &&
                       Math.abs(mc.player.getZ()+2.5)<1.0;
               }
-              private static int partyCount(net.minecraft.server.level.ServerPlayer player) throws Exception {
+              private static Object partyStore(net.minecraft.server.level.ServerPlayer player) throws Exception {
                   Class<?> cobblemon=Class.forName("com.cobblemon.mod.common.Cobblemon");
                   Object storage=cobblemon.getMethod("getStorage").invoke(cobblemon.getField("INSTANCE").get(null));
-                  Object party=storage.getClass().getMethod("getParty",net.minecraft.server.level.ServerPlayer.class).invoke(storage,player);
+                  return storage.getClass().getMethod("getParty",net.minecraft.server.level.ServerPlayer.class).invoke(storage,player);
+              }
+              private static int partyCount(net.minecraft.server.level.ServerPlayer player) throws Exception {
+                  Object party=partyStore(player);
                   int count=0;
                   for (Object pokemon:(Iterable<?>)party) if (pokemon!=null) count++;
                   return count;
@@ -507,7 +527,7 @@ jobs:
           ]
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
           @'
-          import hashlib, json, os, re, shutil, subprocess, time
+          import base64, hashlib, json, os, re, shutil, subprocess, time
           from pathlib import Path
           import requests
           from PIL import Image, ImageStat
@@ -622,6 +642,17 @@ jobs:
                   finally:
                       if p.poll() is None:p.kill()
                       p.wait(timeout=30)
+                      book=frames/"origins-book.png"
+                      if book.is_file():
+                          with Image.open(book) as img:
+                              img.load()
+                              if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:
+                                  raise RuntimeError("Blank native Origins Book screenshot")
+                              print("NATIVE_BOOK_FRAME",img.size,hashlib.sha256(book.read_bytes()).hexdigest(),flush=True)
+                          # The synthetic Book GUI and bundled art are authorized public test evidence.
+                          encoded=base64.b64encode(book.read_bytes()).decode("ascii")
+                          for index in range(0,len(encoded),4096):
+                              print("NATIVE_BOOK_PNG_B64",index//4096,encoded[index:index+4096],flush=True)
               receipt=(frames/"receipt.txt").read_text(encoding="utf-8")
               progress=(frames/"progress.txt").read_text(encoding="utf-8")
               for marker in ("CLIENT_MODS_LOADED_raidblooms_anyas_true_origins_cobblemon","ORIGINS_BOOK_NATIVE_OPEN",
