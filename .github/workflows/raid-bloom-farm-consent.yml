@@ -59,6 +59,8 @@ jobs:
           import net.neoforged.neoforge.client.event.ClientTickEvent;
           import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import net.neoforged.neoforge.event.entity.EntityMountEvent;
+          import net.neoforged.bus.api.EventPriority;
 
           @Mod("raidbloom_frame_probe")
           public final class Probe {
@@ -93,6 +95,7 @@ jobs:
               private static final class ClientProbe {
                   private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
                   private static final Pattern TOKEN=Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+                  private static final Pattern RESULT=Pattern.compile("^(OFFERED|RIDING|ENDED|REFUSED|ENDING|STALE|BUSY) ([A-Z_]+)(?: \\| .*)?$");
                   private static final String target=ROLE.equals("mount")?"anyas_true_origins:horse":"anyas_true_origins:cave_dweller";
                   private static int ticks,bookTicks,moving,screenshotTicks;
                   private static boolean requested,chosen,ready,enrollSent,enrolled,unknownOfferSent,unknownDenied,offerSent,accepted,withdrawn;
@@ -135,6 +138,14 @@ jobs:
                   }
                   private static void message(ClientChatReceivedEvent.System event) {
                       String value=event.getMessage().getString();
+                      var result=RESULT.matcher(value);
+                      if(result.matches()) {
+                          record("NATIVE_COMMAND_RESULT_"+result.group(1)+"_"+result.group(2));
+                          if(ROLE.equals("rider")&&accepted&&!withdrawn&&!exists("rider-accept-result.txt")) {
+                              try {Files.writeString(OUT.resolve("rider-accept-result.txt"),result.group(1)+" "+result.group(2)+"\n");}
+                              catch(Exception e){throw new IllegalStateException(e);}
+                          }
+                      }
                       if(ROLE.equals("mount")&&value.equals("Your current farm Origin is enrolled. No ride consent granted.")) {
                           enrolled=true;record("MOUNT_NATIVE_ENROLL_ACK");mark("mount-enrolled");
                       }
@@ -217,7 +228,15 @@ jobs:
                   private static Vec3 mountStart,riderStart;
                   private static float riderHealth;
                   private static boolean movementVerified;
-                  static void install(){NeoForge.EVENT_BUS.addListener(ServerProbe::tick);}
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ServerProbe::tick);
+                      NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST,true,ServerProbe::observeMount);
+                  }
+                  private static void observeMount(EntityMountEvent event){
+                      if(!(event.getEntityMounting() instanceof ServerPlayer rider)||!(event.getEntityBeingMounted() instanceof ServerPlayer mount))return;
+                      if(!mount.getName().getString().equals(MOUNT)||!rider.getName().getString().equals(RIDER))return;
+                      record("SERVER_NATIVE_MOUNT_EVENT mounting="+event.isMounting()+" cancelled="+event.isCanceled());
+                  }
                   private static void cmd(MinecraftServer s,String value) {
                       s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),value);
                   }
@@ -232,6 +251,14 @@ jobs:
                       Object core=field.get(f);
                       var method=core.getClass().getDeclaredMethod("views");method.setAccessible(true);
                       return ((List<?>)method.invoke(core)).size();
+                  }
+                  private static boolean clearance(MinecraftServer s,ServerPlayer mount,ServerPlayer rider) throws Exception {
+                      Object f=fixture(s);var portField=f.getClass().getDeclaredField("port");portField.setAccessible(true);
+                      Object port=portField.get(f);var arenaField=port.getClass().getDeclaredField("arena");arenaField.setAccessible(true);
+                      Object arena=arenaField.get(port);
+                      var guard=Class.forName("dev.anya.trueorigins.farm.test.FarmRideClearanceGuard");
+                      var admit=guard.getDeclaredMethod("admit",ServerPlayer.class,ServerPlayer.class,arena.getClass());admit.setAccessible(true);
+                      return (Boolean)admit.invoke(null,mount,rider,arena);
                   }
                   private static boolean detached(ServerPlayer mount,ServerPlayer rider) {
                       return rider.getVehicle()==null&&!rider.isPassenger()&&!mount.isVehicle()&&!mount.getPassengers().contains(rider);
@@ -294,10 +321,22 @@ jobs:
                               if(!detached(mount,rider)||views(s)!=1)throw new IllegalStateException("Expected pending offer without native attachment");
                               if(++wait<40)return;
                               record("SERVER_OFFER_PENDING_NATIVE_RELATION_DETACHED");
+                              record("SERVER_PRE_ACCEPT_NATIVE_CLEARANCE="+clearance(s,mount,rider)+" distance="+mount.position().distanceTo(rider.position()));
                               mark("rider-may-accept");stage=4;wait=0;return;
                           }
                           if(stage==4){
-                              if(!exists("rider-accepted")||!attached(mount,rider))return;
+                              if(!exists("rider-accepted"))return;
+                              if(!attached(mount,rider)){
+                                  if(++wait<120)return;
+                                  String response=exists("rider-accept-result.txt")?Files.readString(OUT.resolve("rider-accept-result.txt")).strip():"NO_NATIVE_RESPONSE";
+                                  if(!response.matches("[A-Z_ ]+"))response="UNRECOGNIZED_RESPONSE";
+                                  record("SERVER_ACCEPT_WITHOUT_NATIVE_ATTACH response="+response.replace(' ','_')+" sessions="+views(s)+" clearance="+clearance(s,mount,rider));
+                                  record("SERVER_ACCEPT_MOUNT_POS x="+mount.getX()+" y="+mount.getY()+" z="+mount.getZ());
+                                  record("SERVER_ACCEPT_RIDER_POS x="+rider.getX()+" y="+rider.getY()+" z="+rider.getZ());
+                                  Files.writeString(OUT.resolve("ride-result.txt"),"TWO_PLAYER_RESULT=FAIL\nNATIVE_ACCEPT_RESPONSE="+response+"\nNATIVE_ATTACH=false\n");
+                                  if(detached(mount,rider))cmd(s,"trueorigins_farm_test close");
+                                  mark("server-complete");stage=8;return;
+                              }
                               if(views(s)!=1)throw new IllegalStateException("Ride session missing");
                               mountStart=mount.position();riderStart=rider.position();riderHealth=rider.getHealth();
                               record("SERVER_NATIVE_MOUNT_AND_RIDER_MUTUAL_RELATION_CONFIRMED");
@@ -538,6 +577,7 @@ jobs:
                   print("NATIVE_FARM_RECEIPT\n"+receipt,flush=True)
                   for name in ("mount-book","rider-book","native-riding"):
                       f=frames/(name+".png")
+                      if not f.is_file() and "TWO_PLAYER_RESULT=PASS" not in receipt:continue
                       with Image.open(f) as img:
                           img.load()
                           if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank native screenshot")
