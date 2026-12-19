@@ -174,9 +174,10 @@ jobs:
               private static final String POCKETS = "raidblooms:raid_pockets";
               private static final String BOOK_SCREEN = "dev.anya.trueorigins.client.OriginBookScreen";
               private static volatile boolean enteredServer, returnedServer, battleSeen, battleEnded;
+              private static volatile boolean exitShiftConfirmed, exitReturnChunkLoaded;
               private static volatile UUID actionBattle;
               private static volatile int partyBefore=-1, partyAfter=-1;
-              private static int cycle, bookTicks, actions, captureTicks, entryWait, entryAttempts;
+              private static int cycle, bookTicks, actions, captureTicks, entryWait, entryAttempts, exitWait, exitAttempts;
               private static boolean bookCaptured, bookRequested, bookChosen, selectedBall, confirmedBall;
               private static boolean reopenRequested, battleFrame;
               private static void screenshot(Minecraft mc, String name) {
@@ -231,6 +232,8 @@ jobs:
                       cmd(s,"gamerule doDaylightCycle false");
                       cmd(s,"gamerule doMobSpawning false");
                       cmd(s,"weather clear");cmd(s,"time set 6000");cmd(s,"gamemode creative @a");
+                      cmd(s,"forceload add 0 -3 8 0");
+                      record("FIXTURE_RETURN_CHUNKS_FORCED");
                       cmd(s,"fill -10 -61 -10 10 -61 10 minecraft:smooth_stone");
                       cmd(s,"fill -5 -60 -5 5 -56 5 minecraft:air");
                       cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
@@ -323,6 +326,27 @@ jobs:
                   record("CLIENT_USE_RESULT_"+result);
                   if (sneak) mc.player.connection.send(new ServerboundPlayerCommandPacket(
                       mc.player,ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
+              }
+              private static void holdSneak(Minecraft mc) {
+                  mc.options.keyShift.setDown(true);
+                  mc.player.connection.send(new ServerboundPlayerCommandPacket(mc.player,ServerboundPlayerCommandPacket.Action.PRESS_SHIFT_KEY));
+                  exitShiftConfirmed=false;exitReturnChunkLoaded=false;
+                  record("CLIENT_SNEAK_HELD");
+              }
+              private static void releaseSneak(Minecraft mc) {
+                  mc.options.keyShift.setDown(false);
+                  mc.player.connection.send(new ServerboundPlayerCommandPacket(mc.player,ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
+              }
+              private static void inspectExit(Minecraft mc) {
+                  var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
+                  s.execute(() -> {
+                      var p=s.getPlayerList().getPlayer(id);if(p==null)return;
+                      boolean shift=p.isShiftKeyDown();
+                      boolean chunk=s.overworld().hasChunkAt(BlockPos.containing(returnX(),-60,-2.5));
+                      if(shift&&!exitShiftConfirmed)record("SERVER_SNEAK_CONFIRMED");
+                      if(chunk&&!exitReturnChunkLoaded)record("SERVER_RETURN_CHUNK_LOADED");
+                      exitShiftConfirmed=shift;exitReturnChunkLoaded=chunk;
+                  });
               }
               private static BlockPos arenaFloor(Minecraft mc) {
                   var floor=mc.player.blockPosition().below();
@@ -465,12 +489,35 @@ jobs:
                   if (stage==7) {
                       if(mc.screen!=null)return;
                       var floor=arenaFloor(mc);if(floor==null)return;
+                      if(ticks==0) {selectEmptyHand(mc);holdSneak(mc);exitWait=0;exitAttempts=0;}
+                      if (++ticks%10==0) inspectExit(mc);
+                      if(!exitShiftConfirmed || !exitReturnChunkLoaded) {
+                          if(ticks>180)throw new IllegalStateException("Server did not observe sneak and loaded return chunk");
+                          return;
+                      }
                       record(cycle==0?"CLIENT_FIRE_SNEAK_EXIT":"CLIENT_FAIRY_SNEAK_EXIT");
-                      click(mc,floor,Direction.UP,true);stage=3;ticks=0;return;
+                      click(mc,floor,Direction.UP,false);stage=3;ticks=0;exitAttempts=1;return;
                   }
                   if (stage==3) {
                       progress(mc,"waiting_overworld_return");
-                      if (!atReturn(mc) || mc.screen!=null) {ticks=0;return;}
+                      if (!atReturn(mc) || mc.screen!=null) {
+                          ticks=0;
+                          if(dimension(mc).equals(POCKETS) && mc.screen==null) {
+                              if(++exitWait%20==0)inspectExit(mc);
+                              if(exitWait<120)return;
+                              if(exitAttempts>=2)throw new IllegalStateException("Sneak exit failed twice with held key");
+                              var floor=arenaFloor(mc);if(floor==null)return;
+                              if(!exitShiftConfirmed || !exitReturnChunkLoaded) {
+                                  if(exitWait>240)throw new IllegalStateException("Sneak or return chunk lost during exit");
+                                  return;
+                              }
+                              exitWait=0;
+                              record("CLIENT_SNEAK_EXIT_RETRY");
+                              click(mc,floor,Direction.UP,false);exitAttempts++;
+                          }
+                          return;
+                      }
+                      if(ticks==0)releaseSneak(mc);
                       if (++ticks==40) {
                           record(cycle==0?"CLIENT_FIRE_OVERWORLD_RETURN":"CLIENT_FAIRY_OVERWORLD_RETURN");
                           verifyServer(mc,false);
@@ -482,7 +529,7 @@ jobs:
                       }
                       try {
                           Files.writeString(OUT.resolve("receipt.txt"),
-                              "Exact combined client: native Origins Book and selection; Fire portal entry; actual Cobblemon battle action and native catch added one Pokemon; Fire exit and Fairy entry/exit confirmed by client and integrated server. Developer portal flag enabled. No two-player farm ride exercised.\n");
+                              "Exact combined client: native Origins Book and selection; Fire portal entry; actual Cobblemon battle action and native catch added one Pokemon; Fire exit and Fairy entry/exit confirmed by client and integrated server with held sneak and fixture return chunks forced loaded. Developer portal flag enabled. No two-player farm ride or unloaded return exercised.\n");
                           Files.writeString(OUT.resolve("complete.txt"),"combined book, raid, capture and portal receipt complete\n");
                           stage=4;
                       } catch (Exception e) {throw new RuntimeException("Combined receipt failed",e);}
@@ -684,6 +731,9 @@ jobs:
                              "SERVER_FAIRY_POCKET_ENTRY","SERVER_FAIRY_OVERWORLD_RETURN"):
                   if marker not in progress:
                       raise RuntimeError("Missing combined evidence: "+marker)
+              for marker in ("SERVER_SNEAK_CONFIRMED","SERVER_RETURN_CHUNK_LOADED"):
+                  if progress.count(marker)<2:
+                      raise RuntimeError("Missing both exit preconditions: "+marker)
               for name in ("origins-book","raid-battle","raid-catch"):
                   file=frames/(name+".png")
                   with Image.open(file) as img:
