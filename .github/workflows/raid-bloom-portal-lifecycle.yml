@@ -1,12 +1,10 @@
-name: Raid Bloom dev.15 portal entry and return
+name: Combined Origins and Raid Bloom native client
 on:
-  push:
-    branches: [test/raid-bloom-dev15]
-    paths: ['.github/workflows/raid-bloom-portal-lifecycle.yml']
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: raid-bloom-dev15-portal-lifecycle
+  group: raid-bloom-origins-combined-client
   cancel-in-progress: false
 jobs:
   portal:
@@ -40,6 +38,11 @@ jobs:
           package raidbloom.preflight;
           
           import java.nio.file.*;
+          import java.util.UUID;
+          import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.CameraType;
           import net.minecraft.client.Screenshot;
@@ -143,7 +146,7 @@ jobs:
                           state.setSeed("123");
                           state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
                           state.setAllowCommands(true);
-                          state.setDifficulty(Difficulty.PEACEFUL);
+                          state.setDifficulty(Difficulty.NORMAL);
                           state.setWorldType(state.getNormalPresetList().stream()
                               .filter(entry->entry.preset()!=null && entry.preset().is(WorldPresets.FLAT))
                               .findFirst().orElseThrow(()->new IllegalStateException("Flat preset missing")));
@@ -166,22 +169,78 @@ jobs:
               private static void cmd(MinecraftServer s, String command) {
                   s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), command);
               }
-              private static final BlockPos BLOOM = new BlockPos(0,-60,0);
+              private static final BlockPos FIRE = new BlockPos(0,-60,0);
+              private static final BlockPos FAIRY = new BlockPos(2,-60,0);
               private static final String POCKETS = "raidblooms:raid_pockets";
-              private static volatile boolean enteredServer, returnedServer;
+              private static final String BOOK_SCREEN = "dev.anya.trueorigins.client.OriginBookScreen";
+              private static volatile boolean enteredServer, returnedServer, battleSeen, battleEnded;
+              private static volatile UUID actionBattle;
+              private static volatile int partyBefore=-1, partyAfter=-1;
+              private static int cycle, bookTicks, actions, captureTicks;
+              private static boolean bookCaptured, bookRequested, bookChosen, selectedBall, confirmedBall;
+              private static boolean reopenRequested, battleFrame;
+              private static void screenshot(Minecraft mc, String name) {
+                  try {
+                      Files.createDirectories(OUT);
+                      try (var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                          image.writeToFile(OUT.resolve(name+".png"));
+                      }
+                      record("NATIVE_SCREENSHOT_"+name);
+                  } catch (Exception e) {throw new IllegalStateException("Screenshot failed",e);}
+              }
+              private static boolean press(Minecraft mc, String key, String label) {
+                  for (var child:mc.screen.children()) if (child instanceof Button b && b.visible && b.active) {
+                      var content=b.getMessage().getContents();
+                      if ((content instanceof TranslatableContents t && t.getKey().equals(key))
+                          || b.getMessage().getString().equals(label)) {
+                          b.onPress();return true;
+                      }
+                  }
+                  return false;
+              }
+              private static boolean bookStep(Minecraft mc) {
+                  if (mc.screen!=null && mc.screen.getClass().getName().equals(BOOK_SCREEN)) {
+                      if (++bookTicks>=30 && !bookCaptured) {
+                          screenshot(mc,"origins-book");bookCaptured=true;record("ORIGINS_BOOK_NATIVE_OPEN");
+                      }
+                      if (bookCaptured && !bookChosen && bookTicks%20==0) {
+                          if (press(mc,"book.anyas_true_origins.choose","Choose this Origin")) {
+                              bookChosen=true;record("ORIGINS_BOOK_CHOOSE_SENT");
+                          } else {
+                              press(mc,"book.anyas_true_origins.more","Read on");
+                          }
+                      }
+                      return false;
+                  }
+                  if (bookChosen && mc.screen==null) {
+                      record("ORIGINS_BOOK_SELECTION_CLOSED");
+                      return true;
+                  }
+                  if (!bookRequested && total>=100 && mc.screen==null) {
+                      bookRequested=true;
+                      mc.player.connection.sendCommand("trueorigins book");
+                      record("ORIGINS_BOOK_NATIVE_COMMAND");
+                  }
+                  progress(mc,"waiting_origins_book");
+                  return false;
+              }
               private static void prepare(Minecraft mc) {
-                  var s = mc.getSingleplayerServer();
+                  var s=mc.getSingleplayerServer();
                   s.execute(() -> {
                       cmd(s,"gamerule doDaylightCycle false");
                       cmd(s,"gamerule doMobSpawning false");
-                      cmd(s,"weather clear");
-                      cmd(s,"time set 6000");
-                      cmd(s,"gamemode creative @a");
+                      cmd(s,"weather clear");cmd(s,"time set 6000");cmd(s,"gamemode creative @a");
                       cmd(s,"fill -10 -61 -10 10 -61 10 minecraft:smooth_stone");
                       cmd(s,"fill -5 -60 -5 5 -56 5 minecraft:air");
                       cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
+                      cmd(s,"setblock 2 -60 0 raidblooms:bloom[raid_type=fairy]");
+                      cmd(s,"givepokemonother @a blastoise level=100 moves=surf");
                       cmd(s,"tp @a 0.5 -60 -2.5 0 15");
                   });
+                  for (int i=0;i<9;i++) if (mc.player.getInventory().getItem(i).isEmpty()) {
+                      mc.player.getInventory().selected=i;return;
+                  }
+                  throw new IllegalStateException("No empty hotbar slot");
               }
               private static String dimension(Minecraft mc) {
                   return mc.level.dimension().location().toString();
@@ -192,6 +251,14 @@ jobs:
                       Math.abs(mc.player.getY()+60)<1.0 &&
                       Math.abs(mc.player.getZ()+2.5)<1.0;
               }
+              private static int partyCount(net.minecraft.server.level.ServerPlayer player) throws Exception {
+                  Class<?> cobblemon=Class.forName("com.cobblemon.mod.common.Cobblemon");
+                  Object storage=cobblemon.getMethod("getStorage").invoke(cobblemon.getField("INSTANCE").get(null));
+                  Object party=storage.getClass().getMethod("getParty",net.minecraft.server.level.ServerPlayer.class).invoke(storage,player);
+                  int count=0;
+                  for (Object pokemon:(Iterable<?>)party) if (pokemon!=null) count++;
+                  return count;
+              }
               private static void verifyServer(Minecraft mc, boolean entry) {
                   var server=mc.getSingleplayerServer();
                   var id=mc.player.getUUID();
@@ -200,14 +267,19 @@ jobs:
                       if (player==null) return;
                       String dim=player.serverLevel().dimension().location().toString();
                       if (entry && dim.equals(POCKETS)) {
-                          record("SERVER_POCKET_ENTRY");
+                          if (cycle==0) {
+                              try {partyBefore=partyCount(player);}
+                              catch (Exception e) {throw new IllegalStateException("Party inspection failed",e);}
+                              record("SERVER_PARTY_BEFORE_"+partyBefore);
+                          }
+                          record(cycle==0?"SERVER_FIRE_POCKET_ENTRY":"SERVER_FAIRY_POCKET_ENTRY");
                           enteredServer=true;
                       }
                       if (!entry && dim.equals("minecraft:overworld") &&
                           Math.abs(player.getX()-.5)<1.0 &&
                           Math.abs(player.getY()+60)<1.0 &&
                           Math.abs(player.getZ()+2.5)<1.0) {
-                          record("SERVER_OVERWORLD_RETURN");
+                          record(cycle==0?"SERVER_FIRE_OVERWORLD_RETURN":"SERVER_FAIRY_OVERWORLD_RETURN");
                           returnedServer=true;
                       }
                   });
@@ -222,64 +294,156 @@ jobs:
                   if (sneak) mc.player.connection.send(new ServerboundPlayerCommandPacket(
                       mc.player,ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
               }
-              private static void tick(ClientTickEvent.Post event) {
-                  Minecraft mc=Minecraft.getInstance();
-                  clientTicks++;
-                  if (stage==4) return;
-                  if (mc.player==null || mc.level==null || mc.getSingleplayerServer()==null) {
-                      onboard(mc); return;
+              private static BlockPos arenaFloor(Minecraft mc) {
+                  var floor=mc.player.blockPosition().below();
+                  String floorId=BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(floor).getBlock()).toString();
+                  return floorId.startsWith(cycle==0?"raidblooms:arena_fire":"raidblooms:arena_fairy")?floor:null;
+              }
+              private static void pollBattle(Minecraft mc) {
+                  var server=mc.getSingleplayerServer();var playerId=mc.player.getUUID();
+                  server.execute(() -> {
+                      try {
+                          var player=server.getPlayerList().getPlayer(playerId);
+                          if (player==null) return;
+                          var registry=Class.forName("com.cobblemon.mod.common.battles.BattleRegistry");
+                          Object battle=registry.getMethod("getBattleByParticipatingPlayer",net.minecraft.server.level.ServerPlayer.class).invoke(null,player);
+                          if (battle==null) {
+                              if (battleSeen && !battleEnded) {record("SERVER_BATTLE_ENDED");battleEnded=true;}
+                              return;
+                          }
+                          if (!battleSeen) {record("SERVER_BATTLE_REGISTERED");battleSeen=true;}
+                          Object actor=battle.getClass().getMethod("getActor",net.minecraft.server.level.ServerPlayer.class).invoke(battle,player);
+                          if (actor!=null && (Boolean)actor.getClass().getMethod("getMustChoose").invoke(actor) && actionBattle==null)
+                              actionBattle=(UUID)battle.getClass().getMethod("getBattleId").invoke(battle);
+                      } catch (Exception e) {throw new IllegalStateException("Battle observation failed",e);}
+                  });
+              }
+              private static void sendAction(Minecraft mc) {
+                  UUID id=actionBattle;
+                  if (id==null) return;
+                  if (actions>=12) throw new IllegalStateException("Too many default battle actions");
+                  try {
+                      var action=Class.forName("com.cobblemon.mod.common.battles.DefaultActionResponse").getConstructor().newInstance();
+                      var packet=Class.forName("com.cobblemon.mod.common.net.messages.server.battle.BattleSelectActionsPacket")
+                          .getConstructor(UUID.class,java.util.List.class).newInstance(id,java.util.List.of(action));
+                      mc.player.connection.send(new ServerboundCustomPayloadPacket((CustomPacketPayload)packet));
+                      actions++;record("CLIENT_BATTLE_DEFAULT_ACTION_"+actions);actionBattle=null;
+                  } catch (Exception e) {throw new IllegalStateException("Battle packet failed",e);}
+              }
+              private static void verifyCapture(Minecraft mc) {
+                  var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
+                  s.execute(() -> {
+                      try {
+                          var player=s.getPlayerList().getPlayer(id);
+                          if(player!=null && partyCount(player)==partyBefore+1 && partyAfter<0) {
+                              partyAfter=partyCount(player);record("SERVER_CAPTURE_PARTY_COUNT_"+partyAfter);
+                          }
+                      } catch(Exception e) {throw new IllegalStateException("Capture inspection failed",e);}
+                  });
+              }
+              private static void capture(Minecraft mc) {
+                  if (mc.screen instanceof AbstractContainerScreen<?> screen && screen.getTitle().getString().startsWith("Catch ")) {
+                      if (captureTicks++==0) record("NATIVE_CAPTURE_MENU_OPEN");
+                      if (captureTicks==30) screenshot(mc,"raid-catch");
+                      if (captureTicks<40) return;
+                      for (var slot:mc.player.containerMenu.slots) {
+                          var stack=slot.getItem();if(stack.isEmpty())continue;
+                          String name=stack.getHoverName().getString();
+                          if (!selectedBall && name.equals("Free Premier Ball")) {
+                              mc.gameMode.handleInventoryMouseClick(mc.player.containerMenu.containerId,slot.index,0,ClickType.PICKUP,mc.player);
+                              selectedBall=true;record("CLIENT_FREE_PREMIER_SELECTED");return;
+                          }
+                          if (selectedBall && !confirmedBall && name.startsWith("Confirm") &&
+                              BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("minecraft:lime_dye")) {
+                              mc.gameMode.handleInventoryMouseClick(mc.player.containerMenu.containerId,slot.index,0,ClickType.PICKUP,mc.player);
+                              confirmedBall=true;record("CLIENT_CAPTURE_CONFIRMED");return;
+                          }
+                      }
+                      return;
                   }
-                  if (++total>3000) throw new IllegalStateException("Portal lifecycle tick deadline at stage "+stage);
+                  if (confirmedBall && clientTicks%20==0) verifyCapture(mc);
+                  if (partyAfter==partyBefore+1 && partyBefore>=1) {
+                      record("RAID_WIN_AND_CAPTURE_CONFIRMED");
+                      stage=7;ticks=0;return;
+                  }
+                  if (!confirmedBall && !reopenRequested && ++ticks>120 && mc.screen==null) {
+                      var floor=arenaFloor(mc);
+                      if(floor!=null) {click(mc,floor,Direction.UP,false);reopenRequested=true;}
+                  }
+              }
+              private static void tick(ClientTickEvent.Post event) {
+                  Minecraft mc=Minecraft.getInstance();clientTicks++;
+                  if (stage==4) return;
+                  if (mc.player==null || mc.level==null || mc.getSingleplayerServer()==null) {onboard(mc);return;}
+                  if (++total>6000) throw new IllegalStateException("Combined lifecycle tick deadline at stage "+stage);
                   if (stage==-1) {
-                      if (total<80 || mc.screen!=null) return;
-                      if (!ModList.get().isLoaded("raidblooms") || !ModList.get().isLoaded("cobblemon"))
-                          throw new IllegalStateException("Exact fixture mods did not load");
-                      stage=0; record("FIXTURE_REQUESTED"); prepare(mc); return;
+                      if (total<40) return;
+                      if (!ModList.get().isLoaded("raidblooms") || !ModList.get().isLoaded("cobblemon") ||
+                          !ModList.get().isLoaded("anyas_true_origins")) throw new IllegalStateException("Exact pair not loaded");
+                      if (total==40) record("CLIENT_MODS_LOADED_raidblooms_anyas_true_origins_cobblemon");
+                      if (!bookStep(mc)) return;
+                      stage=0;record("FIXTURE_REQUESTED");prepare(mc);return;
                   }
                   if (stage==0) {
                       progress(mc,"waiting_bloom_fixture");
-                      var bloom=mc.level.getBlockState(BLOOM);
+                      var pos=cycle==0?FIRE:FAIRY;var bloom=mc.level.getBlockState(pos);
                       if (!atReturn(mc) || mc.screen!=null ||
                           !BuiltInRegistries.BLOCK.getKey(bloom.getBlock()).toString().equals("raidblooms:bloom") ||
-                          !bloom.toString().contains("raid_type=fire")) {ticks=0;return;}
-                      if (++ticks<40) return;
-                      record("CLIENT_RIGHT_CLICK_FIRE_BLOOM");
-                      click(mc,BLOOM,Direction.NORTH,false);
-                      stage=1;ticks=0;return;
+                          !bloom.toString().contains(cycle==0?"raid_type=fire":"raid_type=fairy")) {ticks=0;return;}
+                      if (++ticks<70) return;
+                      record(cycle==0?"CLIENT_RIGHT_CLICK_FIRE_BLOOM":"CLIENT_RIGHT_CLICK_FAIRY_BLOOM");
+                      click(mc,pos,Direction.NORTH,false);stage=1;ticks=0;return;
                   }
                   if (stage==1) {
                       progress(mc,"waiting_pocket_entry");
                       if (!dimension(mc).equals(POCKETS) || mc.screen!=null) {ticks=0;return;}
                       if (++ticks<80) return;
-                      record("CLIENT_POCKET_ENTRY");
-                      verifyServer(mc,true);
-                      stage=2;ticks=0;return;
+                      record(cycle==0?"CLIENT_FIRE_POCKET_ENTRY":"CLIENT_FAIRY_POCKET_ENTRY");
+                      verifyServer(mc,true);stage=2;ticks=0;return;
                   }
                   if (stage==2) {
                       if (!enteredServer || mc.screen!=null) return;
-                      var floor=mc.player.blockPosition().below();
-                      String floorId=BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(floor).getBlock()).toString();
-                      if (!floorId.startsWith("raidblooms:arena_")) {
-                          progress(mc,"waiting_arena_floor");return;
+                      var floor=arenaFloor(mc);
+                      if (floor==null) {progress(mc,"waiting_typed_arena_floor");return;}
+                      if (cycle==0) {
+                          if(partyBefore!=1) throw new IllegalStateException("Expected one fixture Pokemon, got "+partyBefore);
+                          record("CLIENT_START_RAID_BATTLE");
+                          click(mc,floor,Direction.UP,false);stage=5;ticks=0;return;
                       }
-                      record("CLIENT_SNEAK_RIGHT_CLICK_ARENA_FLOOR");
-                      click(mc,floor,Direction.UP,true);
-                      stage=3;ticks=0;return;
+                      stage=7;return;
+                  }
+                  if (stage==5) {
+                      progress(mc,"waiting_battle");
+                      if (clientTicks%20==0) pollBattle(mc);
+                      if (battleSeen && !battleFrame && actionBattle!=null) {screenshot(mc,"raid-battle");battleFrame=true;}
+                      if (!battleEnded) {sendAction(mc);return;}
+                      if (actions<1) throw new IllegalStateException("Battle ended before any player action");
+                      stage=6;ticks=0;return;
+                  }
+                  if (stage==6) {progress(mc,"waiting_capture");capture(mc);return;}
+                  if (stage==7) {
+                      if(mc.screen!=null)return;
+                      var floor=arenaFloor(mc);if(floor==null)return;
+                      record(cycle==0?"CLIENT_FIRE_SNEAK_EXIT":"CLIENT_FAIRY_SNEAK_EXIT");
+                      click(mc,floor,Direction.UP,true);stage=3;ticks=0;return;
                   }
                   if (stage==3) {
                       progress(mc,"waiting_overworld_return");
                       if (!atReturn(mc) || mc.screen!=null) {ticks=0;return;}
                       if (++ticks==40) {
-                          record("CLIENT_OVERWORLD_RETURN");
+                          record(cycle==0?"CLIENT_FIRE_OVERWORLD_RETURN":"CLIENT_FAIRY_OVERWORLD_RETURN");
                           verifyServer(mc,false);
                       }
                       if (!returnedServer) return;
+                      if (cycle==0) {
+                          cycle=1;enteredServer=false;returnedServer=false;stage=0;ticks=0;return;
+                      }
                       try {
                           Files.writeString(OUT.resolve("receipt.txt"),
-                              "Actual client use-item-on-block packets entered the fire Bloom arena and sneak-right-click returned. Client and integrated server confirmed both dimension transitions and original return location. Developer portal flag enabled; no battle or capture exercised.\n");
-                          Files.writeString(OUT.resolve("complete.txt"),"portal entry and return verified\n");
+                              "Exact combined client: native Origins Book and selection; Fire portal entry; actual Cobblemon battle action and native catch added one Pokemon; Fire exit and Fairy entry/exit confirmed by client and integrated server. Developer portal flag enabled. No two-player farm ride exercised.\n");
+                          Files.writeString(OUT.resolve("complete.txt"),"combined book, raid, capture and portal receipt complete\n");
                           stage=4;
-                      } catch (Exception e) {throw new RuntimeException("Portal receipt failed",e);}
+                      } catch (Exception e) {throw new RuntimeException("Combined receipt failed",e);}
                   }
               }
           }
@@ -346,6 +510,7 @@ jobs:
           import hashlib, json, os, re, shutil, subprocess, time
           from pathlib import Path
           import requests
+          from PIL import Image, ImageStat
           from minecraft_launcher_lib import command, mod_loader, utils
           
           if os.name != "nt" or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_REF") != "refs/heads/test/raid-bloom-dev15":
@@ -355,6 +520,7 @@ jobs:
           java = Path(os.environ["JAVA_HOME"]) / "bin/java.exe"
           repo = Path(os.environ["GITHUB_WORKSPACE"])
           jar = repo / "test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar"
+          origins = repo / "test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar"
           def fetch(url):
               for i in range(3):
                   try:
@@ -396,6 +562,10 @@ jobs:
               checked(jar.read_bytes(),"sha256","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368")
               assert jar.stat().st_size==315590
               shutil.copy2(jar,mods/jar.name)
+              checked(origins.read_bytes(),"sha256","2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66")
+              assert origins.stat().st_size==716267
+              shutil.copy2(origins,mods/origins.name)
+              print("EXACT_PAIR_SHA256 raid=60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368 origins=2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66",flush=True)
               deps=json.loads((root/"deps.json").read_text(encoding="utf-8-sig"))
               for d in deps:
                   body=checked(fetch(d["url"]),"sha512",d["sha512"])
@@ -454,11 +624,22 @@ jobs:
                       p.wait(timeout=30)
               receipt=(frames/"receipt.txt").read_text(encoding="utf-8")
               progress=(frames/"progress.txt").read_text(encoding="utf-8")
-              for marker in ("CLIENT_RIGHT_CLICK_FIRE_BLOOM","CLIENT_POCKET_ENTRY","SERVER_POCKET_ENTRY",
-                             "CLIENT_SNEAK_RIGHT_CLICK_ARENA_FLOOR","CLIENT_OVERWORLD_RETURN","SERVER_OVERWORLD_RETURN"):
+              for marker in ("CLIENT_MODS_LOADED_raidblooms_anyas_true_origins_cobblemon","ORIGINS_BOOK_NATIVE_OPEN",
+                             "ORIGINS_BOOK_SELECTION_CLOSED","SERVER_FIRE_POCKET_ENTRY","SERVER_BATTLE_REGISTERED",
+                             "CLIENT_BATTLE_DEFAULT_ACTION_1","NATIVE_CAPTURE_MENU_OPEN","CLIENT_FREE_PREMIER_SELECTED",
+                             "CLIENT_CAPTURE_CONFIRMED","RAID_WIN_AND_CAPTURE_CONFIRMED","SERVER_FIRE_OVERWORLD_RETURN",
+                             "SERVER_FAIRY_POCKET_ENTRY","SERVER_FAIRY_OVERWORLD_RETURN"):
                   if marker not in progress:
-                      raise RuntimeError("Missing portal evidence: "+marker)
-              print("PORTAL PASS",receipt,flush=True)
+                      raise RuntimeError("Missing combined evidence: "+marker)
+              for name in ("origins-book","raid-battle","raid-catch"):
+                  file=frames/(name+".png")
+                  with Image.open(file) as img:
+                      img.verify()
+                  with Image.open(file) as img:
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:
+                          raise RuntimeError("Blank native GUI: "+name)
+                      print("NATIVE_FRAME",name,img.size,hashlib.sha256(file.read_bytes()).hexdigest(),flush=True)
+              print("COMBINED PASS",receipt,flush=True)
 
           if __name__=="__main__":
               main()
@@ -490,7 +671,7 @@ jobs:
       - name: Start disposable client and exercise actual Bloom portal
         shell: powershell
         run: |
-          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-portal/run.py"
           if ($LASTEXITCODE -ne 0) { throw 'Actual portal lifecycle check failed' }
@@ -498,8 +679,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: raid-bloom-dev15-portal-lifecycle-evidence
+          name: origins-review4-raid-bloom-dev15-native-client-evidence
           path: |
+            ${{ runner.temp }}/raidbloom-portal/frames/*.png
             ${{ runner.temp }}/raidbloom-portal/frames/receipt.txt
             ${{ runner.temp }}/raidbloom-portal/frames/complete.txt
             ${{ runner.temp }}/raidbloom-portal/frames/progress.txt

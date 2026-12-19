@@ -1,10 +1,11 @@
-name: Raid Bloom dedicated server preflight
+name: Origins Review 4 and Raid Bloom dev.15 combined preflight
 on:
   push:
     branches: [test/raid-bloom-dev15]
     paths:
       - '.github/workflows/raid-bloom-server-preflight.yml'
       - '.github/raid-bloom/server-preflight.py'
+      - '.github/workflows/raid-bloom-portal-lifecycle.yml'
       - 'test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar'
   workflow_dispatch:
 permissions:
@@ -35,3 +36,6 @@ jobs:
           path: ${{ runner.temp }}/raidbloom-server/evidence/
           if-no-files-found: error
           retention-days: 3
+  native-client:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    uses: ./.github/workflows/raid-bloom-portal-lifecycle.yml

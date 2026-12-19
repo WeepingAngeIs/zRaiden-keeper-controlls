@@ -66,12 +66,13 @@ def prepare():
     note("TARGET Minecraft 1.21.1 / NeoForge 21.1.249 / Java 21")
     check_file(RAID, "sha256", RAID_SHA)
     shutil.copy2(RAID, MODS / RAID.name)
-    if ORIGINS.is_file():
-        check_file(ORIGINS, "sha256", ORIGINS_SHA)
-        shutil.copy2(ORIGINS, MODS / ORIGINS.name)
-        note("MODE exact Origins Review 4 + Raid Bloom dev.15")
-    else:
-        note("MODE Raid Bloom dev.15 only; exact Origins Review 4 input absent")
+    if not ORIGINS.is_file():
+        raise RuntimeError("Exact Origins Review 4 input is required for combined preflight")
+    check_file(ORIGINS, "sha256", ORIGINS_SHA)
+    if ORIGINS.stat().st_size != 716267:
+        raise RuntimeError("Origins Review 4 byte count mismatch")
+    shutil.copy2(ORIGINS, MODS / ORIGINS.name)
+    note("MODE exact Origins Review 4 + Raid Bloom dev.15")
     download("https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar",
              MODS / "Cobblemon-neoforge-1.8.4+1.21.1.jar", "sha512",
              "060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04")
@@ -155,6 +156,7 @@ def verify_registry(server, phase):
     server.command("raidbloom verify", r"18 floor definitions and pocket dimension verified\.", 90)
     server.command("execute in raidblooms:raid_pockets run say POCKET_DIMENSION_" + phase,
                    r"\[Server\] POCKET_DIMENSION_" + phase)
+    server.command("help trueorigins", r"/trueorigins(?: |$)")
 
 
 def verify_blocks(server, phase):
@@ -186,7 +188,7 @@ def main():
     prepare()
     run_server("FIRST", create=True)
     run_server("RESTART", create=False)
-    note("PASS dedicated startup, all 18 arena definitions, pocket dimension, all 18 block types, save and restart")
+    note("PASS exact combined dedicated startup, Origins command registration, all 18 arena definitions, pocket dimension, all 18 block types, save and restart")
     note("LIMIT no player raid entry, battle, capture, particles, shader, or live server tested")
 
 
