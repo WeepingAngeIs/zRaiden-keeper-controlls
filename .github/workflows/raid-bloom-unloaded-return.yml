@@ -1,0 +1,773 @@
+name: Exact pair unloaded Overworld return and Origin reconnect
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-unloaded-return.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-unloaded-return
+  cancel-in-progress: false
+jobs:
+  unloaded-return:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 48
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare unloaded-return and Origin reconnect harness
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-unloaded'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.UUID;
+          import com.google.gson.JsonParser;
+          import net.minecraft.world.level.storage.LevelResource;
+          import net.neoforged.bus.api.EventPriority;
+          import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.CameraType;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.TitleScreen;
+          import net.minecraft.client.gui.screens.ConfirmScreen;
+          import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+          import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.world.Difficulty;
+          import net.minecraft.world.level.GameRules;
+          import net.minecraft.world.level.levelgen.presets.WorldPresets;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.Direction;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.phys.BlockHitResult;
+          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+          import net.minecraft.core.particles.DustParticleOptions;
+          import net.minecraft.core.particles.ParticleType;
+          import net.minecraft.resources.ResourceLocation;
+          import org.joml.Vector3f;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.server.MinecraftServer;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import org.lwjgl.opengl.GL11;
+          
+          @Mod("raidbloom_frame_probe")
+          public final class Probe {
+              private static volatile int stage = -1;
+              private static int ticks = 0, total = 0, clientTicks = 0, titleTicks = 0;
+              private static boolean opened = false, configured = false, created = false;
+              private static boolean acceptedExperimentalFixture = false;
+              private static String lastGate = "";
+              private static final Path OUT = Path.of(System.getProperty("raidbloom.portal"));
+              public Probe() {
+                  record("observer_registered");
+                  NeoForge.EVENT_BUS.addListener(Probe::tick);
+                  NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,Probe::observeExit);
+                  NeoForge.EVENT_BUS.addListener(Probe::message);
+              }
+          
+              // Only fixed stages, screen classes and translation keys; never arbitrary screen text.
+              private static synchronized void record(String value) {
+                  try {
+                      Files.createDirectories(OUT);
+                      Files.writeString(OUT.resolve("progress.txt"),value+"\n",
+                          StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+                  } catch (Exception e) {throw new IllegalStateException("Observer diagnostic write failed",e);}
+              }
+              private static void progress(Minecraft mc, String gate) {
+                  String key = "none";
+                  if (mc.screen != null && mc.screen.getTitle().getContents() instanceof TranslatableContents t
+                      && t.getKey().matches("[a-zA-Z0-9_.-]{1,120}")) key=t.getKey();
+                  String state = gate+" screen="+(mc.screen==null?"none":mc.screen.getClass().getSimpleName())+
+                      " titleKey="+key+" overlay="+(mc.getOverlay()==null?"none":mc.getOverlay().getClass().getSimpleName())+
+                      " player="+(mc.player!=null)+" level="+(mc.level!=null)+
+                      " integrated="+(mc.getSingleplayerServer()!=null)+" active="+mc.isWindowActive()+" stage="+stage+
+                      " dim="+(mc.level==null?"none":mc.level.dimension().location().toString().replace(':','.'));
+                  if (!state.equals(lastGate) || clientTicks%200==0) {
+                      lastGate=state;
+                      record("tick="+clientTicks+" "+state+" settled="+ticks);
+                  }
+              }
+              private static void onboard(Minecraft mc) {
+                  if (mc.getSingleplayerServer()!=null || mc.player!=null) {
+                      progress(mc,"waiting_for_player"); return;
+                  }
+                  progress(mc,"waiting_world_entry");
+                  if (opened && configured && created && !acceptedExperimentalFixture && mc.getOverlay()==null
+                      && mc.screen instanceof ConfirmScreen confirm
+                      && confirm.getTitle().getContents() instanceof TranslatableContents title
+                      && title.getKey().equals("selectWorld.warning.experimental.title")) {
+                      Button proceed = null;
+                      for (var child:confirm.children()) if (child instanceof Button b && b.visible && b.active
+                          && b.getMessage().getContents() instanceof TranslatableContents label
+                          && label.getKey().equals("gui.yes")) {
+                          if (proceed != null) throw new IllegalStateException("Ambiguous disposable-world confirmation");
+                          proceed=b;
+                      }
+                      if (proceed != null) {
+                          acceptedExperimentalFixture=true;
+                          record("native_experimental_fixture_confirmed");
+                          proceed.onPress();
+                          return;
+                      }
+                  }
+                  if (!opened && mc.screen instanceof TitleScreen title && mc.getOverlay()==null) {
+                      if (++titleTicks>=80) {
+                          opened=true;
+                          record("native_world_open_from_title");
+                          CreateWorldScreen.openFresh(mc,title);
+                      }
+                  } else titleTicks=0;
+                  if (opened && !created && mc.screen instanceof CreateWorldScreen create && mc.getOverlay()==null) {
+                      if (!configured) {
+                          var state=create.getUiState();
+                          state.setName("BloomFrames");
+                          state.setSeed("123");
+                          state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
+                          state.setAllowCommands(true);
+                          state.setDifficulty(Difficulty.NORMAL);
+                          state.setWorldType(state.getNormalPresetList().stream()
+                              .filter(entry->entry.preset()!=null && entry.preset().is(WorldPresets.FLAT))
+                              .findFirst().orElseThrow(()->new IllegalStateException("Flat preset missing")));
+                          state.setGenerateStructures(false);
+                          state.getGameRules().getRule(GameRules.RULE_SPAWN_CHUNK_RADIUS).set(0,null);
+                          configured=true;
+                          record("native_flat_world_configured");
+                      }
+                      String label=Component.translatable("selectWorld.create").getString();
+                      for (var child:create.children()) if (child instanceof Button b && b.visible && b.active
+                          && b.getMessage().getString().equals(label)) {
+                          created=true;
+                          record("native_create_pressed");
+                          b.onPress();
+                          break;
+                      }
+                  }
+              }
+          
+              private static final boolean RECONNECT=Boolean.getBoolean("raidbloom.reconnect");
+              private static final BlockPos BLOOM=new BlockPos(512,-60,512);
+              private static final String POCKETS="raidblooms:raid_pockets";
+              private static final String BOOK_SCREEN="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final String EXPECTED_ORIGIN="anyas_true_origins:cave_dweller";
+              private static volatile boolean originReady, fixtureReady, fixtureRequested, savedBefore, ticketReady;
+              private static volatile boolean unloadedReady, exitEventSeen, exitEventQualified, snapshotDone;
+              private static volatile boolean reconnectStateReady;
+              private static volatile String failureMessage="none", originBefore="";
+              private static volatile double savedX,savedY,savedZ,ticketX,ticketY,ticketZ;
+              private static volatile String ticketDimension;
+              private static volatile UUID fixtureId;
+              private static volatile Path ticketPath;
+              private static int bookTicks, exitWait, unloadWait, reconnectTicks;
+              private static boolean bookCaptured, bookRequested, bookChosen, reconnectBookRequested;
+              private static void cmd(MinecraftServer s,String command) {
+                  s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),command);
+              }
+              private static void screenshot(Minecraft mc,String name) {
+                  try {
+                      Files.createDirectories(OUT);
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                          image.writeToFile(OUT.resolve(name+".png"));
+                      }
+                      record("NATIVE_SCREENSHOT_"+name);
+                  } catch(Exception e) {throw new IllegalStateException("Screenshot failed",e);}
+              }
+              private static boolean press(Minecraft mc,String key,String label) {
+                  for(var child:mc.screen.children())if(child instanceof Button b && b.visible && b.active) {
+                      var content=b.getMessage().getContents();
+                      if((content instanceof TranslatableContents t && t.getKey().equals(key))
+                          || b.getMessage().getString().equals(label)) {b.onPress();return true;}
+                  }
+                  return false;
+              }
+              private static boolean bookStep(Minecraft mc) {
+                  if(mc.screen!=null && mc.screen.getClass().getName().equals(BOOK_SCREEN)) {
+                      if(++bookTicks>=30&&!bookCaptured) {
+                          screenshot(mc,"origins-selection");bookCaptured=true;
+                          record("ORIGINS_BOOK_NATIVE_OPEN");
+                      }
+                      if(bookCaptured&&!bookChosen&&bookTicks%20==0) {
+                          if(press(mc,"book.anyas_true_origins.choose","Choose this Origin")) {
+                              bookChosen=true;record("ORIGINS_BOOK_CHOOSE_SENT");
+                          } else press(mc,"book.anyas_true_origins.more","Read on");
+                      }
+                      return false;
+                  }
+                  if(bookChosen&&mc.screen==null)return true;
+                  if(!bookRequested&&total>=100&&mc.screen==null) {
+                      bookRequested=true;mc.player.connection.sendCommand("trueorigins book");
+                      record("ORIGINS_BOOK_NATIVE_COMMAND");
+                  }
+                  progress(mc,"waiting_origins_book");
+                  return false;
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static String origin(net.minecraft.server.level.ServerPlayer p) throws Exception {
+                  Class<?> mod=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var active=mod.getDeclaredMethod("active",net.minecraft.server.level.ServerPlayer.class);
+                  active.setAccessible(true);
+                  String effective=(String)active.invoke(null,p);
+                  var selection=mod.getDeclaredField("SELECTION");selection.setAccessible(true);
+                  Object tag=p.getData((java.util.function.Supplier)selection.get(null));
+                  Class<?> rule=Class.forName("dev.anya.trueorigins.Selection");
+                  var assigned=rule.getDeclaredMethod("assigned",net.minecraft.nbt.CompoundTag.class);
+                  assigned.setAccessible(true);
+                  Object id=assigned.invoke(null,tag);
+                  String selected=id==null?"none":id.toString();
+                  if(!selected.equals(EXPECTED_ORIGIN)||!effective.equals("cave_dweller"))
+                      throw new IllegalStateException("Expected Cave Dweller stored and active");
+                  return selected;
+              }
+              private static String dimension(Minecraft mc) {return mc.level.dimension().location().toString();}
+              private static boolean near(Minecraft mc,double x,double y,double z) {
+                  return Math.abs(mc.player.getX()-x)<.1&&Math.abs(mc.player.getY()-y)<.1&&Math.abs(mc.player.getZ()-z)<.1;
+              }
+              private static boolean near(net.minecraft.server.level.ServerPlayer p,double x,double y,double z) {
+                  return Math.abs(p.getX()-x)<.1&&Math.abs(p.getY()-y)<.1&&Math.abs(p.getZ()-z)<.1;
+              }
+              private static void originBefore(Minecraft mc) {
+                  var server=mc.getSingleplayerServer();fixtureId=mc.player.getUUID();
+                  server.execute(() -> {
+                      try {
+                          var p=server.getPlayerList().getPlayer(fixtureId);
+                          originBefore=origin(p);
+                          record("SERVER_ORIGIN_BEFORE_"+originBefore.replace(':','.'));
+                          cmd(server,"gamerule doMobSpawning false");cmd(server,"gamerule doDaylightCycle false");
+                          cmd(server,"weather clear");cmd(server,"time set 6000");cmd(server,"gamemode creative @a");
+                          cmd(server,"tp @a 512.5 -60 509.5 0 15");
+                          originReady=true;
+                      } catch(Exception e) {record("ORIGIN_STATE_ERROR_"+e.getClass().getSimpleName());throw new IllegalStateException(e);}
+                  });
+              }
+              private static void prepareFixture(Minecraft mc) {
+                  if(fixtureRequested)return;
+                  fixtureRequested=true;
+                  var server=mc.getSingleplayerServer();
+                  server.execute(() -> {
+                      var p=server.getPlayerList().getPlayer(fixtureId);
+                      var level=server.overworld();
+                      if(p==null||!near(p,512.5,-60,509.5)||!level.hasChunkAt(BLOOM)||!level.hasChunkAt(p.blockPosition())) {
+                          fixtureRequested=false;return;
+                      }
+                      cmd(server,"fill 508 -61 506 516 -61 516 minecraft:smooth_stone");
+                      cmd(server,"fill 508 -60 506 516 -56 516 minecraft:air");
+                      cmd(server,"setblock 512 -60 512 raidblooms:bloom[raid_type=fire]");
+                      record("REMOTE_FIXTURE_CREATED_WITH_PLAYER_CHUNK_TICKET_ONLY");
+                      fixtureReady=true;
+                  });
+              }
+              private static void selectEmptyHand(Minecraft mc){
+                  for(int i=0;i<9;i++)if(mc.player.getInventory().getItem(i).isEmpty()) {
+                      mc.player.getInventory().selected=i;return;
+                  }
+                  throw new IllegalStateException("Empty hand fixture unavailable");
+              }
+              private static void captureBefore(Minecraft mc) {
+                  var server=mc.getSingleplayerServer();
+                  server.execute(() -> {
+                      var p=server.getPlayerList().getPlayer(fixtureId);
+                      if(p==null||!p.serverLevel().dimension().location().toString().equals("minecraft:overworld")
+                          ||!near(p,512.5,-60,509.5)||!server.overworld().hasChunkAt(p.blockPosition()))return;
+                      savedX=p.getX();savedY=p.getY();savedZ=p.getZ();
+                      record("SERVER_BEFORE_ENTRY x="+savedX+" y="+savedY+" z="+savedZ+" chunk_loaded=true");
+                      savedBefore=true;
+                  });
+              }
+              private static void readTicket(Minecraft mc) {
+                  var server=mc.getSingleplayerServer();
+                  server.execute(() -> {
+                      try {
+                          var p=server.getPlayerList().getPlayer(fixtureId);
+                          if(p==null||!p.serverLevel().dimension().location().toString().equals(POCKETS))return;
+                          var folder=server.getWorldPath(LevelResource.ROOT).resolve("raidblooms-preview");
+                          try(var files=Files.list(folder)) {
+                              var matching=files.filter(f->f.getFileName().toString().contains(fixtureId.toString())&&
+                                  f.getFileName().toString().endsWith(".json")).toList();
+                              if(matching.size()!=1)throw new IllegalStateException("Expected exactly one native return ticket");
+                              ticketPath=matching.get(0);
+                          }
+                          if(Files.size(ticketPath)>4096)throw new IllegalStateException("Unexpected return ticket size");
+                          var data=JsonParser.parseString(Files.readString(ticketPath)).getAsJsonObject();
+                          ticketDimension=data.get("dimension").getAsString();ticketX=data.get("x").getAsDouble();
+                          ticketY=data.get("y").getAsDouble();ticketZ=data.get("z").getAsDouble();
+                          if(!ticketDimension.equals("minecraft:overworld")||Math.abs(ticketX-savedX)>.01||
+                              Math.abs(ticketY-savedY)>.01||Math.abs(ticketZ-savedZ)>.01)
+                              throw new IllegalStateException("Persisted native ticket differs from witnessed pre-entry feet");
+                          record("SAVED_NATIVE_RETURN_TICKET x="+ticketX+" y="+ticketY+" z="+ticketZ+" dimension=minecraft.overworld");
+                          record("SERVER_POCKET_ENTRY_CONFIRMED");ticketReady=true;
+                      }catch(Exception e){record("RETURN_TICKET_ERROR_"+e.getClass().getSimpleName());throw new IllegalStateException(e);}
+                  });
+              }
+              private static BlockPos ticketBlock(){return BlockPos.containing(ticketX,ticketY,ticketZ);}
+              private static boolean chunkNow(MinecraftServer s) {
+                  var pos=ticketBlock();
+                  return s.overworld().getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4)!=null;
+              }
+              private static String lastUnload="";
+              private static void pollUnload(Minecraft mc) {
+                  var server=mc.getSingleplayerServer();
+                  server.execute(() -> {
+                      var p=server.getPlayerList().getPlayer(fixtureId);
+                      if(p==null||!p.serverLevel().dimension().location().toString().equals(POCKETS))return;
+                      boolean has=server.overworld().hasChunkAt(ticketBlock()),now=chunkNow(server),sneak=p.isShiftKeyDown();
+                      String state="RETURN_CHUNK_WAIT has_chunk="+has+" chunk_now="+now+" sneak="+sneak;
+                      if(!state.equals(lastUnload)){lastUnload=state;record(state);}
+                      unloadedReady=!has&&!now&&sneak;
+                  });
+              }
+              private static void observeExit(PlayerInteractEvent.RightClickBlock event) {
+                  if(stage!=6||exitEventSeen||event.getHand()!=InteractionHand.MAIN_HAND||
+                      !(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer p)||
+                      !p.getUUID().equals(fixtureId)||!p.serverLevel().dimension().location().toString().equals(POCKETS))return;
+                  var s=p.serverLevel().getServer();
+                  boolean has=s.overworld().hasChunkAt(ticketBlock()),now=chunkNow(s),sneak=p.isShiftKeyDown();
+                  var floor=event.getPos();String id=BuiltInRegistries.BLOCK.getKey(p.serverLevel().getBlockState(floor).getBlock()).toString();
+                  boolean actualFloor=floor.getY()==80&&id.startsWith("raidblooms:arena_fire");
+                  exitEventQualified=!has&&!now&&sneak&&actualFloor;
+                  record("SERVER_PRE_INTERACTION tick="+s.getTickCount()+" has_chunk="+has+" chunk_now="+now+
+                      " sneak="+sneak+" floor="+actualFloor+" qualified="+exitEventQualified);
+                  exitEventSeen=true;
+              }
+              private static void message(ClientChatReceivedEvent.System event) {
+                  String text=event.getMessage().getString();
+                  if(text.equals("Return and world spawn are blocked; contact an operator."))failureMessage="RETURN_AND_SPAWN_BLOCKED";
+                  else if(text.equals("Could not read your safe return point; contact an operator."))failureMessage="RETURN_TICKET_UNREADABLE";
+                  else if(text.equals("Sneak and right-click the floor to leave."))failureMessage="SNEAK_HINT";
+                  else return;
+                  record("NATIVE_MESSAGE_"+failureMessage);
+              }
+              private static void click(Minecraft mc,BlockPos pos,Direction face) {
+                  var hit=new BlockHitResult(Vec3.atCenterOf(pos).add(face.getStepX()*.5,face.getStepY()*.5,face.getStepZ()*.5),face,pos,false);
+                  var result=mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);
+                  record("CLIENT_USE_RESULT_"+result);
+              }
+              private static void holdSneak(Minecraft mc) {
+                  mc.options.keyShift.setDown(true);
+                  mc.player.connection.send(new ServerboundPlayerCommandPacket(mc.player,ServerboundPlayerCommandPacket.Action.PRESS_SHIFT_KEY));
+              }
+              private static void releaseSneak(Minecraft mc) {
+                  mc.options.keyShift.setDown(false);
+                  mc.player.connection.send(new ServerboundPlayerCommandPacket(mc.player,ServerboundPlayerCommandPacket.Action.RELEASE_SHIFT_KEY));
+              }
+              private static void finalizePortal(Minecraft mc,String reason) {
+                  releaseSneak(mc);
+                  var server=mc.getSingleplayerServer();
+                  boolean clientExact=dimension(mc).equals(ticketDimension)&&near(mc,ticketX,ticketY,ticketZ);
+                  server.execute(() -> {
+                      try {
+                          var p=server.getPlayerList().getPlayer(fixtureId);
+                          String actualDimension=p.serverLevel().dimension().location().toString();
+                          boolean serverExact=actualDimension.equals(ticketDimension)&&near(p,ticketX,ticketY,ticketZ);
+                          String selected=origin(p);
+                          boolean pass=exitEventSeen&&exitEventQualified&&clientExact&&serverExact;
+                          boolean has=server.overworld().hasChunkAt(ticketBlock()),now=chunkNow(server);
+                          boolean ticketStillPresent=Files.exists(ticketPath);
+                          record("SERVER_AFTER_INTERACTION dimension="+actualDimension.replace(':','.')+" x="+p.getX()+" y="+p.getY()+" z="+p.getZ());
+                          record("SERVER_ORIGIN_AFTER_"+selected.replace(':','.'));
+                          record("RETURN_OUTCOME_"+(pass?"PASS":"FAIL"));
+                          String receipt="PORTAL_RESULT="+(pass?"PASS":"FAIL")+"\n"+
+                              "REASON="+reason+"\n"+
+                              "PRE_EVENT_OBSERVED="+exitEventSeen+" QUALIFIED_UNLOADED_SNEAK="+exitEventQualified+"\n"+
+                              "SAVED="+ticketDimension+" "+ticketX+" "+ticketY+" "+ticketZ+"\n"+
+                              "ACTUAL_SERVER="+actualDimension+" "+p.getX()+" "+p.getY()+" "+p.getZ()+"\n"+
+                              "CLIENT_EXACT="+clientExact+" SERVER_EXACT="+serverExact+"\n"+
+                              "AFTER_HAS_CHUNK="+has+" AFTER_CHUNK_NOW="+now+" RETURN_TICKET_PRESENT="+ticketStillPresent+"\n"+
+                              "NATIVE_MESSAGE="+failureMessage+"\n"+
+                              "ORIGIN_BEFORE="+originBefore+" ORIGIN_AFTER="+selected+"\n";
+                          Files.writeString(OUT.resolve("portal-result.txt"),receipt);
+                          server.getPlayerList().saveAll();
+                          Files.writeString(OUT.resolve("phase1-complete.txt"),"Portal outcome recorded before reconnect\n");
+                          snapshotDone=true;
+                      }catch(Exception e){record("RESULT_ERROR_"+e.getClass().getSimpleName());throw new IllegalStateException(e);}
+                  });
+              }
+              private static void reconnectTick(Minecraft mc) {
+                  if(mc.player==null||mc.level==null||mc.getSingleplayerServer()==null) {
+                      progress(mc,"waiting_native_reconnect");return;
+                  }
+                  if(++reconnectTicks>1500)throw new IllegalStateException("Native reconnect readback deadline");
+                  if(reconnectTicks==40) {
+                      var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
+                      s.execute(() -> {
+                          try {
+                              var p=s.getPlayerList().getPlayer(id);String selected=origin(p);
+                              record("RECONNECT_SERVER_ORIGIN_"+selected.replace(':','.'));
+                              String receipt="RECONNECT_ORIGIN="+selected+"\nRECONNECTED_DIMENSION="+p.serverLevel().dimension().location()+
+                                  "\nRECONNECTED_POSITION="+p.getX()+" "+p.getY()+" "+p.getZ()+"\n";
+                              Files.writeString(OUT.resolve("reconnect-result.txt"),receipt);
+                              reconnectStateReady=true;
+                          }catch(Exception e){record("RECONNECT_ORIGIN_ERROR_"+e.getClass().getSimpleName());throw new IllegalStateException(e);}
+                      });
+                  }
+                  if(!reconnectStateReady)return;
+                  if(!reconnectBookRequested&&mc.screen==null) {
+                      reconnectBookRequested=true;mc.player.connection.sendCommand("trueorigins book");
+                      record("RECONNECT_BOOK_REQUESTED");
+                  }
+                  if(mc.screen!=null&&mc.screen.getClass().getName().equals(BOOK_SCREEN)) {
+                      if(++bookTicks>=30) {
+                          boolean choose=false;
+                          for(var child:mc.screen.children())if(child instanceof Button b&&b.visible&&b.active&&
+                              b.getMessage().getString().equals("Choose this Origin"))choose=true;
+                          if(choose)throw new IllegalStateException("Reconnect Book unexpectedly offered fresh choice");
+                          screenshot(mc,"origins-reconnect");
+                          record("RECONNECT_BOOK_NATIVE_READBACK");
+                          try {Files.writeString(OUT.resolve("reconnect-result.txt"),"RECONNECT_BOOK_READBACK=true\n",StandardOpenOption.APPEND);
+                              Files.writeString(OUT.resolve("phase2-complete.txt"),"Origin preserved across native reconnect\n");}
+                          catch(Exception e){throw new IllegalStateException(e);}
+                          mc.stop();
+                      }
+                  }
+              }
+              private static void tick(ClientTickEvent.Post event) {
+                  Minecraft mc=Minecraft.getInstance();clientTicks++;
+                  if(RECONNECT) {reconnectTick(mc);return;}
+                  if(mc.player==null||mc.level==null||mc.getSingleplayerServer()==null){onboard(mc);return;}
+                  if(++total>4500)throw new IllegalStateException("Unloaded return observer deadline stage "+stage);
+                  if(stage==-1) {
+                      if(total<40)return;
+                      if(!ModList.get().isLoaded("raidblooms")||!ModList.get().isLoaded("anyas_true_origins"))
+                          throw new IllegalStateException("Exact pair not loaded");
+                      if(!bookStep(mc))return;
+                      originBefore(mc);stage=0;return;
+                  }
+                  if(stage==0) {
+                      if(originReady&&dimension(mc).equals("minecraft:overworld")&&near(mc,512.5,-60,509.5))stage=1;
+                      return;
+                  }
+                  if(stage==1) {
+                      if(clientTicks%20==0&&!fixtureReady)prepareFixture(mc);
+                      if(fixtureReady)stage=2;
+                      return;
+                  }
+                  if(stage==2) {
+                      var bloom=mc.level.getBlockState(BLOOM);
+                      if(mc.screen!=null||!near(mc,512.5,-60,509.5)||
+                         !BuiltInRegistries.BLOCK.getKey(bloom.getBlock()).toString().equals("raidblooms:bloom")||
+                         !bloom.toString().contains("raid_type=fire")||!bloom.toString().contains("open=true"))return;
+                      captureBefore(mc);stage=20;return;
+                  }
+                  if(stage==20) {
+                      if(!savedBefore)return;
+                      selectEmptyHand(mc);record("CLIENT_CLICK_FIRE_BLOOM");click(mc,BLOOM,Direction.NORTH);stage=3;ticks=0;return;
+                  }
+                  if(stage==3) {
+                      progress(mc,"waiting_pocket_entry");
+                      if(!dimension(mc).equals(POCKETS)||mc.screen!=null){ticks=0;return;}
+                      if(++ticks<60)return;
+                      readTicket(mc);stage=4;return;
+                  }
+                  if(stage==4) {
+                      if(!ticketReady)return;
+                      holdSneak(mc);record("CLIENT_SNEAK_HELD");stage=5;return;
+                  }
+                  if(stage==5) {
+                      progress(mc,"waiting_unloaded_return_chunk");
+                      if(clientTicks%20==0)pollUnload(mc);
+                      if(++unloadWait>2200){finalizePortal(mc,"UNLOAD_NOT_OBSERVED");stage=7;return;}
+                      if(!unloadedReady||mc.screen!=null)return;
+                      var floor=mc.player.blockPosition().below();
+                      String id=BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(floor).getBlock()).toString();
+                      if(!id.startsWith("raidblooms:arena_fire")||floor.getY()!=80)return;
+                      stage=6;ticks=0;record("CLIENT_NATIVE_EXIT_CLICK");click(mc,floor,Direction.UP);return;
+                  }
+                  if(stage==6) {
+                      progress(mc,"waiting_result_after_native_exit");
+                      exitWait++;
+                      if(dimension(mc).equals(ticketDimension)&&near(mc,ticketX,ticketY,ticketZ)&&mc.screen==null)ticks++;
+                      else ticks=0;
+                      if(ticks<30&&exitWait<240)return;
+                      finalizePortal(mc,"CLICK_OBSERVED_OUTCOME");stage=7;return;
+                  }
+                  if(stage==7&&snapshotDone) {stage=8;mc.stop();}
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_frame_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-frame-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_frame_probe"
+          version="1"
+          displayName="Disposable unloaded-return and Origin reconnect observer"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="raidblooms"
+          type="required"
+          versionRange="[0.1.0-dev.15]"
+          ordering="AFTER"
+          side="CLIENT"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          [
+            {
+              "name": "Cobblemon-neoforge-1.8.4+1.21.1.jar",
+              "size": 141635727,
+              "sha512": "060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04",
+              "url": "https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar"
+            },
+            {
+              "name": "iris-neoforge-1.8.14-beta.1+mc1.21.1.jar",
+              "size": 2540723,
+              "sha512": "33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5",
+              "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar"
+            },
+            {
+              "name": "kotlinforforge-5.12.0-all.jar",
+              "size": 7279276,
+              "sha512": "a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8",
+              "url": "https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar"
+            },
+            {
+              "name": "sodium-neoforge-0.8.13+mc1.21.1.jar",
+              "size": 1292934,
+              "sha512": "4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390",
+              "url": "https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar"
+            }
+          ]
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from PIL import Image, ImageStat
+          from minecraft_launcher_lib import command, mod_loader, utils
+          
+          if os.name != "nt" or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_REF") != "refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only the existing disposable hosted Windows branch is allowed")
+          root = Path(os.environ["RUNNER_TEMP"]) / "raidbloom-unloaded"
+          game, launcher, frames = (root / n for n in ("game","launcher","frames"))
+          java = Path(os.environ["JAVA_HOME"]) / "bin/java.exe"
+          repo = Path(os.environ["GITHUB_WORKSPACE"])
+          jar = repo / "test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar"
+          origins = repo / "test-builds/origins/review.4/Anyas-True-Origins-1.21.1-0.3.0-standalone.3-integration.review.4-cumulative-private.jar"
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r = requests.get(url,timeout=(15,150)); r.raise_for_status(); return r.content
+                  except requests.RequestException:
+                      if i==2: raise RuntimeError("Public dependency download failed") from None
+                      time.sleep(2**i)
+          def checked(body, algorithm, digest):
+              if hashlib.new(algorithm,body).hexdigest()!=digest: raise RuntimeError("Public binary digest mismatch")
+              return body
+          def thread_snapshot(pid):
+              # Do not publish raw dumps, paths, launcher arguments, or arbitrary log text.
+              try:
+                  result=subprocess.run([str(java.with_name("jcmd.exe")),str(pid),"Thread.print"],
+                                        capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=15)
+              except (OSError,subprocess.TimeoutExpired):
+                  print("THREAD_SNAPSHOT unavailable",flush=True);return
+              if result.returncode:
+                  print("THREAD_SNAPSHOT unavailable",flush=True);return
+              for block in re.split(r"\r?\n\r?\n",result.stdout):
+                  first=block.splitlines()[0] if block else ""
+                  match=re.match(r'^"(Render thread|Server thread|main)"',first)
+                  if match:
+                      frames_only=re.findall(r"(?m)^\s+at ([A-Za-z0-9_.$/@<>+-]+)\(",block)[:18]
+                      print("THREAD_SNAPSHOT",match.group(1)," | ".join(frames_only),flush=True)
+          
+          def progress_report(seen):
+              progress=frames/"progress.txt"
+              if not progress.is_file():return seen
+              lines=progress.read_text(encoding="utf-8",errors="replace").splitlines()
+              for line in lines[seen:]:
+                  if re.fullmatch(r"[A-Za-z0-9_.=+ -]{1,600}",line):
+                      print("PORTAL_STAGE",line,flush=True)
+              return len(lines)
+          
+          def run_phase(phase, args, marker, seen, deadline_seconds):
+              print("HOSTED_PHASE_START",phase,flush=True)
+              raw_path=root/(phase+"-client-local.log")
+              with raw_path.open("wb") as raw:
+                  p=subprocess.Popen(args,cwd=game,stdout=raw,stderr=subprocess.STDOUT)
+                  try:
+                      started=time.monotonic();deadline=started+deadline_seconds;samples=set()
+                      while time.monotonic()<deadline and p.poll() is None:
+                          seen=progress_report(seen)
+                          if marker.is_file():break
+                          age=int(time.monotonic()-started)
+                          for sample in (90,240,480):
+                              if age>=sample and sample not in samples:
+                                  samples.add(sample)
+                                  print("HOSTED_PHASE_ELAPSED",phase,age,"progress_lines",seen,flush=True)
+                                  thread_snapshot(p.pid)
+                          time.sleep(3)
+                      if not marker.is_file() and p.poll() is None:thread_snapshot(p.pid)
+                      seen=progress_report(seen)
+                      if not marker.is_file():
+                          raw.flush()
+                          log=raw_path.read_text(encoding="utf8",errors="replace")
+                          for keyword in ("OpenGL Version","Starting integrated minecraft server","Loading Minecraft",
+                                          "ModLoadingException","MixinApplyError","GLFW error","OutOfMemoryError",
+                                          "Return and world spawn are blocked","Could not read your safe return point"):
+                              print("CLIENT_MARKER",keyword,keyword.lower() in log.lower(),flush=True)
+                          raise RuntimeError(phase+" did not create its evidence marker; exit="+str(p.poll()))
+                      # The observer requests Minecraft's normal stop after recording each phase.
+                      p.wait(timeout=120)
+                      if p.returncode!=0:
+                          raise RuntimeError(phase+" did not shut down cleanly; exit="+str(p.returncode))
+                      print("HOSTED_PHASE_CLEAN_STOP",phase,"exit=0",flush=True)
+                  finally:
+                      if p.poll() is None:p.kill()
+                      p.wait(timeout=30)
+              return progress_report(seen)
+
+          def main():
+              mods=game/"mods";mods.mkdir(parents=True)
+              frames.mkdir()
+              checked(jar.read_bytes(),"sha256","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368")
+              assert jar.stat().st_size==315590
+              shutil.copy2(jar,mods/jar.name)
+              checked(origins.read_bytes(),"sha256","2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66")
+              assert origins.stat().st_size==716267
+              shutil.copy2(origins,mods/origins.name)
+              print("EXACT_PAIR_SHA256 raid=60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368 origins=2384d635217bada9dca0d7c2d8915ee0e8bc2bd252544ce0bc5df538fc94ee66",flush=True)
+              deps=json.loads((root/"deps.json").read_text(encoding="utf-8-sig"))
+              for d in deps:
+                  body=checked(fetch(d["url"]),"sha512",d["sha512"])
+                  assert len(body)==d["size"]
+                  (mods/d["name"]).write_bytes(body)
+                  print("Verified public dependency",d["name"],flush=True)
+              observer=list((root/"probe/build/libs").glob("*.jar"));assert len(observer)==1
+              shutil.copy2(observer[0],mods/observer[0].name)
+              (game/"config").mkdir()
+              (game/"config/iris.properties").write_text("enableShaders=false\n")
+              (game/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "tutorialStep:none\nnarrator:0\nrenderDistance:5\nsimulationDistance:5\nenableVsync:false\nmaxFps:30\n"
+                  "graphicsMode:0\nparticles:0\nfov:0.0\nsoundCategory_master:0.0\nguiScale:2\n")
+              assert not (game/"saves").exists()
+              launcher.mkdir()
+              loader=mod_loader.get_mod_loader("neoforge")
+              version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              options=utils.generate_test_options()
+              common=["-Xms1G","-Xmx6G","-XX:+UseG1GC","-XX:ActiveProcessorCount=4",f"-Draidbloom.portal={frames}","-Draidblooms.devPortals=true"]
+              options.update(username="BloomFixture",executablePath=str(java),gameDirectory=str(game),
+                  customResolution=True,resolutionWidth="854",resolutionHeight="480")
+              initial=dict(options,jvmArguments=common+["-Draidbloom.reconnect=false"])
+              first_args=command.get_minecraft_command(version,str(launcher),initial)
+              assert "--quickPlaySingleplayer" not in first_args
+              seen=run_phase("unloaded-return",first_args,frames/"phase1-complete.txt",0,14*60)
+              original=(frames/"portal-result.txt").read_text(encoding="utf-8")
+              print("UNLOADED_PORTAL_RECEIPT\n"+original,flush=True)
+              worlds=[w for w in (game/"saves").iterdir() if w.is_dir() and (w/"level.dat").is_file()]
+              if len(worlds)!=1:raise RuntimeError("Expected the single original native world for reconnect")
+              reconnect=dict(options,jvmArguments=common+["-Draidbloom.reconnect=true"])
+              second_args=command.get_minecraft_command(version,str(launcher),reconnect)
+              assert "--quickPlaySingleplayer" not in second_args
+              second_args.extend(["--quickPlaySingleplayer",worlds[0].name])
+              run_phase("origin-reconnect",second_args,frames/"phase2-complete.txt",seen,8*60)
+              persistence=(frames/"reconnect-result.txt").read_text(encoding="utf-8")
+              print("ORIGIN_RECONNECT_RECEIPT\n"+persistence,flush=True)
+              for name in ("origins-selection","origins-reconnect"):
+                  file=frames/(name+".png")
+                  with Image.open(file) as img:
+                      img.load()
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank screenshot "+name)
+                      digest=hashlib.sha256(file.read_bytes()).hexdigest()
+                      print("NATIVE_FRAME",name,img.size,digest,flush=True)
+                  encoded=base64.b64encode(file.read_bytes()).decode("ascii")
+                  for index in range(0,len(encoded),4096):
+                      print("NATIVE_ORIGIN_PNG_B64",name,index//4096,encoded[index:index+4096],flush=True)
+              if "RECONNECT_ORIGIN=anyas_true_origins:cave_dweller" not in persistence or "RECONNECT_BOOK_READBACK=true" not in persistence:
+                  raise RuntimeError("Origin reconnect proof missing")
+              print("PASS actual stored Origin and native reconnect Book readback",flush=True)
+              if "PORTAL_RESULT=PASS" not in original:
+                  raise RuntimeError("Unloaded return gate failed or was inconclusive; see independent receipt")
+              print("PASS actual native exit with server-proven unloaded destination and exact saved return coordinates",flush=True)
+
+          if __name__=="__main__":
+              main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-unloaded'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile unloaded-return observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-unloaded'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Start native client and test unloaded return then reconnect
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-unloaded/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Unloaded return or Origin reconnect check failed' }
+      - name: Upload portal lifecycle receipt and progress
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-pair-unloaded-return-and-origin-reconnect
+          path: |
+            ${{ runner.temp }}/raidbloom-unloaded/frames/*.png
+            ${{ runner.temp }}/raidbloom-unloaded/frames/portal-result.txt
+            ${{ runner.temp }}/raidbloom-unloaded/frames/reconnect-result.txt
+            ${{ runner.temp }}/raidbloom-unloaded/frames/phase1-complete.txt
+            ${{ runner.temp }}/raidbloom-unloaded/frames/phase2-complete.txt
+            ${{ runner.temp }}/raidbloom-unloaded/frames/progress.txt
+          if-no-files-found: ignore
+          retention-days: 3
