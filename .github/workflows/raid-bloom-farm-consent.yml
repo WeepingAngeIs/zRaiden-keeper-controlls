@@ -51,6 +51,7 @@ jobs:
           import net.minecraft.core.BlockPos;
           import net.minecraft.core.Direction;
           import net.minecraft.world.phys.Vec3;
+          import net.minecraft.world.level.block.Blocks;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.fml.loading.FMLEnvironment;
           import net.neoforged.fml.common.Mod;
@@ -274,6 +275,7 @@ jobs:
                       var level=p.serverLevel();var below=p.blockPosition().below();
                       return within(p)&&p.isAlive()&&p.onGround()&&
                           level.getFluidState(p.blockPosition()).isEmpty()&&
+                          level.getBlockState(below).is(Blocks.STONE)&&
                           level.getBlockState(below).isFaceSturdy(level,below,Direction.UP)&&
                           level.noCollision(p,p.getBoundingBox());
                   }
@@ -292,7 +294,8 @@ jobs:
                               record("SERVER_ACTUAL_ORIGINS mount=horse rider=cave_dweller");
                               cmd(s,"gamerule doMobSpawning false");cmd(s,"gamerule doDaylightCycle false");
                               cmd(s,"weather clear");cmd(s,"time set 6000");
-                              cmd(s,"fill -16 -61 -16 16 -61 16 minecraft:smooth_stone");
+                              // The packaged private farm fixture's native safeLanding explicitly requires Blocks.STONE.
+                              cmd(s,"fill -16 -61 -16 16 -61 16 minecraft:stone");
                               cmd(s,"fill -16 -60 -16 16 -56 16 minecraft:air");
                               cmd(s,"gamemode survival @a");
                               cmd(s,"tp "+MOUNT+" 0.5 -60 -2.5 0 0");
@@ -302,6 +305,10 @@ jobs:
                           if(stage==1){
                               if(++wait<40||!within(mount)||!within(rider))return;
                               if(!detached(mount,rider))throw new IllegalStateException("Unexpected initial native attachment");
+                              if(!mount.serverLevel().getBlockState(mount.blockPosition().below()).is(Blocks.STONE)||
+                                 !rider.serverLevel().getBlockState(rider.blockPosition().below()).is(Blocks.STONE))
+                                  throw new IllegalStateException("Farm fixture must provide the required native stone landing surface");
+                              record("SERVER_REQUIRED_STONE_LANDING_SURFACE_CONFIRMED");
                               cmd(s,"trueorigins_farm_test configure "+MOUNT+" "+RIDER+" -15 -61 -15 15 -54 15");
                               if(fixture(s)==null)throw new IllegalStateException("Native farm fixture not configured");
                               record("SERVER_PRIVATE_PAIR_CONFIGURED_UNKNOWN_PERMISSIONS");mark("server-configured");stage=2;wait=0;return;
