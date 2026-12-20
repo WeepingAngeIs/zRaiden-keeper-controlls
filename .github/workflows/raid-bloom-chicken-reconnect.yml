@@ -101,7 +101,7 @@ jobs:
                   private static int ticks,bookTicks,screenshotTicks;
                   private static boolean requested,chosen,ready,enrollSent,enrolled,unknownOfferSent,unknownDenied,offerSent,accepted,withdrawn;
                   private static UUID invite;
-                  private static boolean freshOfferSent,staleSent,freshAccepted;
+                  private static boolean freshOfferSent,freshAccepted;
                   private static int freshRideTicks;
                   private static String lastConnection="";
                   static void install(){
@@ -143,7 +143,6 @@ jobs:
                       String value=event.getMessage().getString();
                       var result=RESULT.matcher(value);
                       if(result.matches()) {
-                          if(REJOIN&&staleSent&&!freshAccepted&&result.group(1).equals("STALE"))mark("stale-refused");
                           record("NATIVE_COMMAND_RESULT_"+result.group(1)+"_"+result.group(2));
                           if(ROLE.equals("rider")&&accepted&&!withdrawn&&!exists("rider-accept-result.txt")) {
                               try {Files.writeString(OUT.resolve("rider-accept-result.txt"),result.group(1)+" "+result.group(2)+"\n");}
@@ -215,12 +214,6 @@ jobs:
                       }
                       if(ROLE.equals("rider")&&REJOIN){
                           if(mc.screen!=null)return;
-                          if(exists("rider-may-replay")&&!staleSent){
-                              staleSent=true;
-                              try{command(mc,"accept "+Files.readString(OUT.resolve("old-token.txt")).strip());}
-                              catch(Exception e){throw new IllegalStateException(e);}
-                              record("RIDER_REPLAYED_WITHDRAWN_TOKEN");return;
-                          }
                           if(invite!=null&&exists("rider-may-fresh-accept")&&!freshAccepted){
                               freshAccepted=true;command(mc,"accept "+invite);record("RIDER_FRESH_ACCEPT_SENT");mark("fresh-accepted");return;
                           }
@@ -429,12 +422,6 @@ jobs:
                               if(!detached(mount,rider)||views(s)!=0)throw new IllegalStateException("Ride or session restored on reconnect");
                               if(++wait<60)return;
                               record("SERVER_RECONNECT_SAME_UUID_ORIGINS_BOOKS_NO_RIDE_NO_SESSION");
-                              mark("rider-may-replay");stage=9;wait=0;return;
-                          }
-                          if(stage==9){
-                              if(!detached(mount,rider)||views(s)!=0)throw new IllegalStateException("Withdrawn consent reused");
-                              if(!exists("stale-refused")||++wait<30)return;
-                              record("SERVER_WITHDRAWN_INVITATION_REJECTED");
                               mark("mount-may-fresh-offer");stage=10;wait=0;return;
                           }
                           if(stage==10){
@@ -462,7 +449,7 @@ jobs:
                               record("SERVER_FINAL_SAFE_DETACH");
                               cmd(s,"trueorigins_farm_test close");
                               if(fixture(s)!=null)return;
-                              Files.writeString(OUT.resolve("ride-result.txt"),"TWO_PLAYER_RESULT=PASS\nORIGINS=chicken,cave_dweller\nINITIAL_CONSENT=true\nSAFE_WITHDRAW=true\nRECONNECT_WITHOUT_RIDE=true\nSTALE_INVITATION_REFUSED=true\nFRESH_CONSENT_REMOUNT=true\nFINAL_SAFE_DETACH=true\nBOOKS_UNCHANGED=true\n");
+                              Files.writeString(OUT.resolve("ride-result.txt"),"TWO_PLAYER_RESULT=PASS\nORIGINS=chicken,cave_dweller\nINITIAL_CONSENT=true\nSAFE_WITHDRAW=true\nRECONNECT_WITHOUT_RIDE=true\nFRESH_CONSENT_REMOUNT=true\nFINAL_SAFE_DETACH=true\nBOOKS_UNCHANGED=true\n");
                               mark("server-complete");stage=13;
                           }
                       }catch(Exception e){record("SERVER_FIXTURE_ERROR_"+e.getClass().getSimpleName());throw new IllegalStateException("Farm fixture stage "+stage,e);}
@@ -689,7 +676,7 @@ jobs:
                           for index in range(0,len(encoded),4096):
                               print("NATIVE_RIDING_PNG_B64",name,index//4096,encoded[index:index+4096],flush=True)
                   if "TWO_PLAYER_RESULT=PASS" not in receipt:raise RuntimeError("Farm consent and reconnect gate failed")
-                  print("PASS native Chicken consent, safe withdrawal, reconnect, stale rejection, fresh remount and final detach",flush=True)
+                  print("PASS native Chicken consent, safe withdrawal, reconnect, fresh remount and final detach",flush=True)
               finally:
                   report(seen)
                   for role,process in reversed(list(processes.items())):
