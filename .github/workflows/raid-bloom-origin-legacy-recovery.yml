@@ -1,4 +1,4 @@
-name: Exact Origins legacy recovery and dedicated reconnect
+name: Overview.1 and dev.15 synthetic legacy migration and restore
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -102,6 +102,13 @@ jobs:
                   for(String id:OLD)if(mods.isLoaded(id)==candidate())throw new IllegalStateException("Unexpected "+id);
                   if(mods.isLoaded("anyas_true_origins")!=candidate()||mods.isLoaded("raidblooms")!=candidate())
                       throw new IllegalStateException("Unexpected pair presence");
+                  if(candidate()){
+                      String origins=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
+                      String raid=mods.getModContainerById("raidblooms").orElseThrow().getModInfo().getVersion().toString();
+                      log("LOADED origins="+origins+" raidblooms="+raid);
+                      if(!origins.equals("0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1")||!raid.equals("0.1.0-dev.15"))
+                          throw new IllegalStateException("Unexpected migration candidate");
+                  }
                   log("PHASE_MODS_VERIFIED candidate="+candidate()+" legacy="+!candidate());
               }
               @SuppressWarnings({"rawtypes","unchecked"})
@@ -407,7 +414,7 @@ jobs:
           ]
           candidates=[
               ("test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368"),
-              ("test-builds/origins/review.4-legacy-recovery/Anyas-True-Origins-1.21.1-review.4-legacy-recovery-private.jar","a4bb2b3088d6cc1a606609c19e6bc72e2d51412dd95d25c3fb1305910c1b7131"),
+              ("test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar","92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a"),
           ]
           
           def note(msg):
@@ -434,7 +441,7 @@ jobs:
                   (shared/filename).write_bytes(checked(fetch(url),alg,digest,filename))
               for path,sha in candidates:
                   jar=repo/path
-                  if sha=="a4bb2b3088d6cc1a606609c19e6bc72e2d51412dd95d25c3fb1305910c1b7131" and jar.stat().st_size!=717847:
+                  if sha=="92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a" and jar.stat().st_size!=724636:
                       raise RuntimeError("Legacy recovery candidate byte count mismatch")
                   (shared/jar.name).write_bytes(checked(jar.read_bytes(),"sha256",sha,jar.name))
               obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
@@ -665,7 +672,9 @@ jobs:
           name: exact-origins-legacy-recovery-evidence
           path: |
             ${{ runner.temp }}/raidbloom-legacy-recovery/frames/*.png
-            ${{ runner.temp }}/raidbloom-legacy-recovery/frames/*.log
+            ${{ runner.temp }}/raidbloom-legacy-recovery/frames/receipt.log
+            ${{ runner.temp }}/raidbloom-legacy-recovery/frames/*-server.log
+            ${{ runner.temp }}/raidbloom-legacy-recovery/frames/*-client.log
             ${{ runner.temp }}/raidbloom-legacy-recovery/frames/*.json
             ${{ runner.temp }}/raidbloom-legacy-recovery/frames/fixture-state.txt
             ${{ runner.temp }}/raidbloom-legacy-recovery/frames/candidate-selected-id.txt
