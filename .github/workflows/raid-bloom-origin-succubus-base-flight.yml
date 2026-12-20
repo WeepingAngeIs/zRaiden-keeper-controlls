@@ -1,0 +1,648 @@
+name: Exact Origins Overview.1 Succubus Base flight and vial
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-origin-succubus-base-flight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-origin-succubus-base-flight
+  cancel-in-progress: false
+jobs:
+  succubus:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare native Succubus Base flight observer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'origins-succubus-base-flight'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.world.level.Level;
+          import net.neoforged.neoforge.client.event.RenderGuiEvent;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.components.events.ContainerEventHandler;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import org.lwjgl.glfw.GLFW;
+          
+          @Mod("origins_succubus_base_flight_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("origins.succubusEvidence"));
+              private static final String ROLE=System.getProperty("origins.succubusRole");
+              private static final String NAME="SuccubusViewer";
+              private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final String ORIGIN="anyas_true_origins:succubus";
+              private static final String VERSION="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1";
+              private static boolean serverInit,prepared,selected;
+              private static int serverTicks,settle,capacity,minimum;
+              private static boolean serverReady,serverFlying,serverLanded,serverRefill;
+              private static double groundY,highestY;
+              private static float groundHealth;
+              private static CompoundTag selectedTag;
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null||System.getProperty("anyas_true_origins.farmMountTest")!=null)
+                      throw new IllegalStateException("Developer properties absent required");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();
+                  else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+              }
+              private static void log(String line){
+                  try{Files.writeString(OUT.resolve(ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static void write(String filename,String text){try{Files.writeString(OUT.resolve(filename),text+"\n");}catch(Exception e){throw new IllegalStateException(e);}}
+              private static void mark(String filename){write(filename,"observed");}
+              private static boolean exists(String filename){return Files.exists(OUT.resolve(filename));}
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  if(!mods.isLoaded("anyas_true_origins")||mods.isLoaded("raidblooms")||mods.isLoaded("neoorigins")||mods.isLoaded("cobblemon"))
+                      throw new IllegalStateException("Expected isolated standalone Origins fixture");
+                  String version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
+                  if(!version.equals(VERSION))throw new IllegalStateException("Wrong Origins version "+version);
+                  log("EXACT_OVERVIEW_VERSION "+version);
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static CompoundTag tag(ServerPlayer p)throws Exception{
+                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var f=origins.getDeclaredField("SELECTION");f.setAccessible(true);
+                  return (CompoundTag)p.getData((java.util.function.Supplier)f.get(null));
+              }
+              private static String assigned(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.Selection").getDeclaredMethod("assigned",CompoundTag.class);
+                  m.setAccessible(true);Object result=m.invoke(null,tag(p));return result==null?"none":result.toString();
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
+                  m.setAccessible(true);return (String)m.invoke(null,p);
+              }
+              private static int books(ServerPlayer p){
+                  int count=0;
+                  for(int i=0;i<p.getInventory().getContainerSize();i++){
+                      var stack=p.getInventory().getItem(i);
+                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=stack.getCount();
+                  }return count;
+              }
+              private static void checkSelected(ServerPlayer p)throws Exception{
+                  if(!assigned(p).equals(ORIGIN)||!active(p).equals("succubus")||books(p)!=1)
+                      throw new IllegalStateException("Selected Succubus or Book count changed");
+                  log("SERVER_SELECTION assigned="+assigned(p)+" active="+active(p)+" books="+books(p)+" op=false");
+              }
+              private static void checkFarmOff(MinecraftServer s,ServerPlayer p,boolean report)throws Exception{
+                  var type=Class.forName("dev.anya.trueorigins.farm.test.FarmMountTest");
+                  var enabled=type.getDeclaredMethod("enabled");enabled.setAccessible(true);
+                  var fixtures=type.getDeclaredField("FIXTURES");fixtures.setAccessible(true);
+                  boolean active=(Boolean)enabled.invoke(null);
+                  int count=((Map<?,?>)fixtures.get(null)).size();
+                  boolean registered=s.getCommands().getDispatcher().getRoot().getChild("trueorigins_farm_test")!=null;
+                  boolean property=System.getProperty("anyas_true_origins.farmMountTest")!=null;
+                  boolean vehicle=p.getVehicle()!=null;
+                  int passengers=p.getPassengers().size();
+                  if(report)log("SERVER_FARM_DEFAULT_OFF property_present="+property+" enabled="+active+" fixtures="+count+
+                    " command_registered="+registered+" vehicle="+vehicle+" passengers="+passengers);
+                  if(property||active||count!=0||registered||vehicle||passengers!=0)
+                      throw new IllegalStateException("Default-off farm invariant failed");
+              }
+              private static CompoundTag baseEntry(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("entry",ServerPlayer.class,String.class);
+                  m.setAccessible(true);return (CompoundTag)m.invoke(null,p,"succubus");
+              }
+              private static int rate(String name)throws Exception{
+                  var f=Class.forName("dev.anya.trueorigins.SuccubusSettings").getDeclaredField(name);
+                  f.setAccessible(true);return ((net.neoforged.neoforge.common.ModConfigSpec.IntValue)f.get(null)).get();
+              }
+              private static void serverTick(ServerTickEvent.Post e){
+                  if(exists("done"))return;
+                  var s=e.getServer();
+                  if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");
+                  if(!serverInit){requireMods();serverInit=true;mark("server-started");}
+                  ServerPlayer p=s.getPlayerList().getPlayerByName(NAME);
+                  if(p==null)return;
+                  if(++serverTicks>6000)throw new IllegalStateException("Server viewer deadline");
+                  if(p.hasPermissions(2)||p.isCreative()||p.isSpectator()||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)
+                      throw new IllegalStateException("Ordinary non-OP survival player required");
+                  try{
+                      if(!prepared&&serverTicks>35){
+                          checkFarmOff(s,p,true);
+                          if(!assigned(p).equals("none")||books(p)!=1)throw new IllegalStateException("Fresh Book fixture not unassigned");
+                          log("SERVER_FRESH survival=true op=false books=1");prepared=true;mark("before");
+                      }
+                      if(prepared&&!selected&&exists("chosen")){
+                          checkSelected(p);selected=true;mark("selected");
+                          capacity=rate("capacity");minimum=capacity;
+                          int drain=rate("drain"),refill=rate("refill");
+                          log("SERVER_BASE_CONFIG capacity="+capacity+" drain="+drain+" refill="+refill+" taken="+rate("taken")+" landed="+rate("landed")+" success="+rate("success"));
+                          if(capacity<=0||drain<=0||refill<=drain)throw new IllegalStateException("Base flight configuration inactive");
+                      }
+                      if(!selected)return;
+                      CompoundTag entry=baseEntry(p);
+                      if(entry.getBoolean("unbound"))throw new IllegalStateException("Unexpected Unbound form");
+                      int stamina=entry.getInt("succubusBaseStamina");
+                      boolean flying=p.getAbilities().flying;
+                      if(!serverReady&&exists("client-ready")&&p.onGround()&&stamina==capacity&&!flying&&p.getAbilities().mayfly){
+                          serverReady=true;groundY=p.getY();highestY=groundY;groundHealth=p.getHealth();
+                          log("SERVER_BASE_READY unbound=false stamina="+stamina+" mayfly=true flying=false y="+groundY+" health="+groundHealth);
+                          mark("server-ready");
+                      }
+                      if(!serverReady)return;
+                      if(flying&&!p.onGround()){
+                          if(!serverFlying){
+                              serverFlying=true;log("SERVER_ORDINARY_FLIGHT_STARTED unbound=false stamina="+stamina+" y="+p.getY());
+                          }
+                          highestY=Math.max(highestY,p.getY());minimum=Math.min(minimum,stamina);
+                          if(serverTicks%5==0)log("SERVER_FLYING_SAMPLE stamina="+stamina+" y="+p.getY()+" airborne=true");
+                      }
+                      if(serverFlying&&!serverLanded&&p.onGround()&&!flying){
+                          if(highestY-groundY<1.5||minimum>=capacity*.75||p.getHealth()!=groundHealth||Math.abs(p.getY()-groundY)>.08)
+                              throw new IllegalStateException("Server flight/drain/landing insufficient: top="+highestY+" start="+groundY+" min="+minimum+" health="+p.getHealth()+" y="+p.getY());
+                          serverLanded=true;log("SERVER_BASE_LANDED stamina="+stamina+" minimum="+minimum+" rise="+(highestY-groundY)+" y="+p.getY()+" health="+p.getHealth());
+                      }
+                      if(serverLanded&&p.onGround()&&!flying&&!serverRefill){
+                          log("SERVER_GROUNDED_REFILL stamina="+stamina);
+                          if(stamina==capacity){
+                              serverRefill=true;log("SERVER_BASE_REFILL_FULL stamina="+stamina+" unbound=false");mark("server-refilled");
+                          }
+                      }
+                      if(exists("client-finished")&&serverRefill&&++settle>20){
+                          checkSelected(p);checkFarmOff(s,p,true);
+                          if(!p.onGround()||flying||entry.getBoolean("unbound")||stamina!=capacity||p.getHealth()!=groundHealth)
+                              throw new IllegalStateException("Base flight final state changed");
+                          log("SERVER_BASE_FLIGHT_PASS minimum="+minimum+" capacity="+capacity+" rise="+(highestY-groundY));mark("done");
+                      }
+                  }catch(Exception e1){log("SERVER_SUCCUBUS_ERROR "+e1);throw new IllegalStateException(e1);}
+              }
+              private static final class ClientSide {
+                  static int stage,wait,ticks,announcements,nativeNexts;
+                  static boolean initialized,requested,chooserCaptured;
+                  static int lowestMeter=100,flightTicks;
+                  static double groundY,highestY;
+                  static float initialHealth;
+                  static volatile int renderedMeter=-1;
+                  static volatile boolean renderedFlying,renderedGround;
+                  static String lastScreen="";
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ClientSide::tick);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::chat);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::hud);
+                  }
+                  static void chat(ClientChatReceivedEvent.System e){
+                      String text=e.getMessage().getString();
+                      if(text.startsWith(NAME+" chose ")){announcements++;log("NATIVE_CHOICE_ANNOUNCEMENT count="+announcements+" "+text);}
+                  }
+                  static Object field(Object object,String name)throws Exception{
+                      var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);
+                  }
+                  static Object invoke(Object object,String method)throws Exception{
+                      var m=object.getClass().getDeclaredMethod(method);m.setAccessible(true);return m.invoke(object);
+                  }
+                  static String entry(Screen screen)throws Exception{
+                      var entries=(List<?>)field(screen,"entries");int page=(Integer)field(screen,"page");
+                      return invoke(entries.get(page),"id").toString();
+                  }
+                  static String view(Screen screen)throws Exception{return invoke(field(screen,"packet"),"view").toString();}
+                  static Button findButton(Object node,String key,String fallback){
+                      if(node instanceof Button b&&b.visible&&b.active){
+                          var t=b.getMessage().getContents();
+                          if((t instanceof TranslatableContents k&&k.getKey().equals(key))||b.getMessage().getString().equals(fallback))return b;
+                      }
+                      if(node instanceof ContainerEventHandler c)
+                          for(var child:c.children()){Button found=findButton(child,key,fallback);if(found!=null)return found;}
+                      return null;
+                  }
+                  static void click(Screen screen,Button button){
+                      double x=button.getX()+button.getWidth()/2.0,y=button.getY()+button.getHeight()/2.0;
+                      if(!screen.mouseClicked(x,y,GLFW.GLFW_MOUSE_BUTTON_LEFT))
+                          throw new IllegalStateException("Native button click not handled: "+button.getMessage().getString());
+                      screen.mouseReleased(x,y,GLFW.GLFW_MOUSE_BUTTON_LEFT);
+                      log("NATIVE_WIDGET_CLICK type="+screen.getClass().getSimpleName()+" title="+button.getMessage().getString()+" x="+x+" y="+y);
+                  }
+                  static void press(Screen screen,String key,String fallback){
+                      Button b=findButton(screen,key,fallback);if(b==null)throw new IllegalStateException("Native button unavailable: "+key);
+                      click(screen,b);
+                  }
+                  static void capture(Minecraft mc,String name)throws Exception{
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(name+".png"));}
+                  }
+                  static void next(int value){stage=value;wait=0;}
+                  static void escape(Screen screen){
+                      if(!screen.keyPressed(GLFW.GLFW_KEY_ESCAPE,0,0))throw new IllegalStateException("Native Escape not handled by "+screen.getClass().getSimpleName());
+                  }
+                  static Object clientView(Minecraft mc)throws Exception{
+                      var method=Class.forName("dev.anya.trueorigins.SkillNetwork").getDeclaredMethod("view",Level.class,UUID.class);
+                      method.setAccessible(true);return method.invoke(null,mc.level,mc.player.getUUID());
+                  }
+                  static int meter(Minecraft mc)throws Exception{
+                      Object v=clientView(mc);
+                      if(v==null)return -1;
+                      if(!invoke(v,"origin").toString().equals("succubus"))return -1;
+                      if((Boolean)invoke(v,"strong"))throw new IllegalStateException("Unbound state is outside Base test");
+                      return (Integer)invoke(v,"meter");
+                  }
+                  static void hud(RenderGuiEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(mc.player==null||mc.level==null)return;
+                      try{
+                          renderedMeter=meter(mc);renderedFlying=mc.player.getAbilities().flying;renderedGround=mc.player.onGround();
+                      }catch(Exception ex){throw new IllegalStateException(ex);}
+                  }
+                  static void controls(Minecraft mc){
+                      var jump=mc.options.keyJump;var sneak=mc.options.keyShift;
+                      log("ACTUAL_JUMP_MAPPING "+jump.saveString()+" "+jump.getTranslatedKeyMessage().getString());
+                      log("ACTUAL_SNEAK_MAPPING "+sneak.saveString()+" "+sneak.getTranslatedKeyMessage().getString());
+                      if(!jump.isDefault()||!jump.matches(GLFW.GLFW_KEY_SPACE,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_SPACE))||
+                         !sneak.isDefault()||!sneak.matches(GLFW.GLFW_KEY_LEFT_SHIFT,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_LEFT_SHIFT)))
+                          throw new IllegalStateException("Unexpected ordinary flight controls");
+                  }
+                  static void flightSample(Minecraft mc)throws Exception{
+                      int percent=meter(mc);var p=mc.player;
+                      if(percent<0||p.isCreative()||p.isSpectator())throw new IllegalStateException("Base survival meter unavailable");
+                      if(p.getAbilities().flying&&!p.onGround()){
+                          flightTicks++;lowestMeter=Math.min(lowestMeter,percent);highestY=Math.max(highestY,p.getY());
+                          if(flightTicks%5==0)log("NATIVE_FLIGHT_SAMPLE ticks="+flightTicks+" meter="+percent+" y="+p.getY()+" vy="+p.getDeltaMovement().y);
+                      }
+                  }
+                  static void tick(ClientTickEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(exists("done")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++ticks>6000)throw new IllegalStateException("Succubus native Book fixture deadline");
+                      if(!initialized){requireMods();initialized=true;mark("client-connected");}
+                      Screen screen=mc.screen;
+                      String screenName=screen==null?"none":screen.getClass().getName();
+                      if(!lastScreen.equals(screenName)){lastScreen=screenName;log("NATIVE_SCREEN "+screenName);}
+                      boolean open=screenName.equals(BOOK);wait++;
+                      if(screen!=null)mc.getToasts().clear();
+                      if(announcements>1)throw new IllegalStateException("Duplicate Origin announcement");
+                      try{
+                          if(stage==0){
+                              if(open&&exists("before")&&wait>30){
+                                  if(!view(screen).equals("WELCOME")&&!view(screen).equals("OPTIONAL"))
+                                      throw new IllegalStateException("Expected fresh native chooser");
+                                  if(!entry(screen).equals(ORIGIN)){
+                                      if(++nativeNexts>30)throw new IllegalStateException("Succubus was unavailable after bounded native navigation");
+                                      press(screen,"book.anyas_true_origins.next","Next");wait=0;return;
+                                  }
+                                  if(!chooserCaptured){
+                                      capture(mc,"succubus-chooser");chooserCaptured=true;
+                                      log("NATIVE_SUCCUBUS_CHOOSER "+entry(screen)+" next_clicks="+nativeNexts);
+                                      return;
+                                  }
+                                  press(screen,"book.anyas_true_origins.choose","Choose this Origin");
+                                  log("NATIVE_CHOOSE_ONCE "+ORIGIN);next(1);
+                              }else if(!open&&screen==null&&wait>180&&exists("before")&&!requested){
+                                  requested=true;mc.player.connection.sendCommand("trueorigins book");
+                              }return;
+                          }
+                          if(stage==1&&!open&&screen==null&&announcements==1&&wait>30){mark("chosen");next(2);return;}
+                          if(stage==2&&screen==null&&exists("selected")){
+                              mc.player.connection.sendCommand("trueorigins book");log("NATIVE_BOOK_REOPEN_COMMAND");next(3);return;
+                          }
+                          if(stage==3&&open&&wait>60){
+                              if(!view(screen).equals("READ")||!entry(screen).equals(ORIGIN)||
+                                 findButton(screen,"book.anyas_true_origins.choose","Choose this Origin")!=null||
+                                 announcements!=1)throw new IllegalStateException("Succubus Book did not reopen in normal read mode");
+                              capture(mc,"succubus-book-readback");log("NATIVE_SUCCUBUS_BOOK_READBACK origin="+entry(screen)+" view=READ announcements=1");
+                              escape(screen);next(4);return;
+                          }
+                          if(stage>=4&&wait>350)throw new IllegalStateException("Base flight stage timed out "+stage+" meter="+meter(mc)+" flying="+mc.player.getAbilities().flying+" y="+mc.player.getY());
+                          if(stage==4&&screen==null&&wait>40){
+                              if(announcements!=1)throw new IllegalStateException("Unexpected extra announcement");
+                              controls(mc);mark("client-ready");next(5);return;
+                          }
+                          if(stage==5&&screen==null&&exists("server-ready")&&mc.player.onGround()&&meter(mc)==100&&renderedMeter==100&&renderedGround&&mc.player.getAbilities().mayfly&&!mc.player.getAbilities().flying){
+                              groundY=mc.player.getY();highestY=groundY;initialHealth=mc.player.getHealth();
+                              capture(mc,"succubus-full-grounded");log("NATIVE_BASE_FULL meter=100 grounded=true flying=false y="+groundY);
+                              mc.options.keyJump.setDown(true);log("NATIVE_JUMP_DOWN_1 SPACE");next(6);return;
+                          }
+                          if(stage==6&&wait==1){
+                              mc.options.keyJump.setDown(false);log("NATIVE_JUMP_UP_1 SPACE grounded="+mc.player.onGround()+" y="+mc.player.getY());next(7);return;
+                          }
+                          if(stage==7&&wait==1){
+                              mc.options.keyJump.setDown(true);log("NATIVE_JUMP_DOWN_2 SPACE");next(8);return;
+                          }
+                          if(stage==8){
+                              flightSample(mc);
+                              if(mc.player.getAbilities().flying&&mc.player.getY()-groundY>=2.3){
+                                  mc.options.keyJump.setDown(false);
+                                  log("NATIVE_DOUBLE_JUMP_FLIGHT y="+mc.player.getY()+" meter="+meter(mc)+" flying=true");next(9);return;
+                              }
+                              if(wait>30){mc.options.keyJump.setDown(false);throw new IllegalStateException("Double jump did not activate normal flight");}
+                              return;
+                          }
+                          if(stage==9){
+                              if(!mc.player.getAbilities().flying||mc.player.onGround())throw new IllegalStateException("Flight did not persist after releasing jump");
+                              flightSample(mc);
+                              if(meter(mc)<=60&&renderedMeter<=61&&renderedMeter>=0&&renderedFlying&&flightTicks>50){
+                                  capture(mc,"succubus-depleted-flying");
+                                  log("NATIVE_DEPLETED_VIAL meter="+meter(mc)+" rendered_meter="+renderedMeter+" rise="+(highestY-groundY)+" flight_ticks="+flightTicks);
+                                  mc.options.keyShift.setDown(true);log("NATIVE_LAND_SNEAK_DOWN LEFT_SHIFT");next(10);return;
+                              }
+                              return;
+                          }
+                          if(stage==10){
+                              flightSample(mc);
+                              if(mc.player.onGround()){
+                                  mc.options.keyShift.setDown(false);log("NATIVE_LAND_SNEAK_UP LEFT_SHIFT grounded=true y="+mc.player.getY());next(11);return;
+                              }
+                              return;
+                          }
+                          if(stage==11){
+                              if(!mc.player.onGround()||mc.player.getHealth()!=initialHealth||Math.abs(mc.player.getY()-groundY)>.08)
+                                  throw new IllegalStateException("Unexpected landing or health");
+                              if(mc.player.getAbilities().flying)return;
+                              int percent=meter(mc);
+                              log("NATIVE_GROUND_REFILL_SAMPLE meter="+percent+" y="+mc.player.getY()+" flying=false");
+                              if(percent>lowestMeter+5&&percent<95&&renderedGround&&!renderedFlying&&renderedMeter>lowestMeter+5&&renderedMeter<95&&!exists("refill-frame")){
+                                  capture(mc,"succubus-grounded-refilling");mark("refill-frame");
+                              }
+                              if(percent==100&&renderedMeter==100&&renderedGround&&!renderedFlying&&exists("server-refilled")){
+                                  if(highestY-groundY<1.5||lowestMeter>65||flightTicks<50)
+                                      throw new IllegalStateException("Native flight insufficient");
+                                  capture(mc,"succubus-full-refilled");
+                                  log("NATIVE_BASE_FLIGHT_PASS lowest_meter="+lowestMeter+" final_meter=100 rise="+(highestY-groundY)+" flight_ticks="+flightTicks+" health="+mc.player.getHealth()+" flying=false");
+                                  mark("client-finished");next(12);return;
+                              }
+                              return;
+                          }
+                      }catch(Exception ex){log("NATIVE_SUCCUBUS_ERROR stage="+stage+" "+ex);
+                          mc.options.keyJump.setDown(false);mc.options.keyShift.setDown(false);try{capture(mc,"failure-screen");}catch(Exception ignored){}
+                          throw new IllegalStateException(ex);
+                      }
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { origins_succubus_base_flight_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'origins-succubus-base-flight-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="origins_succubus_base_flight_probe"
+          version="1"
+          displayName="Disposable Succubus Base flight observer"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, os, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image, ImageStat
+          
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only bounded public hosted branch permitted")
+          root=Path(os.environ["RUNNER_TEMP"])/"origins-succubus-base-flight"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]);java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames";shared=root/"shared";launcher=root/"launcher";server=root/"dedicated";client=root/"client"
+          graphics=[
+              ("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar","https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar","sha512","33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5"),
+              ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
+          ]
+          
+          
+          
+          pin=("test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar","92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a",724636)
+          def note(msg):
+              print(msg,flush=True)
+              with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
+          
+          def checked(body,alg,digest,filename):
+              actual=hashlib.new(alg,body).hexdigest()
+              if actual!=digest:raise RuntimeError(f"Digest mismatch for {filename}: {actual}")
+              note(f"VERIFIED {filename} {alg}={actual}")
+              return body
+          
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError(f"Official public download failed: {url}") from None
+                      time.sleep(2**i)
+          
+          
+          
+          
+          def prepare():
+              for path in (frames,shared,launcher,server,client):path.mkdir()
+              for filename,url,algorithm,digest in graphics:
+                  (shared/filename).write_bytes(checked(fetch(url),algorithm,digest,filename))
+              path,sha,size=pin;jar=repo/path
+              body=checked(jar.read_bytes(),"sha256",sha,jar.name)
+              if len(body)!=size:raise RuntimeError("Origins candidate byte count mismatch")
+              (shared/jar.name).write_bytes(body);note(f"EXACT_INPUT_SIZE {jar.name} bytes={size}")
+              obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
+              shutil.copy2(obs[0],shared/"probe.jar")
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a",installer.name))
+              for folder,render in ((server,False),(client,True)):
+                  mods=folder/"mods";mods.mkdir()
+                  names=[jar.name,"probe.jar"]
+                  if render:names += [item[0] for item in graphics]
+                  for filename in names:os.link(shared/filename,mods/filename)
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=1\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              (client/"config").mkdir()
+              (client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
+                  "enableVsync:false\nmaxFps:30\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+          
+          def report(seen):
+              for role in ("server","client"):
+                  path=frames/f"{role}.log"
+                  if not path.is_file():continue
+                  lines=path.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:note(f"SUCCUBUS {role} {line}")
+                  seen[role]=len(lines)
+          
+          def wait_marker(marker,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(seen)
+                  if (frames/marker).exists():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(f"{role} stopped before {marker}: exit={p.returncode}")
+                  time.sleep(2)
+              raise TimeoutError(marker)
+          
+          def assert_flags(args):
+              prohibited=("raidblooms.devPortals","anyas_true_origins.farmMountTest")
+              for key in ("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"):
+                  if any(flag in os.getenv(key,"") for flag in prohibited):raise RuntimeError("Unexpected developer property")
+              if any(flag in arg for arg in args for flag in prohibited):raise RuntimeError("Unexpected developer property")
+          
+          def screenshots():
+              for file in sorted(frames.glob("*.png")):
+                  with Image.open(file) as img:
+                      img.load()
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError(f"Blank native screenshot: {file.name}")
+                      note(f"SUCCUBUS_BOOK_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
+                  payload=base64.b64encode(file.read_bytes()).decode("ascii")
+                  for i in range(0,len(payload),4000):print(f"SUCCUBUS_PNG_B64 {file.name} {i//4000} {payload[i:i+4000]}",flush=True)
+          
+          def main():
+              version=prepare()
+              processes={};logs={};seen={}
+              args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",
+                  f"-Dorigins.succubusEvidence={frames}","-Dorigins.succubusRole=server",
+                  "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+              assert_flags(args)
+              try:
+                  logs["server"]=(frames/"server-runtime.log").open("wb")
+                  processes["server"]=subprocess.Popen(args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=logs["server"])
+                  wait_marker("server-started",processes,seen,360)
+                  name="SuccubusViewer"
+                  if len(name)>16:raise RuntimeError("Fixture username too long")
+                  opts=utils.generate_test_options()
+                  opts.update(username=name,executablePath=str(java),gameDirectory=str(client),
+                      jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
+                          f"-Dorigins.succubusEvidence={frames}","-Dorigins.succubusRole=client"],
+                      customResolution=True,resolutionWidth="854",resolutionHeight="480")
+                  native=command.get_minecraft_command(version,str(launcher),opts);assert_flags(native)
+                  native.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+                  logs["client"]=(frames/"client-runtime.log").open("wb")
+                  processes["client"]=subprocess.Popen(native,cwd=client,stdout=logs["client"],stderr=subprocess.STDOUT)
+                  wait_marker("done",processes,seen,650)
+                  processes["client"].wait(timeout=120)
+                  if processes["client"].returncode!=0:raise RuntimeError("Native client shutdown failed")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush();processes["server"].wait(timeout=120)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated server shutdown failed")
+                  report(seen)
+                  required=("succubus-chooser.png","succubus-book-readback.png","succubus-full-grounded.png","succubus-depleted-flying.png","succubus-full-refilled.png")
+                  if any(not (frames/n).is_file() for n in required):raise RuntimeError("Required Succubus native screenshot missing")
+                  server_evidence=(frames/"server.log").read_text(encoding="utf8")
+                  client_evidence=(frames/"client.log").read_text(encoding="utf8")
+                  for marker in ("SERVER_BASE_CONFIG","SERVER_BASE_READY","SERVER_ORDINARY_FLIGHT_STARTED","SERVER_BASE_LANDED",
+                                 "SERVER_BASE_REFILL_FULL","SERVER_BASE_FLIGHT_PASS"):
+                      if marker not in server_evidence:raise RuntimeError("Missing server marker "+marker)
+                  for marker in ("ACTUAL_JUMP_MAPPING","ACTUAL_SNEAK_MAPPING","NATIVE_JUMP_DOWN_1 SPACE","NATIVE_JUMP_DOWN_2 SPACE",
+                                 "NATIVE_DOUBLE_JUMP_FLIGHT","NATIVE_DEPLETED_VIAL","NATIVE_LAND_SNEAK_UP","NATIVE_BASE_FLIGHT_PASS"):
+                      if marker not in client_evidence:raise RuntimeError("Missing client marker "+marker)
+                  if client_evidence.count("NATIVE_JUMP_DOWN_1 SPACE")!=1 or client_evidence.count("NATIVE_JUMP_DOWN_2 SPACE")!=1:
+                      raise RuntimeError("Expected one native double jump")
+                  note("PASS normal Base Succubus double-jump flight, measured ascent, stamina drain, ordinary sneak descent and full ground refill")
+                  note("LIMIT Origins-only synthetic isolated dedicated fixture; no combat, other players, skill key, Unbound, or loadout changes.")
+              finally:
+                  report(seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  if not (frames/"done").exists():
+                      for role in ("server","client"):
+                          path=frames/f"{role}-runtime.log"
+                          if path.exists():
+                              print(f"{role} LAST RUNTIME LINES",flush=True)
+                              print("\n".join(path.read_text(encoding="utf8",errors="replace").splitlines()[-70:]),flush=True)
+                  screenshots()
+          
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'origins-succubus-base-flight'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile native Succubus Base flight observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'origins-succubus-base-flight'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Verify ordinary Succubus Base flight and refill
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/origins-succubus-base-flight/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Succubus Base flight audit failed' }
+      - name: Preserve native Succubus Base flight screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-origins-succubus-base-flight-evidence
+          path: |
+            ${{ runner.temp }}/origins-succubus-base-flight/frames/*.png
+            ${{ runner.temp }}/origins-succubus-base-flight/frames/server.log
+            ${{ runner.temp }}/origins-succubus-base-flight/frames/client.log
+            ${{ runner.temp }}/origins-succubus-base-flight/frames/receipt.log
+          if-no-files-found: ignore
+          retention-days: 3
