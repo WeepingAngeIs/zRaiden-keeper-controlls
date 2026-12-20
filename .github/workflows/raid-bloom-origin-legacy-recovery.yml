@@ -318,9 +318,9 @@ jobs:
                                   log("NATIVE_RESTART_READBACK_SINGLE_BOOK announcements="+announcements);
                                   mark("client-observed");clientStage=5;return;
                               }
-                              if(!displayedView.equals("OPTIONAL")||choose(mc)==null||!screen.shouldCloseOnEsc())
+                              if(!displayedView.equals("RECOVERY")||choose(mc)==null||!screen.shouldCloseOnEsc())
                                   throw new IllegalStateException("Ordinary legacy recovery chooser unavailable");
-                              log("NATIVE_OPTIONAL_CHOOSER eligible="+currentEntry(screen));
+                              log("NATIVE_RECOVERY_CHOOSER eligible="+currentEntry(screen));
                               capture(mc,"recovery-before-escape.png");
                               boolean handled=screen.keyPressed(GLFW.GLFW_KEY_ESCAPE,0,0);
                               log("NATIVE_ESCAPE_KEY handled="+handled);
@@ -335,7 +335,7 @@ jobs:
                               mc.player.connection.sendCommand("trueorigins book");log("ORDINARY_BOOK_REOPEN_COMMAND_SENT");clientStage=4;return;
                           }
                           if(clientStage==4&&open&&bookTicks>80){
-                              if(bookOpenings!=2||!view(screen).equals("OPTIONAL")||choose(mc)==null)
+                              if(bookOpenings!=2||!view(screen).equals("RECOVERY")||choose(mc)==null)
                                   throw new IllegalStateException("Recovery chooser did not reopen exactly once");
                               String expected=currentEntry(screen);
                               if(!expected.startsWith("anyas_true_origins:"))throw new IllegalStateException("Expected eligible standalone choice");
