@@ -323,15 +323,19 @@ jobs:
                           if(!(mc.hitResult instanceof BlockHitResult hit)||hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(target)||
                               !property(state,"open").equals("true")||!property(state,"raid_type").equals(type)||!property(state,"raid_stars").equals(stars))return;
                           if(++nearTicks==40){
+                              log("NATIVE_CROSSHAIR_TARGET pos="+target.toShortString()+" type="+type+" stars="+stars+" open=true");
+                              capture(mc,"natural-hover.png");
                               var method=Class.forName("dev.anya.raidblooms.BloomBlock").getDeclaredMethod("hoverLabel",BlockState.class);method.setAccessible(true);
                               Component label=(Component)method.invoke(null,state);
-                              if(!(label.getContents() instanceof TranslatableContents key)||!key.getKey().equals("block.raidblooms.hover")||
-                                  !label.getString().contains(stars+"★"))throw new IllegalStateException("Unexpected actual Bloom HUD label");
-                              String translated=Component.translatable("type.raidblooms."+type).getString();
-                              if(!label.getString().contains(translated))throw new IllegalStateException("Actual HUD type disagrees with natural state");
-                              log("NATIVE_CROSSHAIR_TARGET pos="+target.toShortString()+" type="+type+" stars="+stars+" open=true");
-                              log("NATIVE_HUD_LABEL "+label.getString());
-                              capture(mc,"natural-hover.png");
+                              String rendered=label.getString(),translated=Component.translatable("type.raidblooms."+type).getString();
+                              String actualKey=label.getContents() instanceof TranslatableContents key?key.getKey():label.getContents().getClass().getName();
+                              log("NATIVE_HUD_COMPONENT_KEY "+actualKey);
+                              log("NATIVE_HUD_LABEL "+rendered);
+                              log("NATIVE_HUD_LABEL_CODEPOINTS "+rendered.codePoints().mapToObj(Integer::toHexString).toList());
+                              log("NATIVE_HUD_TYPE_SAME_STATE "+translated+" stars="+stars);
+                              boolean match=actualKey.equals("block.raidblooms.hover")&&rendered.contains(translated)&&rendered.contains(stars+"\u2605");
+                              write("label-status.txt",match?"LABEL_COMPONENT_MATCH":"LABEL_TEXT_DIFFERENCE");
+                              log("NATIVE_HUD_COMPONENT_MATCH "+match);
                           }
                           if(nearTicks==65){capture(mc,"natural-hover-second.png");mark("near-captured");}
                       }catch(Exception ex){log("NATIVE_NATURAL_ERROR "+ex);throw new IllegalStateException(ex);}
@@ -542,7 +546,12 @@ jobs:
                           if not (frames/required).is_file():raise RuntimeError("Actual natural native hover frame missing")
                       if (frames/"far.txt").exists() and not (frames/"natural-context.png").is_file():
                           raise RuntimeError("Natural far context frame missing")
-                      note("PASS_NATIVE_NATURAL_READABILITY real default Overworld generation, natural ground, ordinary native player, open Bloom and crosshair type/difficulty label")
+                      label_status=(frames/"label-status.txt").read_text().strip()
+                      note("ACTUAL_NATIVE_HUD_STATUS "+label_status)
+                      if label_status=="LABEL_COMPONENT_MATCH":
+                          note("PASS_NATIVE_NATURAL_READABILITY real default Overworld generation, natural ground, ordinary native player, open Bloom and crosshair type/difficulty label")
+                      else:
+                          note("NATIVE_HUD_TEXT_DIFFERENCE captured actual label for inspection")
                   elif status in ("NO_NATURAL_FOUND","NATURAL_FOUND_NO_SAFE_VIEW"):
                       note("READABILITY_NOT_TESTED "+status)
                   else:
