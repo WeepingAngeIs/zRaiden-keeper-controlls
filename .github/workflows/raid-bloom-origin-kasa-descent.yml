@@ -1,0 +1,691 @@
+name: Exact Origins Overview.1 Kasa-obake umbrella descent
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-origin-kasa-descent.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-origin-kasa-descent
+  cancel-in-progress: false
+jobs:
+  kasa:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare native Kasa-obake descent observer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'origins-kasa-descent'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.CameraType;
+          import net.minecraft.client.KeyMapping;
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.level.Level;
+          import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.components.events.ContainerEventHandler;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import org.lwjgl.glfw.GLFW;
+          
+          @Mod("origins_kasa_descent_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("origins.kasaEvidence"));
+              private static final String ROLE=System.getProperty("origins.kasaRole");
+              private static final String NAME="KasaViewer";
+              private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final String ORIGIN="anyas_true_origins:kasa_obake";
+              private static final String VERSION="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1";
+              private static boolean serverInit,prepared,selected;
+              private static int serverTicks,settle,trial;
+              private static boolean closedAir,openedAir;
+              private static float initialHealth;
+              private static CompoundTag selectedTag;
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null||System.getProperty("anyas_true_origins.farmMountTest")!=null)
+                      throw new IllegalStateException("Developer properties absent required");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();
+                  else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+              }
+              private static void log(String line){
+                  try{Files.writeString(OUT.resolve(ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static void write(String filename,String text){try{Files.writeString(OUT.resolve(filename),text+"\n");}catch(Exception e){throw new IllegalStateException(e);}}
+              private static void mark(String filename){write(filename,"observed");}
+              private static boolean exists(String filename){return Files.exists(OUT.resolve(filename));}
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  if(!mods.isLoaded("anyas_true_origins")||mods.isLoaded("raidblooms")||mods.isLoaded("neoorigins")||mods.isLoaded("cobblemon"))
+                      throw new IllegalStateException("Expected isolated standalone Origins fixture");
+                  String version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
+                  if(!version.equals(VERSION))throw new IllegalStateException("Wrong Origins version "+version);
+                  log("EXACT_OVERVIEW_VERSION "+version);
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static CompoundTag tag(ServerPlayer p)throws Exception{
+                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var f=origins.getDeclaredField("SELECTION");f.setAccessible(true);
+                  return (CompoundTag)p.getData((java.util.function.Supplier)f.get(null));
+              }
+              private static String assigned(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.Selection").getDeclaredMethod("assigned",CompoundTag.class);
+                  m.setAccessible(true);Object result=m.invoke(null,tag(p));return result==null?"none":result.toString();
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
+                  m.setAccessible(true);return (String)m.invoke(null,p);
+              }
+              private static int books(ServerPlayer p){
+                  int count=0;
+                  for(int i=0;i<p.getInventory().getContainerSize();i++){
+                      var stack=p.getInventory().getItem(i);
+                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=stack.getCount();
+                  }return count;
+              }
+              private static void checkSelected(ServerPlayer p)throws Exception{
+                  if(!assigned(p).equals(ORIGIN)||!active(p).equals("kasa_obake")||books(p)!=1)
+                      throw new IllegalStateException("Selected Kasa or Book count changed");
+                  log("SERVER_SELECTION assigned="+assigned(p)+" active="+active(p)+" books="+books(p)+" op=false");
+              }
+              private static void checkFarmOff(MinecraftServer s,ServerPlayer p,boolean report)throws Exception{
+                  var type=Class.forName("dev.anya.trueorigins.farm.test.FarmMountTest");
+                  var enabled=type.getDeclaredMethod("enabled");enabled.setAccessible(true);
+                  var fixtures=type.getDeclaredField("FIXTURES");fixtures.setAccessible(true);
+                  boolean active=(Boolean)enabled.invoke(null);
+                  int count=((Map<?,?>)fixtures.get(null)).size();
+                  boolean registered=s.getCommands().getDispatcher().getRoot().getChild("trueorigins_farm_test")!=null;
+                  boolean property=System.getProperty("anyas_true_origins.farmMountTest")!=null;
+                  boolean vehicle=p.getVehicle()!=null;
+                  int passengers=p.getPassengers().size();
+                  if(report)log("SERVER_FARM_DEFAULT_OFF property_present="+property+" enabled="+active+" fixtures="+count+
+                    " command_registered="+registered+" vehicle="+vehicle+" passengers="+passengers);
+                  if(property||active||count!=0||registered||vehicle||passengers!=0)
+                      throw new IllegalStateException("Default-off farm invariant failed");
+              }
+              private static Object field(Object object,String name)throws Exception{
+                  var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);
+              }
+              private static Object state(ServerPlayer p)throws Exception{
+                  var f=Class.forName("dev.anya.trueorigins.Skills").getDeclaredField("ACTIVE");f.setAccessible(true);
+                  return ((Map<?,?>)f.get(null)).get(p);
+              }
+              private static String form(ServerPlayer p)throws Exception{
+                  Object state=state(p);return state==null?"":field(state,"form").toString();
+              }
+              private static void cmd(MinecraftServer s,String command){
+                  s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),command);
+              }
+              private static void place(MinecraftServer s,ServerPlayer p,String label){
+                  cmd(s,"tp "+NAME+" 0.5 -57 0.5 0 0");
+                  log("SYNTHETIC_PLATFORM_SETUP "+label+" "+p.position());
+              }
+              private static boolean onPlatform(ServerPlayer p){
+                  return p.onGround()&&Math.abs(p.getY()+57)<.03&&Math.abs(p.getX()-.5)<.03&&Math.abs(p.getZ()-.5)<.03;
+              }
+              private static void landing(ServerPlayer p,String label)throws Exception{
+                  if(!p.onGround()||Math.abs(p.getY()+60)>.04||p.getHealth()!=initialHealth||!form(p).isEmpty())
+                      throw new IllegalStateException("Landing not neutral and unharmed "+label+" "+p.position()+" health="+p.getHealth()+" form="+form(p));
+                  log("SERVER_LANDING "+label+" y="+p.getY()+" health="+p.getHealth()+" form=closed");
+              }
+              private static void serverTick(ServerTickEvent.Post e){
+                  if(exists("done"))return;
+                  var s=e.getServer();
+                  if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");
+                  if(!serverInit){requireMods();serverInit=true;mark("server-started");}
+                  ServerPlayer p=s.getPlayerList().getPlayerByName(NAME);
+                  if(p==null)return;
+                  if(++serverTicks>6000)throw new IllegalStateException("Server viewer deadline");
+                  if(p.hasPermissions(2)||p.isSpectator()||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)
+                      throw new IllegalStateException("Ordinary non-OP survival player required");
+                  try{
+                      if(!prepared&&serverTicks>35){
+                          checkFarmOff(s,p,true);
+                          if(!assigned(p).equals("none")||books(p)!=1)throw new IllegalStateException("Fresh Book fixture not unassigned");
+                          log("SERVER_FRESH survival=true op=false books=1");prepared=true;mark("before");
+                      }
+                      if(prepared&&!selected&&exists("chosen")&&p.onGround()){
+                          checkSelected(p);selectedTag=tag(p).copy();selected=true;mark("selected");
+                          var config=Class.forName("dev.anya.trueorigins.KasaObake").getDeclaredField("floatSpeed");config.setAccessible(true);
+                          int speed=((net.neoforged.neoforge.common.ModConfigSpec.IntValue)config.get(null)).get();
+                          log("SERVER_LOADED_FLOAT_CAP thousandths="+speed);
+                          initialHealth=p.getHealth();
+                      }
+                      if(!selected)return;
+                      if(p.isShiftKeyDown()||form(p).equals("dive")||form(p).equals("drill"))
+                          throw new IllegalStateException("Sneak or dive path was triggered");
+                      if(trial==0&&exists("ready")){
+                          cmd(s,"fill -1 -60 -1 1 -58 0 minecraft:stone");
+                          place(s,p,"closed");trial=1;
+                      }else if(trial==1&&onPlatform(p)){
+                          if(!form(p).isEmpty())throw new IllegalStateException("Closed control began with active form");
+                          mark("closed-positioned");trial=2;
+                      }else if(trial==2){
+                          if(exists("closed-started")&&!p.onGround()&&p.getY()<-57.05){
+                              if(!form(p).isEmpty())throw new IllegalStateException("Closed trial activated ability");
+                              closedAir=true;log("SERVER_AIR_SAMPLE closed y="+p.getY()+" form=closed");
+                          }
+                          if(exists("closed-landed")&&p.onGround()&&++settle>10){
+                              if(!closedAir)throw new IllegalStateException("Server did not observe closed fall");
+                              landing(p,"closed");place(s,p,"opened");trial=3;settle=0;
+                          }
+                      }else if(trial==3&&onPlatform(p)){
+                          if(!form(p).isEmpty())throw new IllegalStateException("Opened trial began with active form");
+                          mark("opened-positioned");trial=4;
+                      }else if(trial==4){
+                          if(!p.onGround()&&form(p).equals("open")){
+                              openedAir=true;
+                              log("SERVER_AIR_SAMPLE opened y="+p.getY()+" style="+field(state(p),"style")+" sneak=false");
+                          }
+                          if(exists("client-finished")&&p.onGround()&&++settle>20){
+                              if(!openedAir)throw new IllegalStateException("Server never observed opened umbrella in air");
+                              landing(p,"opened");checkSelected(p);checkFarmOff(s,p,true);
+                              if(!selectedTag.equals(tag(p)))throw new IllegalStateException("Origin selection changed");
+                              log("SERVER_PAIRED_DESCENT_PASS");mark("done");
+                          }
+                      }
+                  }catch(Exception e1){log("SERVER_KASA_ERROR "+e1);throw new IllegalStateException(e1);}
+              }
+              private static final class ClientSide {
+                  static int stage,wait,ticks,announcements,nativeNexts;
+                  static boolean initialized,requested,chooserCaptured,startedAir,openedSeen,capturedAir,pressedPrimary;
+                  static int airTicks,closedAirTicks,openSamples;
+                  static double closedPeak,openPeak,startY;
+                  static float initialHealth;
+                  static volatile String renderedForm="missing";
+                  static volatile double renderedY;
+                  static String lastScreen="";
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ClientSide::tick);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::chat);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::render);
+                  }
+                  static void chat(ClientChatReceivedEvent.System e){
+                      String text=e.getMessage().getString();
+                      if(text.startsWith(NAME+" chose ")){announcements++;log("NATIVE_CHOICE_ANNOUNCEMENT count="+announcements+" "+text);}
+                  }
+                  static Object field(Object object,String name)throws Exception{
+                      var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);
+                  }
+                  static Object invoke(Object object,String method)throws Exception{
+                      var m=object.getClass().getDeclaredMethod(method);m.setAccessible(true);return m.invoke(object);
+                  }
+                  static String entry(Screen screen)throws Exception{
+                      var entries=(List<?>)field(screen,"entries");int page=(Integer)field(screen,"page");
+                      return invoke(entries.get(page),"id").toString();
+                  }
+                  static String view(Screen screen)throws Exception{return invoke(field(screen,"packet"),"view").toString();}
+                  static Button findButton(Object node,String key,String fallback){
+                      if(node instanceof Button b&&b.visible&&b.active){
+                          var t=b.getMessage().getContents();
+                          if((t instanceof TranslatableContents k&&k.getKey().equals(key))||b.getMessage().getString().equals(fallback))return b;
+                      }
+                      if(node instanceof ContainerEventHandler c)
+                          for(var child:c.children()){Button found=findButton(child,key,fallback);if(found!=null)return found;}
+                      return null;
+                  }
+                  static void click(Screen screen,Button button){
+                      double x=button.getX()+button.getWidth()/2.0,y=button.getY()+button.getHeight()/2.0;
+                      if(!screen.mouseClicked(x,y,GLFW.GLFW_MOUSE_BUTTON_LEFT))
+                          throw new IllegalStateException("Native button click not handled: "+button.getMessage().getString());
+                      screen.mouseReleased(x,y,GLFW.GLFW_MOUSE_BUTTON_LEFT);
+                      log("NATIVE_WIDGET_CLICK type="+screen.getClass().getSimpleName()+" title="+button.getMessage().getString()+" x="+x+" y="+y);
+                  }
+                  static void press(Screen screen,String key,String fallback){
+                      Button b=findButton(screen,key,fallback);if(b==null)throw new IllegalStateException("Native button unavailable: "+key);
+                      click(screen,b);
+                  }
+                  static void capture(Minecraft mc,String name)throws Exception{
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(name+".png"));}
+                  }
+                  static void next(int value){stage=value;wait=0;}
+                  static void escape(Screen screen){
+                      if(!screen.keyPressed(GLFW.GLFW_KEY_ESCAPE,0,0))throw new IllegalStateException("Native Escape not handled by "+screen.getClass().getSimpleName());
+                  }
+                  static KeyMapping mapping(Minecraft mc,String name){
+                      for(var key:mc.options.keyMappings)if(key.getName().equals(name))return key;
+                      throw new IllegalStateException("Missing actual mapping "+name);
+                  }
+                  static void verifyControls(Minecraft mc,Screen screen)throws Exception{
+                      var primary=mapping(mc,"key.anyas_true_origins.primary");
+                      log("ACTUAL_PRIMARY_KEY "+primary.saveString()+" display="+primary.getTranslatedKeyMessage().getString());
+                      if(!primary.isDefault()||!primary.matches(GLFW.GLFW_KEY_Z,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_Z)))
+                          throw new IllegalStateException("Actual registered Primary is not default Z");
+                      List<String> summary=new ArrayList<>();
+                      for(Object line:(List<?>)field(screen,"currentSummary"))summary.add(((Component)line).getString());
+                      log("ACTUAL_KASA_BOOK_SUMMARY "+summary);
+                      if(!summary.contains("Key: Z")||!summary.contains("Limit: Open in midair."))
+                          throw new IllegalStateException("Book missing open-midair Primary control");
+                  }
+                  static Object clientView(Minecraft mc)throws Exception{
+                      var method=Class.forName("dev.anya.trueorigins.SkillNetwork").getDeclaredMethod("view",Level.class,UUID.class);
+                      method.setAccessible(true);return method.invoke(null,mc.level,mc.player.getUUID());
+                  }
+                  static String form(Minecraft mc)throws Exception{
+                      Object v=clientView(mc);return v==null?"missing":invoke(v,"form").toString();
+                  }
+                  static void render(RenderPlayerEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(mc.player==null||e.getEntity()!=mc.player)return;
+                      try{renderedForm=form(mc);renderedY=mc.player.getY();}catch(Exception ex){throw new IllegalStateException(ex);}
+                  }
+                  static void key(int glfw){KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(glfw));}
+                  static boolean onPlatform(Minecraft mc){
+                      var p=mc.player;
+                      return p.onGround()&&Math.abs(p.getY()+57)<.03&&Math.abs(p.getX()-.5)<.03&&Math.abs(p.getZ()-.5)<.03;
+                  }
+                  static void safe(Minecraft mc)throws Exception{
+                      if(mc.player.isShiftKeyDown()||mc.options.keyShift.isDown()||form(mc).equals("dive")||form(mc).equals("drill"))
+                          throw new IllegalStateException("Unwanted sneak/dive path");
+                  }
+                  static void beginFall(Minecraft mc,boolean opened)throws Exception{
+                      safe(mc);
+                      if(!onPlatform(mc)||!form(mc).isEmpty()||mc.options.getCameraType()!=CameraType.THIRD_PERSON_FRONT)
+                          throw new IllegalStateException("Identical neutral platform start not verified");
+                      startY=mc.player.getY();initialHealth=mc.player.getHealth();
+                      startedAir=false;capturedAir=false;pressedPrimary=false;openedSeen=false;airTicks=0;openSamples=0;
+                      log("NATIVE_FALL_START "+(opened?"opened":"closed")+" pos="+mc.player.position()+" yaw="+mc.player.getYRot()+" pitch="+mc.player.getXRot()+" health="+initialHealth);
+                      capture(mc,opened?"kasa-open-start":"kasa-closed-start");
+                      mark(opened?"opened-started":"closed-started");mc.options.keyUp.setDown(true);
+                  }
+                  static boolean fall(Minecraft mc,boolean opened)throws Exception{
+                      safe(mc);
+                      var p=mc.player;String form=form(mc);
+                      if(!p.onGround()){
+                          if(!startedAir){
+                              startedAir=true;mc.options.keyUp.setDown(false);
+                              log("NATIVE_AIRBORNE "+(opened?"opened":"closed")+" y="+p.getY()+" velocity="+p.getDeltaMovement().y+" sneak=false");
+                          }
+                          airTicks++;
+                          double down=Math.max(0,-p.getDeltaMovement().y);
+                          log("NATIVE_FALL_SAMPLE "+(opened?"opened":"closed")+" tick="+airTicks+" y="+p.getY()+" down="+down+" form="+form);
+                          if(!opened){
+                              if(!form.isEmpty())throw new IllegalStateException("Closed trial form changed");
+                              closedPeak=Math.max(closedPeak,down);
+                              if(!capturedAir&&airTicks>=3&&renderedForm.isEmpty()&&renderedY<startY-.04){
+                                  capture(mc,"kasa-closed-airborne");capturedAir=true;
+                              }
+                          }else{
+                              if(!pressedPrimary&&p.getDeltaMovement().y<0&&form.isEmpty()){
+                                  key(GLFW.GLFW_KEY_Z);pressedPrimary=true;
+                                  log("NATIVE_PRIMARY_CLICK Z airborne=true sneak=false y="+p.getY());
+                              }
+                              if(form.equals("open")){
+                                  openedSeen=true;openSamples++;
+                                  if(openSamples>1)openPeak=Math.max(openPeak,down);
+                                  if(!capturedAir&&openSamples>=3&&renderedForm.equals("open")&&renderedY<-57.05){
+                                      capture(mc,"kasa-open-airborne");capturedAir=true;
+                                  }
+                              }
+                          }
+                          return false;
+                      }
+                      if(!startedAir)return false;
+                      mc.options.keyUp.setDown(false);
+                      if(Math.abs(p.getY()+60)>.04||p.getHealth()!=initialHealth)
+                          throw new IllegalStateException("Unexpected landing y="+p.getY()+" health="+p.getHealth());
+                      if(!form.isEmpty())return false;
+                      if(!capturedAir)throw new IllegalStateException("Native airborne frame not observed for "+(opened?"open":"closed"));
+                      capture(mc,opened?"kasa-open-landed":"kasa-closed-landed");
+                      if(!opened){
+                          closedAirTicks=airTicks;
+                          if(closedPeak<.20)throw new IllegalStateException("Closed peak too low to establish comparison");
+                      }else{
+                          if(!pressedPrimary||!openedSeen||openSamples<4||openPeak>=closedPeak*.65||airTicks<=closedAirTicks)
+                              throw new IllegalStateException("Opened descent not demonstrated: closed="+closedPeak+" open="+openPeak+" closed_ticks="+closedAirTicks+" open_ticks="+airTicks+" samples="+openSamples);
+                          log("NATIVE_PAIRED_DESCENT_PASS closed_peak="+closedPeak+" open_steady_peak="+openPeak+" closed_ticks="+closedAirTicks+" open_ticks="+airTicks+" opened_samples="+openSamples);
+                      }
+                      log("NATIVE_LANDING "+(opened?"opened":"closed")+" y="+p.getY()+" health="+p.getHealth()+" form=closed");
+                      return true;
+                  }
+                  static void tick(ClientTickEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(exists("done")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++ticks>6000)throw new IllegalStateException("Kasa native Book fixture deadline");
+                      if(!initialized){requireMods();initialized=true;mark("client-connected");}
+                      Screen screen=mc.screen;
+                      String screenName=screen==null?"none":screen.getClass().getName();
+                      if(!lastScreen.equals(screenName)){lastScreen=screenName;log("NATIVE_SCREEN "+screenName);}
+                      boolean open=screenName.equals(BOOK);wait++;
+                      if(screen!=null)mc.getToasts().clear();
+                      if(announcements>1)throw new IllegalStateException("Duplicate Origin announcement");
+                      try{
+                          if(stage==0){
+                              if(open&&exists("before")&&wait>30){
+                                  if(!view(screen).equals("WELCOME")&&!view(screen).equals("OPTIONAL"))
+                                      throw new IllegalStateException("Expected fresh native chooser");
+                                  if(!entry(screen).equals(ORIGIN)){
+                                      if(++nativeNexts>30)throw new IllegalStateException("Kasa was unavailable after bounded native navigation");
+                                      press(screen,"book.anyas_true_origins.next","Next");wait=0;return;
+                                  }
+                                  if(!chooserCaptured){
+                                      capture(mc,"kasa-chooser");chooserCaptured=true;
+                                      log("NATIVE_KASA_CHOOSER "+entry(screen)+" next_clicks="+nativeNexts);
+                                      return;
+                                  }
+                                  press(screen,"book.anyas_true_origins.choose","Choose this Origin");
+                                  log("NATIVE_CHOOSE_ONCE "+ORIGIN);next(1);
+                              }else if(!open&&screen==null&&wait>180&&exists("before")&&!requested){
+                                  requested=true;mc.player.connection.sendCommand("trueorigins book");
+                              }return;
+                          }
+                          if(stage==1&&!open&&screen==null&&announcements==1&&wait>30){mark("chosen");next(2);return;}
+                          if(stage==2&&screen==null&&exists("selected")){
+                              mc.player.connection.sendCommand("trueorigins book");log("NATIVE_BOOK_REOPEN_COMMAND");next(3);return;
+                          }
+                          if(stage==3&&open&&wait>60){
+                              if(!view(screen).equals("READ")||!entry(screen).equals(ORIGIN)||
+                                 findButton(screen,"book.anyas_true_origins.choose","Choose this Origin")!=null||
+                                 announcements!=1)throw new IllegalStateException("Kasa Book did not reopen in normal read mode");
+                              verifyControls(mc,screen);capture(mc,"kasa-book-readback");log("NATIVE_KASA_BOOK_READBACK origin="+entry(screen)+" view=READ announcements=1");
+                              escape(screen);next(4);return;
+                          }
+                          if(stage>=4&&wait>300)throw new IllegalStateException("Descent stage timeout "+stage);
+                          if(stage==4&&screen==null&&wait>40){
+                              if(announcements!=1)throw new IllegalStateException("Unexpected extra announcement");
+                              key(GLFW.GLFW_KEY_F5);next(5);return;
+                          }
+                          if(stage==5&&screen==null&&wait>10&&mc.options.getCameraType()==CameraType.THIRD_PERSON_BACK){
+                              key(GLFW.GLFW_KEY_F5);next(6);return;
+                          }
+                          if(stage==6&&screen==null&&wait>15&&mc.options.getCameraType()==CameraType.THIRD_PERSON_FRONT){
+                              key(GLFW.GLFW_KEY_2);mark("ready");next(7);return;
+                          }
+                          if(stage==7&&screen==null&&exists("closed-positioned")&&onPlatform(mc)&&wait>30){
+                              beginFall(mc,false);next(8);return;
+                          }
+                          if(stage==8&&fall(mc,false)){
+                              mark("closed-landed");next(9);return;
+                          }
+                          if(stage==9&&screen==null&&exists("opened-positioned")&&onPlatform(mc)&&wait>30){
+                              beginFall(mc,true);next(10);return;
+                          }
+                          if(stage==10&&fall(mc,true)){
+                              mark("client-finished");next(11);return;
+                          }
+                      }catch(Exception ex){log("NATIVE_KASA_ERROR stage="+stage+" "+ex);
+                          mc.options.keyUp.setDown(false);try{capture(mc,"failure-screen");}catch(Exception ignored){}
+                          throw new IllegalStateException(ex);
+                      }
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { origins_kasa_descent_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'origins-kasa-descent-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="origins_kasa_descent_probe"
+          version="1"
+          displayName="Disposable Kasa-obake descent observer"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, os, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image, ImageStat
+          
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only bounded public hosted branch permitted")
+          root=Path(os.environ["RUNNER_TEMP"])/"origins-kasa-descent"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]);java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames";shared=root/"shared";launcher=root/"launcher";server=root/"dedicated";client=root/"client"
+          graphics=[
+              ("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar","https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar","sha512","33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5"),
+              ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
+          ]
+          
+          
+          
+          pin=("test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar","92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a",724636)
+          def note(msg):
+              print(msg,flush=True)
+              with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
+          
+          def checked(body,alg,digest,filename):
+              actual=hashlib.new(alg,body).hexdigest()
+              if actual!=digest:raise RuntimeError(f"Digest mismatch for {filename}: {actual}")
+              note(f"VERIFIED {filename} {alg}={actual}")
+              return body
+          
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError(f"Official public download failed: {url}") from None
+                      time.sleep(2**i)
+          
+          
+          
+          
+          def prepare():
+              for path in (frames,shared,launcher,server,client):path.mkdir()
+              for filename,url,algorithm,digest in graphics:
+                  (shared/filename).write_bytes(checked(fetch(url),algorithm,digest,filename))
+              path,sha,size=pin;jar=repo/path
+              body=checked(jar.read_bytes(),"sha256",sha,jar.name)
+              if len(body)!=size:raise RuntimeError("Origins candidate byte count mismatch")
+              (shared/jar.name).write_bytes(body);note(f"EXACT_INPUT_SIZE {jar.name} bytes={size}")
+              obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
+              shutil.copy2(obs[0],shared/"probe.jar")
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a",installer.name))
+              for folder,render in ((server,False),(client,True)):
+                  mods=folder/"mods";mods.mkdir()
+                  names=[jar.name,"probe.jar"]
+                  if render:names += [item[0] for item in graphics]
+                  for filename in names:os.link(shared/filename,mods/filename)
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=1\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              (client/"config").mkdir()
+              (client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
+                  "enableVsync:false\nmaxFps:30\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+          
+          def report(seen):
+              for role in ("server","client"):
+                  path=frames/f"{role}.log"
+                  if not path.is_file():continue
+                  lines=path.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:note(f"KASA {role} {line}")
+                  seen[role]=len(lines)
+          
+          def wait_marker(marker,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(seen)
+                  if (frames/marker).exists():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(f"{role} stopped before {marker}: exit={p.returncode}")
+                  time.sleep(2)
+              raise TimeoutError(marker)
+          
+          def assert_flags(args):
+              prohibited=("raidblooms.devPortals","anyas_true_origins.farmMountTest")
+              for key in ("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"):
+                  if any(flag in os.getenv(key,"") for flag in prohibited):raise RuntimeError("Unexpected developer property")
+              if any(flag in arg for arg in args for flag in prohibited):raise RuntimeError("Unexpected developer property")
+          
+          def screenshots():
+              for file in sorted(frames.glob("*.png")):
+                  with Image.open(file) as img:
+                      img.load()
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError(f"Blank native screenshot: {file.name}")
+                      note(f"KASA_BOOK_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
+                  payload=base64.b64encode(file.read_bytes()).decode("ascii")
+                  for i in range(0,len(payload),4000):print(f"KASA_PNG_B64 {file.name} {i//4000} {payload[i:i+4000]}",flush=True)
+          
+          def main():
+              version=prepare()
+              processes={};logs={};seen={}
+              args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",
+                  f"-Dorigins.kasaEvidence={frames}","-Dorigins.kasaRole=server",
+                  "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+              assert_flags(args)
+              try:
+                  logs["server"]=(frames/"server-runtime.log").open("wb")
+                  processes["server"]=subprocess.Popen(args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=logs["server"])
+                  wait_marker("server-started",processes,seen,360)
+                  name="KasaViewer"
+                  if len(name)>16:raise RuntimeError("Fixture username too long")
+                  opts=utils.generate_test_options()
+                  opts.update(username=name,executablePath=str(java),gameDirectory=str(client),
+                      jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
+                          f"-Dorigins.kasaEvidence={frames}","-Dorigins.kasaRole=client"],
+                      customResolution=True,resolutionWidth="854",resolutionHeight="480")
+                  native=command.get_minecraft_command(version,str(launcher),opts);assert_flags(native)
+                  native.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+                  logs["client"]=(frames/"client-runtime.log").open("wb")
+                  processes["client"]=subprocess.Popen(native,cwd=client,stdout=logs["client"],stderr=subprocess.STDOUT)
+                  wait_marker("done",processes,seen,650)
+                  processes["client"].wait(timeout=120)
+                  if processes["client"].returncode!=0:raise RuntimeError("Native client shutdown failed")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush();processes["server"].wait(timeout=120)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated server shutdown failed")
+                  report(seen)
+                  required=("kasa-chooser.png","kasa-book-readback.png","kasa-closed-start.png","kasa-open-start.png",
+                            "kasa-closed-airborne.png","kasa-open-airborne.png","kasa-closed-landed.png","kasa-open-landed.png")
+                  if any(not (frames/n).is_file() for n in required):raise RuntimeError("Required native descent screenshot missing")
+                  server_evidence=(frames/"server.log").read_text(encoding="utf8")
+                  client_evidence=(frames/"client.log").read_text(encoding="utf8")
+                  for marker in ("SERVER_LOADED_FLOAT_CAP","SERVER_AIR_SAMPLE closed","SERVER_AIR_SAMPLE opened",
+                                 "SERVER_LANDING closed","SERVER_LANDING opened","SERVER_PAIRED_DESCENT_PASS"):
+                      if marker not in server_evidence:raise RuntimeError("Missing server marker "+marker)
+                  for marker in ("ACTUAL_PRIMARY_KEY","ACTUAL_KASA_BOOK_SUMMARY","NATIVE_PRIMARY_CLICK Z airborne=true sneak=false",
+                                 "NATIVE_PAIRED_DESCENT_PASS","NATIVE_LANDING closed","NATIVE_LANDING opened"):
+                      if marker not in client_evidence:raise RuntimeError("Missing native marker "+marker)
+                  if client_evidence.count("NATIVE_PRIMARY_CLICK Z airborne=true sneak=false")!=1:
+                      raise RuntimeError("Expected one ordinary Primary activation")
+                  note("PASS native paired Kasa-obake descent from the same three-block platform; ordinary unsneaking airborne Primary, speed comparison, both landings, server active form and cleared state")
+                  note("LIMIT disposable Origins-only fixture; server commands positioned the player before each trial and placed a low platform. No Dive-Bonk, attack, mod tuning or live data.")
+              finally:
+                  report(seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  if not (frames/"done").exists():
+                      for role in ("server","client"):
+                          path=frames/f"{role}-runtime.log"
+                          if path.exists():
+                              print(f"{role} LAST RUNTIME LINES",flush=True)
+                              print("\n".join(path.read_text(encoding="utf8",errors="replace").splitlines()[-70:]),flush=True)
+                  screenshots()
+          
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'origins-kasa-descent'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile native Kasa-obake descent observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'origins-kasa-descent'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Compare closed and opened Kasa-obake descent
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/origins-kasa-descent/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Kasa-obake descent audit failed' }
+      - name: Preserve native Kasa-obake descent screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-origins-kasa-descent-evidence
+          path: |
+            ${{ runner.temp }}/origins-kasa-descent/frames/*.png
+            ${{ runner.temp }}/origins-kasa-descent/frames/server.log
+            ${{ runner.temp }}/origins-kasa-descent/frames/client.log
+            ${{ runner.temp }}/origins-kasa-descent/frames/receipt.log
+          if-no-files-found: ignore
+          retention-days: 3
