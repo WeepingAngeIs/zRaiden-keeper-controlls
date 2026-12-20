@@ -1,0 +1,616 @@
+name: Exact Overview.1 Yamabiko caster-only visual clap
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-yamabiko-clap.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-yamabiko-clap
+  cancel-in-progress: false
+jobs:
+  farm-consent:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 48
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare two-player Yamabiko reveal observer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-yamabiko'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+
+          import java.nio.file.*;
+          import java.util.*;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import net.minecraft.world.level.GameType;
+          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.client.KeyMapping;
+          import com.mojang.blaze3d.platform.InputConstants;
+          import org.lwjgl.glfw.GLFW;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.animal.Sheep;
+          import net.minecraft.world.phys.AABB;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.client.player.AbstractClientPlayer;
+
+          @Mod("raidbloom_frame_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("raidbloom.farmEvidence"));
+              private static final String ROLE=System.getProperty("raidbloom.farmRole","server");
+              private static final String MOUNT="YamaCaster", RIDER="YamaViewer";
+              public Probe() {
+                  if(System.getProperty("anyas_true_origins.cowFixture")!=null||System.getProperty("anyas_true_origins.farmMountTest")!=null||System.getProperty("raidblooms.devPortals")!=null)throw new IllegalStateException("Developer flags must be absent");
+                  record("OBSERVER_REGISTERED_"+ROLE);
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientProbe.install();
+                  else ServerProbe.install();
+              }
+              private static synchronized void record(String value) {
+                  try {
+                      Files.createDirectories(OUT);
+                      Files.writeString(OUT.resolve(ROLE+".log"),value+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+                  }catch(Exception e){throw new IllegalStateException("Observer write failed",e);}
+              }
+              private static boolean exists(String name){return Files.isRegularFile(OUT.resolve(name));}
+              private static void mark(String name) {
+                  try {Files.writeString(OUT.resolve(name),"observed\n");}
+                  catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static String active(ServerPlayer p) throws Exception {
+                  Class<?> mod=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var method=mod.getDeclaredMethod("active",ServerPlayer.class);method.setAccessible(true);
+                  return (String)method.invoke(null,p);
+              }
+              private static void requirePairMods(){
+                  if(!ModList.get().isLoaded("anyas_true_origins")||!ModList.get().isLoaded("raidblooms")||
+                      !ModList.get().isLoaded("cobblemon"))throw new IllegalStateException("Exact pair not loaded");
+              }
+              private static final class ClientProbe {
+                  private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+                  private static final String target=ROLE.equals("mount")?"anyas_true_origins:yamabiko":"anyas_true_origins:cave_dweller";
+                  private static int ticks,bookTicks,stage,wait,activeTicks;
+                  private static boolean requested,chosen,ready;
+                  private static long startTime;
+                  private static UUID subjectId;
+                  static void install(){NeoForge.EVENT_BUS.addListener(ClientProbe::tick);}
+                  private static boolean press(Minecraft mc,String key,String label) {
+                      for(var child:mc.screen.children())if(child instanceof Button b&&b.visible&&b.active) {
+                          var c=b.getMessage().getContents();
+                          if((c instanceof TranslatableContents t&&t.getKey().equals(key))||b.getMessage().getString().equals(label)) {
+                              b.onPress();return true;
+                          }
+                      }
+                      return false;
+                  }
+                  private static String page(Minecraft mc){
+                      try {
+                          Class<?> c=mc.screen.getClass();
+                          var entries=c.getDeclaredField("entries");entries.setAccessible(true);
+                          var index=c.getDeclaredField("page");index.setAccessible(true);
+                          var list=(List<?>)entries.get(mc.screen);Object item=list.get(index.getInt(mc.screen));
+                          var id=item.getClass().getDeclaredMethod("id");id.setAccessible(true);
+                          return id.invoke(item).toString();
+                      }catch(Exception e){throw new IllegalStateException("Native Book page inspection failed",e);}
+                  }
+                  private static void screenshot(Minecraft mc,String name) {
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                          image.writeToFile(OUT.resolve(name+".png"));record("NATIVE_FRAME_"+name);
+                      }catch(Exception e){throw new IllegalStateException(e);}
+                  }
+                  private static void book(Minecraft mc){
+                      if(mc.screen!=null&&mc.screen.getClass().getName().equals(BOOK)) {
+                          if(++bookTicks%20!=0)return;
+                          String current=page(mc);
+                          if(current.equals(target)) {
+                              if(!chosen) {
+                                  if(ROLE.equals("mount"))verifyControl(mc);
+                                  screenshot(mc,ROLE+"-book");
+                                  if(press(mc,"book.anyas_true_origins.choose","Choose this Origin")) {
+                                      chosen=true;record("NATIVE_ORIGIN_CHOOSE_"+target.replace(':','.'));
+                                  }
+                              }
+                          }else if(!chosen&&!press(mc,"book.anyas_true_origins.next","Next")) {
+                              throw new IllegalStateException("Requested farm Book page unavailable");
+                          }
+                          return;
+                      }
+                      if(chosen&&mc.screen==null) {
+                          requirePairMods();ready=true;record("NATIVE_ORIGIN_CHOICE_CLOSED_"+ROLE);mark(ROLE+"-ready");return;
+                      }
+                      if(!requested&&ticks>100&&mc.screen==null) {
+                          requested=true;mc.player.connection.sendCommand("trueorigins book");
+                      }
+                  }
+                  private static void key(int code){KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(code));}
+                  private static void verifyControl(Minecraft mc){
+                      try{
+                          KeyMapping primary=null;
+                          for(var key:mc.options.keyMappings)if(key.getName().equals("key.anyas_true_origins.primary"))primary=key;
+                          if(primary==null)throw new IllegalStateException("Missing Primary mapping");
+                          record("ACTUAL_PRIMARY "+primary.saveString()+" display="+primary.getTranslatedKeyMessage().getString());
+                          if(!primary.isDefault()||!primary.matches(GLFW.GLFW_KEY_Z,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_Z)))
+                              throw new IllegalStateException("Primary default differs");
+                          var f=mc.screen.getClass().getDeclaredField("currentSummary");f.setAccessible(true);
+                          List<String> summary=new ArrayList<>();
+                          for(Object c:(List<?>)f.get(mc.screen))summary.add(((Component)c).getString());
+                          if(!summary.contains("Key: Z")||!summary.contains("Limit: 10-second clap cooldown."))throw new IllegalStateException("Native Book Primary summary differs");
+                          record("BOOK_PRIMARY_Z_AND_10_SECOND_COOLDOWN");
+                      }catch(Exception ex){throw new IllegalStateException(ex);}
+                  }
+                  private static Entity subject(Minecraft mc)throws Exception{
+                      if(subjectId==null){
+                          if(!exists("target-uuid.txt"))return null;
+                          subjectId=UUID.fromString(Files.readString(OUT.resolve("target-uuid.txt")).strip());
+                      }
+                      for(Entity entity:mc.level.entitiesForRendering())if(entity.getUUID().equals(subjectId)&&entity instanceof Sheep)return entity;
+                      return null;
+                  }
+                  private static boolean reveals(Entity target)throws Exception{
+                      var m=Class.forName("dev.anya.trueorigins.client.YamabikoClient").getDeclaredMethod("reveals",Entity.class);m.setAccessible(true);
+                      return (Boolean)m.invoke(null,target);
+                  }
+                  private static boolean aim(Minecraft mc,Entity target){
+                      if(!mc.player.hasLineOfSight(target)||target.isInvisibleTo(mc.player))return false;
+                      Vec3 d=target.getBoundingBox().getCenter().subtract(mc.player.getEyePosition());
+                      if(d.length()>12)return false;
+                      float yaw=(float)(Math.toDegrees(Math.atan2(d.z,d.x))-90);
+                      float pitch=(float)-Math.toDegrees(Math.atan2(d.y,Math.hypot(d.x,d.z)));
+                      double dy=net.minecraft.util.Mth.wrapDegrees(yaw-mc.player.getYRot()),dp=pitch-mc.player.getXRot();
+                      mc.player.turn(Math.max(-20,Math.min(20,dy))/.15,Math.max(-20,Math.min(20,dp))/.15);
+                      return Math.abs(dy)+Math.abs(dp)<5;
+                  }
+                  private static void next(int value){stage=value;wait=0;}
+                  private static void frame(Minecraft mc,Entity target,String label)throws Exception{
+                      boolean reveals=reveals(target),outline=mc.shouldEntityAppearGlowing(target);
+                      record("VISUAL_FRAME "+label+" uuid="+target.getUUID()+" time="+mc.level.getGameTime()+
+                          " private_reveal="+reveals+" render_outline="+outline+" vanilla_glowing="+target.isCurrentlyGlowing());
+                      screenshot(mc,label);
+                  }
+                  private static void tick(ClientTickEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(exists("server-complete")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++ticks>10000)throw new IllegalStateException("Yamabiko native deadline stage "+stage);
+                      if(!ready){book(mc);return;}
+                      if(mc.screen!=null||!exists("fixture-positioned"))return;
+                      try{
+                          var entity=subject(mc);if(entity==null)return;
+                          mc.getToasts().clear();
+                          boolean aimed=aim(mc,entity),reveal=reveals(entity),outline=mc.shouldEntityAppearGlowing(entity);
+                          if(entity.isCurrentlyGlowing())throw new IllegalStateException("Target gained global glowing state");
+                          boolean caster=ROLE.equals("mount");
+                          if(!caster&&(reveal||outline))throw new IllegalStateException("Noncaster received private outline");
+                          wait++;
+                          if(stage==0&&aimed&&wait>30&&!reveal&&!outline){
+                              key(GLFW.GLFW_KEY_2);next(1);return;
+                          }
+                          if(stage==1&&aimed&&wait>10&&!reveal&&!outline){
+                              frame(mc,entity,caster?"caster-before":"viewer-before");mark(ROLE+"-before");next(2);return;
+                          }
+                          if(caster){
+                              if(stage==2&&exists("rider-before")){
+                                  key(GLFW.GLFW_KEY_Z);record("NATIVE_PRIMARY_Z_PRESSED");mark("primary-sent");next(3);return;
+                              }
+                              if(stage==3&&reveal&&outline){
+                                  startTime=mc.level.getGameTime();activeTicks=0;mark("caster-visible");
+                                  record("CASTER_REVEAL_STARTED time="+startTime);next(4);return;
+                              }
+                              if(stage==4){
+                                  if(!reveal||!outline)throw new IllegalStateException("Reveal expired before rendered capture");
+                                  activeTicks++;
+                                  if(activeTicks>=6&&aimed){frame(mc,entity,"caster-reveal");next(5);return;}
+                              }
+                              if(stage==5&&!reveal&&!outline){
+                                  long elapsed=mc.level.getGameTime()-startTime;
+                                  record("CASTER_NATURAL_EXPIRY elapsed_world_ticks="+elapsed);
+                                  if(elapsed<35||elapsed>45)throw new IllegalStateException("Reveal duration differs from loaded 40 ticks");
+                                  mark("caster-expired");next(6);return;
+                              }
+                              if(stage==6&&wait>6&&aimed&&!reveal&&!outline){
+                                  frame(mc,entity,"caster-expired");mark("caster-finished");next(7);return;
+                              }
+                          }else{
+                              if(stage==2&&exists("caster-visible")&&!exists("caster-expired")&&aimed){
+                                  frame(mc,entity,"viewer-during-cast");mark("viewer-during");next(3);return;
+                              }
+                              if(stage==3&&exists("caster-expired")&&wait>8&&aimed){
+                                  frame(mc,entity,"viewer-expired");mark("viewer-finished");next(7);return;
+                              }
+                          }
+                          if(wait>300&&stage!=7){
+                              frame(mc,entity,ROLE+"-unmet-stage-"+stage);throw new IllegalStateException("Missing visual phase");
+                          }
+                      }catch(Exception ex){record("YAMABIKO_CLIENT_ERROR_"+ex.getClass().getSimpleName()+" stage="+stage);throw new IllegalStateException(ex);}
+                  }
+              }
+              private static final class ServerProbe {
+                  private static int stage=-1,ticks,settle;
+                  private static Sheep target;
+                  private static long cooldown;
+                  static void install(){NeoForge.EVENT_BUS.addListener(ServerProbe::tick);}
+                  private static void cmd(MinecraftServer s,String command){s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),command);}
+                  private static int config(String name)throws Exception{
+                      var f=Class.forName("dev.anya.trueorigins.Yamabiko").getDeclaredField(name);f.setAccessible(true);
+                      return ((net.neoforged.neoforge.common.ModConfigSpec.IntValue)f.get(null)).get();
+                  }
+                  @SuppressWarnings({"rawtypes","unchecked"})
+                  private static long cooldown(ServerPlayer p)throws Exception{
+                      var f=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredField("JOURNAL");f.setAccessible(true);
+                      return ((CompoundTag)p.getData((java.util.function.Supplier)f.get(null))).getCompound("yamabiko").getLong("yamabikoClapUntil");
+                  }
+                  private static int books(ServerPlayer p){
+                      int count=0;
+                      for(int i=0;i<p.getInventory().getContainerSize();i++){
+                          var item=p.getInventory().getItem(i);
+                          if(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=item.getCount();
+                      }return count;
+                  }
+                  private static void ordinary(ServerPlayer caster,ServerPlayer viewer)throws Exception{
+                      for(var p:List.of(caster,viewer))if(p.hasPermissions(2)||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL||books(p)!=1)
+                          throw new IllegalStateException("Ordinary Survival players with one Book required");
+                      if(!active(caster).equals("yamabiko")||!active(viewer).equals("cave_dweller"))throw new IllegalStateException("Origin mismatch");
+                  }
+                  private static void tick(ServerTickEvent.Post e){
+                      var s=e.getServer();
+                      try{
+                          if(stage==-1){
+                              requirePairMods();int radius=config("clapRadius"),duration=config("clapTicks");
+                              record("LOADED_YAMABIKO_CLAP radius="+radius+" reveal_ticks="+duration);
+                              if(radius!=12||duration!=40)throw new IllegalStateException("Default loaded clap settings differ");
+                              mark("server-ready");stage=0;return;
+                          }
+                          if(stage==3)return;
+                          if(++ticks>12000)throw new IllegalStateException("Yamabiko server deadline");
+                          var caster=s.getPlayerList().getPlayerByName(MOUNT);var viewer=s.getPlayerList().getPlayerByName(RIDER);
+                          if(caster==null||viewer==null)return;
+                          if(stage==0){
+                              if(!exists("mount-ready")||!exists("rider-ready"))return;
+                              ordinary(caster,viewer);
+                              cmd(s,"gamerule doMobSpawning false");
+                              cmd(s,"tp "+MOUNT+" -0.5 -60 -4.5 0 0");
+                              cmd(s,"tp "+RIDER+" 1.5 -60 -4.5 0 0");
+                              cmd(s,"summon minecraft:sheep 0.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:[\"yama_fixture\"]}");
+                              var candidates=s.overworld().getEntitiesOfClass(Sheep.class,new AABB(-1,-61,-1,2,-57,2),p->p.getTags().contains("yama_fixture"));
+                              if(candidates.size()!=1)throw new IllegalStateException("Single vanilla Sheep fixture required");
+                              target=candidates.get(0);
+                              if(target.isCurrentlyGlowing()||cooldown(caster)>caster.level().getGameTime())throw new IllegalStateException("Unexpected baseline glow or cooldown");
+                              Files.writeString(OUT.resolve("target-uuid.txt"),target.getUUID().toString());
+                              record("SERVER_SAME_SHEEP_TARGET uuid="+target.getUUID()+" caster_range="+caster.distanceTo(target)+" viewer_range="+viewer.distanceTo(target)+" global_glowing=false");
+                              mark("fixture-positioned");stage=1;return;
+                          }
+                          if(target.isCurrentlyGlowing()||!target.isAlive())throw new IllegalStateException("Global glow or target state changed");
+                          if(stage==1&&exists("primary-sent")){
+                              long now=caster.level().getGameTime(),until=cooldown(caster);
+                              if(until>now){
+                                  cooldown=until;long remaining=until-now;
+                                  record("SERVER_ACTUAL_PRIMARY_COOLDOWN remaining_ticks="+remaining);
+                                  if(remaining<195||remaining>200)throw new IllegalStateException("Expected 200 tick cooldown");
+                                  stage=2;
+                              }
+                          }
+                          if(stage==2&&exists("caster-finished")&&exists("viewer-finished")&&exists("viewer-during")&&++settle>20){
+                              ordinary(caster,viewer);
+                              if(cooldown(caster)!=cooldown||target.isCurrentlyGlowing())throw new IllegalStateException("Unexpected subsequent ability or global glowing state");
+                              Files.writeString(OUT.resolve("ride-result.txt"),"TWO_PLAYER_RESULT=PASS\nACTUAL_DEFAULT_CONFIG=true\nNATIVE_CASTER_REVEAL=true\nNONCASTER_NO_REVEAL=true\nNATURAL_EXPIRY=true\nSERVER_GLOBAL_GLOW_FALSE=true\n");
+                              mark("server-complete");stage=3;
+                          }
+                      }catch(Exception ex){record("SERVER_YAMABIKO_ERROR_"+ex.getClass().getSimpleName()+" stage="+stage);throw new IllegalStateException(ex);}
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_frame_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-frame-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_frame_probe"
+          version="1"
+          displayName="Disposable two-player farm consent observer"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="raidblooms"
+          type="required"
+          versionRange="[0.1.0-dev.15]"
+          ordering="AFTER"
+          side="BOTH"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="anyas_true_origins"
+          type="required"
+          versionRange="[0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1]"
+          ordering="AFTER"
+          side="BOTH"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          [
+            {
+              "name": "Cobblemon-neoforge-1.8.4+1.21.1.jar",
+              "size": 141635727,
+              "sha512": "060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04",
+              "url": "https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar"
+            },
+            {
+              "name": "iris-neoforge-1.8.14-beta.1+mc1.21.1.jar",
+              "size": 2540723,
+              "sha512": "33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5",
+              "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar"
+            },
+            {
+              "name": "kotlinforforge-5.12.0-all.jar",
+              "size": 7279276,
+              "sha512": "a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8",
+              "url": "https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar"
+            },
+            {
+              "name": "sodium-neoforge-0.8.13+mc1.21.1.jar",
+              "size": 1292934,
+              "sha512": "4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390",
+              "url": "https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar"
+            }
+          ]
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image, ImageStat
+
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only the existing disposable hosted Windows branch is allowed")
+          root=Path(os.environ["RUNNER_TEMP"])/"raidbloom-yamabiko"
+          repo=Path(os.environ["GITHUB_WORKSPACE"])
+          java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames"
+          shared=root/"shared"
+          launcher=root/"launcher"
+          server=root/"dedicated"
+          raid=repo/"test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar"
+          origins=repo/"test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar"
+
+          def checked(body,algorithm,digest):
+              if hashlib.new(algorithm,body).hexdigest()!=digest:
+                  raise RuntimeError("Public binary digest mismatch")
+              return body
+
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      response=requests.get(url,timeout=(20,180));response.raise_for_status();return response.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError("Public dependency download failed") from None
+                      time.sleep(2**i)
+
+          def report(seen):
+              for role in ("server","mount","rider"):
+                  f=frames/(role+".log")
+                  if not f.is_file():continue
+                  lines=f.read_text(encoding="utf-8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:
+                      if re.fullmatch(r"[A-Za-z0-9_.=+ -]{1,600}",line):
+                          print("FARM_STAGE",role,line,flush=True)
+                  seen[role]=len(lines)
+
+          def wait_marker(name,processes,seen,timeout):
+              deadline=time.monotonic()+timeout
+              while time.monotonic()<deadline:
+                  report(seen)
+                  if (frames/name).is_file():return
+                  for role,process in processes.items():
+                      if process.poll() is not None:
+                          raise RuntimeError(role+" stopped before "+name+" exit="+str(process.returncode))
+                  time.sleep(3)
+              raise RuntimeError("Timeout waiting for "+name)
+
+          def populate(folder,client):
+              mods=folder/"mods";mods.mkdir(parents=True)
+              for binary in shared.glob("*.jar"):
+                  if binary.name=="neoforge-installer.jar":continue
+                  if not client and (binary.name.startswith("iris-") or binary.name.startswith("sodium-")):continue
+                  os.link(binary,mods/binary.name)
+
+          def prepare():
+              frames.mkdir();shared.mkdir();server.mkdir();launcher.mkdir()
+              for jar,sha,size in ((raid,"60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368",315590),
+                                   (origins,"92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a",724636)):
+                  body=checked(jar.read_bytes(),"sha256",sha)
+                  assert len(body)==size
+                  (shared/jar.name).write_bytes(body)
+                  print("EXACT_INPUT",jar.name,"sha256="+sha,flush=True)
+              for dep in json.loads((root/"deps.json").read_text(encoding="utf-8-sig")):
+                  body=checked(fetch(dep["url"]),"sha512",dep["sha512"])
+                  assert len(body)==dep["size"]
+                  (shared/dep["name"]).write_bytes(body)
+                  print("VERIFIED_PUBLIC_DEPENDENCY",dep["name"],flush=True)
+              probe=list((root/"probe/build/libs").glob("*.jar"));assert len(probe)==1
+              shutil.copy2(probe[0],shared/probe[0].name)
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),
+                  "sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a"))
+              populate(server,False)
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=4\nsimulation-distance=4\nmax-players=2\n"
+                  "difficulty=peaceful\nallow-flight=true\nmax-tick-time=120000\n",encoding="ascii")
+              loader=mod_loader.get_mod_loader("neoforge")
+              version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+
+          def client_args(role,version):
+              game=root/(role+"-game");game.mkdir();populate(game,True)
+              (game/"config").mkdir()
+              (game/"config/iris.properties").write_text("enableShaders=false\n")
+              (game/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
+                  "enableVsync:false\nmaxFps:20\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              options=utils.generate_test_options()
+              options.update(username="YamaCaster" if role=="mount" else "YamaViewer",
+                  executablePath=str(java),gameDirectory=str(game),
+                  jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
+                  f"-Draidbloom.farmEvidence={frames}",f"-Draidbloom.farmRole={role}"],
+                  customResolution=True,resolutionWidth="854",resolutionHeight="480")
+              args=command.get_minecraft_command(version,str(launcher),options)
+              assert "--quickPlayMultiplayer" not in args
+              args.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+              return game,args
+
+          def main():
+              version=prepare()
+              processes={};logs={};seen={}
+              try:
+                  server_args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",
+                    f"-Draidbloom.farmEvidence={frames}","-Draidbloom.farmRole=server",
+                    "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+                  logs["server"]=(root/"server-local.log").open("wb")
+                  processes["server"]=subprocess.Popen(server_args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
+                  wait_marker("server-ready",processes,seen,360)
+                  for role in ("mount","rider"):
+                      game,args=client_args(role,version)
+                      logs[role]=(root/(role+"-client-local.log")).open("wb")
+                      processes[role]=subprocess.Popen(args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
+                      wait_marker(role+"-ready",processes,seen,480)
+                  wait_marker("server-complete",processes,seen,720)
+                  for role in ("mount","rider"):
+                      processes[role].wait(timeout=120)
+                      if processes[role].returncode!=0:raise RuntimeError(role+" native client exited nonzero")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
+                  processes["server"].wait(timeout=120)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated server shutdown failed")
+                  report(seen)
+                  receipt=(frames/"ride-result.txt").read_text(encoding="utf-8")
+                  print("NATIVE_FARM_RECEIPT\n"+receipt,flush=True)
+                  if any(not (frames/(name+".png")).is_file() for name in ("caster-before","viewer-before","caster-reveal","viewer-during-cast","caster-expired","viewer-expired")):
+                      raise RuntimeError("Required native Yamabiko visual frame missing")
+                  if "TWO_PLAYER_RESULT=PASS" not in receipt:raise RuntimeError("Yamabiko clap gate failed")
+                  print("PASS native Yamabiko private reveal and expiry predicates; actual frames require visual review",flush=True)
+              finally:
+                  report(seen)
+                  for role,process in reversed(list(processes.items())):
+                      if process.poll() is None:
+                          if role=="server":
+                              try:
+                                  process.stdin.write(b"stop\n");process.stdin.flush();process.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):process.kill()
+                          else:process.kill()
+                      process.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  for file in sorted(frames.glob("*.png")):
+                      name=file.stem
+                      f=frames/(name+".png")
+                      if not f.is_file():continue
+                      with Image.open(f) as img:
+                          img.load()
+                          if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank native screenshot")
+                          print("NATIVE_FRAME",name,img.size,hashlib.sha256(f.read_bytes()).hexdigest(),flush=True)
+                      if name not in ("mount-book","rider-book"):
+                          encoded=base64.b64encode(f.read_bytes()).decode("ascii")
+                          for index in range(0,len(encoded),4096):
+                              print("NATIVE_YAMABIKO_PNG_B64",name,index//4096,encoded[index:index+4096],flush=True)
+                  # Fixed markers only; raw output remains inside the disposable runner.
+                  for role in ("server","mount","rider"):
+                      path=root/("server-local.log" if role=="server" else role+"-client-local.log")
+                      if path.is_file():
+                          data=path.read_text(encoding="utf-8",errors="replace")
+                          for marker in ("ModLoadingException","MixinApplyError","OutOfMemoryError","Failed to verify username","Connection refused",
+                                         "Yamabiko observer stage","Native Book page inspection failed","Expected farm Book page",
+                                         "Farm fixture refused","Failed to start the minecraft server"):
+                              if marker.lower() in data.lower():print("PROCESS_MARKER",role,marker,flush=True)
+
+          if __name__=="__main__":
+              main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-yamabiko'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile two-sided Yamabiko reveal observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-yamabiko'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Start disposable dedicated server and two native clients
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-yamabiko/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Two-player farm consent check failed' }
+      - name: Upload portal lifecycle receipt and progress
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-pair-yamabiko-clap-evidence
+          path: |
+            ${{ runner.temp }}/raidbloom-yamabiko/frames/*.png
+            ${{ runner.temp }}/raidbloom-yamabiko/frames/*.log
+            ${{ runner.temp }}/raidbloom-yamabiko/frames/ride-result.txt
+            ${{ runner.temp }}/raidbloom-yamabiko/frames/server-complete
+          if-no-files-found: ignore
+          retention-days: 3
