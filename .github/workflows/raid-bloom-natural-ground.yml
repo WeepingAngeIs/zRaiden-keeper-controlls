@@ -75,9 +75,9 @@ jobs:
           public final class Probe {
               private static final Path OUT=Path.of(System.getProperty("raidbloom.naturalSpawnEvidence"));
               private static final String ROLE=System.getProperty("raidbloom.naturalSpawnRole");
-              private static final String PLAYER="NaturalBloomFixture";
+              private static final String PLAYER="BloomViewer";
               private static final String BLOCK="raidblooms:bloom";
-              private static final int RADIUS=22;
+              private static final BlockPos KNOWN=new BlockPos(-144,63,-215);
               private static final AtomicInteger ATTEMPTS=new AtomicInteger(),SUCCESSES=new AtomicInteger();
               private static final Queue<Found> DISCOVERED=new ConcurrentLinkedQueue<>();
               private static final List<ChunkPos> SEARCH=new ArrayList<>();
@@ -134,15 +134,12 @@ jobs:
                   if(level.getSeed()!=123L||!generator.endsWith("NoiseBasedChunkGenerator"))
                       throw new IllegalStateException("Expected fixed seed and default noise Overworld");
                   ChunkPos center=new ChunkPos(level.getSharedSpawnPos());
-                  for(int radius=0;radius<=RADIUS;radius++){
-                      for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++){
-                          if(Math.max(Math.abs(dx),Math.abs(dz))==radius)SEARCH.add(new ChunkPos(center.x+dx,center.z+dz));
-                      }
-                  }
-                  if(SEARCH.size()!=2025)throw new IllegalStateException("Unexpected bounded chunk budget");
-                  deadline=System.nanoTime()+12L*60*1_000_000_000;
+                  // Reproduce the actual site independently found in run 50570581985 through normal chunk generation.
+                  SEARCH.add(new ChunkPos(KNOWN));
+                  deadline=System.nanoTime()+2L*60*1_000_000_000;
                   log("WORLDGEN_PLAN seed="+level.getSeed()+" generator="+generator+" spawn_chunk="+center.x+","+center.z+
-                      " max_full_chunk_requests="+SEARCH.size()+" feature_chance=10/2561 max_search_minutes=12");
+                      " known_natural_site="+KNOWN.toShortString()+" target_chunk="+SEARCH.get(0).x+","+SEARCH.get(0).z+
+                      " max_full_chunk_requests="+SEARCH.size()+" feature_chance=10/2561 max_search_minutes=2");
                   initialized=true;mark("server-started");
               }
               private static boolean safeGround(ServerLevel level,BlockPos feet){
@@ -215,9 +212,11 @@ jobs:
               private static void search(ServerLevel level){
                   Found result;
                   while((result=DISCOVERED.poll())!=null){
+                      if(!result.pos.equals(KNOWN)){log("OTHER_NATURAL_SITE "+result.pos.toShortString());continue;}
+                      if(!result.type.equals("water")||!result.stars.equals("1"))throw new IllegalStateException("Known natural site type/difficulty changed");
                       Site site=verify(level,result);
                       if(site!=null){
-                          if(!site.found.type.equals("fire")){finishSearch(site,"NON_FIRE_NATURAL_SITE");return;}
+                          if(!site.found.type.equals("fire")){finishSearch(site,"REPRODUCED_KNOWN_NON_FIRE_NATURAL_SITE");return;}
                           if(fireFallback==null)fireFallback=site;
                       }
                   }
@@ -521,12 +520,14 @@ jobs:
                   logs["server"]=(frames/"server-runtime.log").open("wb")
                   processes["server"]=subprocess.Popen(server_args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
                   wait_marker("server-started",processes,seen,420)
-                  wait_marker("search-complete",processes,seen,900)
+                  wait_marker("search-complete",processes,seen,240)
                   status=(frames/"search-status.txt").read_text().strip()
                   note("BOUNDED_NATURAL_SEARCH_STATUS "+status)
                   if status=="NATURAL_SITE_FOUND":
                       opts=utils.generate_test_options()
-                      opts.update(username="NaturalBloomFixture",executablePath=str(java),gameDirectory=str(client),
+                      name="BloomViewer"
+                      if len(name)>16:raise RuntimeError("Fixture account name exceeds Minecraft limit")
+                      opts.update(username=name,executablePath=str(java),gameDirectory=str(client),
                           jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
                               f"-Draidbloom.naturalSpawnEvidence={frames}","-Draidbloom.naturalSpawnRole=client"],
                           customResolution=True,resolutionWidth="854",resolutionHeight="480")
