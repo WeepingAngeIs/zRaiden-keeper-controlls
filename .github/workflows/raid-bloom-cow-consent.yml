@@ -104,7 +104,7 @@ jobs:
               private static final class ClientProbe {
                   private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
                   private static final String target=ROLE.equals("mount")?"anyas_true_origins:cow":"anyas_true_origins:cave_dweller";
-                  private static int ticks,bookTicks,stage,wait;
+                  private static int ticks,bookTicks,stage,wait,targetWait,targetStable;
                   private static boolean requested,chosen,ready;
                   static void install(){NeoForge.EVENT_BUS.addListener(ClientProbe::tick);}
                   private static boolean press(Minecraft mc,String key,String label) {
@@ -163,6 +163,42 @@ jobs:
                   private static boolean aimCow(Minecraft mc){
                       return mc.hitResult instanceof EntityHitResult hit&&hit.getEntity() instanceof net.minecraft.world.entity.player.Player p&&p.getName().getString().equals(MOUNT);
                   }
+                  private static boolean acquireCow(Minecraft mc,String phase){
+                      if(aimCow(mc)){
+                          if(++targetStable<4)return false;
+                          record("NATIVE_RENDER_HIT_CONFIRMED "+phase+" pitch="+mc.player.getXRot()+" yaw="+mc.player.getYRot());
+                          targetWait=0;targetStable=0;return true;
+                      }
+                      targetStable=0;
+                      if(++targetWait>160){
+                          screenshot(mc,"targeting-failure-"+phase);
+                          throw new IllegalStateException("Cow target not acquired by normal mouse look");
+                      }
+                      var cow=mc.level.players().stream().filter(p->p.getName().getString().equals(MOUNT)).findFirst().orElse(null);
+                      if(cow==null||cow.isInvisibleTo(mc.player)||!cow.isAlive()){
+                          if(targetWait%20==1)record("TARGET_WAIT_VISIBLE_COW "+phase);
+                          return false;
+                      }
+                      var eye=mc.player.getEyePosition();
+                      var target=cow.getBoundingBox().getCenter();
+                      var delta=target.subtract(eye);
+                      double range=delta.length();
+                      boolean clear=mc.player.hasLineOfSight(cow);
+                      float yaw=(float)(Math.toDegrees(Math.atan2(delta.z,delta.x))-90);
+                      float pitch=(float)-Math.toDegrees(Math.atan2(delta.y,Math.hypot(delta.x,delta.z)));
+                      if(targetWait==1||targetWait%20==0){
+                          record("TARGET_DIAGNOSTIC "+phase+" range="+range+" line_of_sight="+clear+
+                              " pitch="+mc.player.getXRot()+" desired_pitch="+pitch+" yaw="+mc.player.getYRot()+" desired_yaw="+yaw+
+                              " hit="+(mc.hitResult==null?"none":mc.hitResult.getType()));
+                      }
+                      if(!clear||range>3.0)return false;
+                      // The vanilla MouseHandler invokes LocalPlayer.turn with sensitivity-adjusted deltas.
+                      // Limit each input to 20 degrees and wait for the real rendered crosshair.
+                      double yawDelta=net.minecraft.util.Mth.wrapDegrees(yaw-mc.player.getYRot());
+                      double pitchDelta=pitch-mc.player.getXRot();
+                      mc.player.turn(Math.max(-20,Math.min(20,yawDelta))/.15,Math.max(-20,Math.min(20,pitchDelta))/.15);
+                      return false;
+                  }
                   private static void use(Minecraft mc,String label){
                       if(!aimCow(mc)||held(mc,false)!=1)throw new IllegalStateException("Cow target or single empty bucket missing");
                       screenshot(mc,label+"-before");record("NATIVE_CROSSHAIR_COW_BUCKET_"+label);
@@ -189,11 +225,11 @@ jobs:
                           }
                           return;
                       }
-                      if(stage==1&&exists("revoked-click-allowed")&&held(mc,false)==1&&aimCow(mc)){use(mc,"revoked");stage=2;return;}
+                      if(stage==1&&exists("revoked-click-allowed")&&held(mc,false)==1&&acquireCow(mc,"revoked")){use(mc,"revoked");stage=2;return;}
                       if(stage==2&&exists("revoked-verified")&&held(mc,false)==1){
                           screenshot(mc,"revoked-after");record("CLIENT_EMPTY_BUCKET_AFTER_REVOKE");mark("revoked-frame");stage=3;return;
                       }
-                      if(stage==3&&exists("fresh-click-allowed")&&held(mc,false)==1&&aimCow(mc)){use(mc,"fresh");stage=4;return;}
+                      if(stage==3&&exists("fresh-click-allowed")&&held(mc,false)==1&&acquireCow(mc,"fresh")){use(mc,"fresh");stage=4;return;}
                       if(stage==4&&exists("fresh-verified")&&held(mc,true)==1){
                           screenshot(mc,"fresh-after");record("CLIENT_ONE_MILK_BUCKET_AFTER_FRESH_CONSENT");mark("fresh-frame");stage=5;return;
                       }
@@ -542,14 +578,14 @@ jobs:
                           else:process.kill()
                       process.wait(timeout=30)
                   for log in logs.values():log.close()
-                  for name in ("mount-book","rider-book","revoked-before","revoked-after","fresh-before","fresh-after"):
+                  for name in ("mount-book","rider-book","revoked-before","revoked-after","fresh-before","fresh-after","targeting-failure-revoked","targeting-failure-fresh"):
                       f=frames/(name+".png")
                       if not f.is_file():continue
                       with Image.open(f) as img:
                           img.load()
                           if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank native screenshot")
                           print("NATIVE_FRAME",name,img.size,hashlib.sha256(f.read_bytes()).hexdigest(),flush=True)
-                      if name in ("revoked-before","revoked-after","fresh-before","fresh-after"):
+                      if name not in ("mount-book","rider-book"):
                           encoded=base64.b64encode(f.read_bytes()).decode("ascii")
                           for index in range(0,len(encoded),4096):
                               print("NATIVE_COW_PNG_B64",name,index//4096,encoded[index:index+4096],flush=True)
