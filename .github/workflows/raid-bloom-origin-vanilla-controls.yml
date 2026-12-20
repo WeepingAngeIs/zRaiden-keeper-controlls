@@ -1,0 +1,613 @@
+name: Exact Origins Overview.1 vanilla Controls Primary remap
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-origin-vanilla-controls.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-origin-vanilla-controls
+  cancel-in-progress: false
+jobs:
+  controls:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare real vanilla Controls UI observer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'origins-vanilla-controls'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.AbstractSelectionList;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.components.events.ContainerEventHandler;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.gui.screens.PauseScreen;
+          import net.minecraft.client.gui.screens.options.OptionsScreen;
+          import net.minecraft.client.gui.screens.options.controls.ControlsScreen;
+          import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import org.lwjgl.glfw.GLFW;
+          
+          @Mod("origins_controls_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("origins.controlsEvidence"));
+              private static final String ROLE=System.getProperty("origins.controlsRole");
+              private static final String NAME="ControlsViewer";
+              private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final String ORIGIN="anyas_true_origins:shulker";
+              private static final String PRIMARY="key.anyas_true_origins.primary",ULTIMATE="key.anyas_true_origins.ultimate";
+              private static final String VERSION="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1";
+              private static boolean serverInit,prepared,selected;
+              private static int serverTicks;
+              private static CompoundTag selectedTag;
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null||System.getProperty("anyas_true_origins.farmMountTest")!=null)
+                      throw new IllegalStateException("Developer properties absent required");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();
+                  else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+              }
+              private static void log(String line){
+                  try{Files.writeString(OUT.resolve(ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static void write(String filename,String text){try{Files.writeString(OUT.resolve(filename),text+"\n");}catch(Exception e){throw new IllegalStateException(e);}}
+              private static void mark(String filename){write(filename,"observed");}
+              private static boolean exists(String filename){return Files.exists(OUT.resolve(filename));}
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  if(!mods.isLoaded("anyas_true_origins")||mods.isLoaded("raidblooms")||mods.isLoaded("neoorigins")||mods.isLoaded("cobblemon"))
+                      throw new IllegalStateException("Expected isolated standalone Origins fixture");
+                  String version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
+                  if(!version.equals(VERSION))throw new IllegalStateException("Wrong Origins version "+version);
+                  log("EXACT_OVERVIEW_VERSION "+version);
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static CompoundTag tag(ServerPlayer p)throws Exception{
+                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var f=origins.getDeclaredField("SELECTION");f.setAccessible(true);
+                  return (CompoundTag)p.getData((java.util.function.Supplier)f.get(null));
+              }
+              private static String assigned(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.Selection").getDeclaredMethod("assigned",CompoundTag.class);
+                  m.setAccessible(true);Object result=m.invoke(null,tag(p));return result==null?"none":result.toString();
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  var m=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
+                  m.setAccessible(true);return (String)m.invoke(null,p);
+              }
+              private static int books(ServerPlayer p){
+                  int count=0;
+                  for(int i=0;i<p.getInventory().getContainerSize();i++){
+                      var stack=p.getInventory().getItem(i);
+                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=stack.getCount();
+                  }return count;
+              }
+              private static void checkSelected(ServerPlayer p)throws Exception{
+                  if(!assigned(p).equals(ORIGIN)||!active(p).equals("shulker")||books(p)!=1)
+                      throw new IllegalStateException("Selected Shulker or Book count changed");
+                  log("SERVER_SELECTION assigned="+assigned(p)+" active="+active(p)+" books="+books(p)+" op=false");
+              }
+              private static void serverTick(ServerTickEvent.Post e){
+                  if(exists("done"))return;
+                  var s=e.getServer();
+                  if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");
+                  if(!serverInit){requireMods();serverInit=true;mark("server-started");}
+                  ServerPlayer p=s.getPlayerList().getPlayerByName(NAME);
+                  if(p==null)return;
+                  if(++serverTicks>6000)throw new IllegalStateException("Server viewer deadline");
+                  if(p.hasPermissions(2)||p.isSpectator()||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)
+                      throw new IllegalStateException("Ordinary non-OP survival player required");
+                  try{
+                      if(!prepared&&serverTicks>35){
+                          if(!assigned(p).equals("none")||books(p)!=1)throw new IllegalStateException("Fresh Book fixture not unassigned");
+                          log("SERVER_FRESH survival=true op=false books=1");prepared=true;mark("before");
+                      }
+                      if(prepared&&!selected&&exists("chosen")){
+                          checkSelected(p);selectedTag=tag(p).copy();selected=true;mark("selected");
+                      }
+                      if(selected&&exists("client-finished")){
+                          checkSelected(p);
+                          if(!selectedTag.equals(tag(p)))throw new IllegalStateException("Vanilla Controls changed server Origin state");
+                          log("SERVER_SELECTION_AND_BOOK_COUNT_UNCHANGED");mark("done");
+                      }
+                  }catch(Exception e1){log("SERVER_CONTROLS_ERROR "+e1);throw new IllegalStateException(e1);}
+              }
+              private static final class ClientSide {
+                  static int stage,wait,ticks,announcements,newCode,scrollActions;
+                  static boolean initialized,requested;
+                  static String lastScreen="",beforeDisplay="",afterDisplay="",afterSaveString="";
+                  static KeyMapping primary;
+                  static AbstractSelectionList<?> list;
+                  static int rowIndex;
+                  static Object row;
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ClientSide::tick);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::chat);
+                  }
+                  static void chat(ClientChatReceivedEvent.System e){
+                      String text=e.getMessage().getString();
+                      if(text.startsWith(NAME+" chose ")){announcements++;log("NATIVE_CHOICE_ANNOUNCEMENT count="+announcements+" "+text);}
+                  }
+                  static Object field(Object object,String name)throws Exception{
+                      var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);
+                  }
+                  static Object invoke(Object object,String method)throws Exception{
+                      var m=object.getClass().getDeclaredMethod(method);m.setAccessible(true);return m.invoke(object);
+                  }
+                  static String entry(Screen screen)throws Exception{
+                      var entries=(List<?>)field(screen,"entries");int page=(Integer)field(screen,"page");
+                      return invoke(entries.get(page),"id").toString();
+                  }
+                  static String view(Screen screen)throws Exception{return invoke(field(screen,"packet"),"view").toString();}
+                  static Button findButton(Object node,String key,String fallback){
+                      if(node instanceof Button b&&b.visible&&b.active){
+                          var t=b.getMessage().getContents();
+                          if((t instanceof TranslatableContents k&&k.getKey().equals(key))||b.getMessage().getString().equals(fallback))return b;
+                      }
+                      if(node instanceof ContainerEventHandler c)
+                          for(var child:c.children()){Button found=findButton(child,key,fallback);if(found!=null)return found;}
+                      return null;
+                  }
+                  static void click(Screen screen,Button button){
+                      double x=button.getX()+button.getWidth()/2.0,y=button.getY()+button.getHeight()/2.0;
+                      if(!screen.mouseClicked(x,y,GLFW.GLFW_MOUSE_BUTTON_LEFT))
+                          throw new IllegalStateException("Native button click not handled: "+button.getMessage().getString());
+                      screen.mouseReleased(x,y,GLFW.GLFW_MOUSE_BUTTON_LEFT);
+                      log("NATIVE_WIDGET_CLICK type="+screen.getClass().getSimpleName()+" title="+button.getMessage().getString()+" x="+x+" y="+y);
+                  }
+                  static void press(Screen screen,String key,String fallback){
+                      Button b=findButton(screen,key,fallback);if(b==null)throw new IllegalStateException("Native button unavailable: "+key);
+                      click(screen,b);
+                  }
+                  static void capture(Minecraft mc,String name)throws Exception{
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(name+".png"));}
+                  }
+                  static KeyMapping mapping(Minecraft mc,String name){
+                      for(var m:mc.options.keyMappings)if(m.getName().equals(name))return m;
+                      throw new IllegalStateException("Registered key mapping unavailable: "+name);
+                  }
+                  static boolean occupied(Minecraft mc,int code,KeyMapping except){
+                      InputConstants.Key key=InputConstants.Type.KEYSYM.getOrCreate(code);
+                      for(var mapping:mc.options.keyMappings)
+                          if(mapping!=except&&(mapping.matches(code,GLFW.glfwGetKeyScancode(code))||mapping.saveString().equals(key.getName())||mapping.saveString().startsWith(key.getName()+":")))return true;
+                      return false;
+                  }
+                  static int chooseFree(Minecraft mc){
+                      int[] codes={GLFW.GLFW_KEY_K,GLFW.GLFW_KEY_O,GLFW.GLFW_KEY_Y,GLFW.GLFW_KEY_N,GLFW.GLFW_KEY_H,GLFW.GLFW_KEY_SEMICOLON};
+                      for(int code:codes){
+                          var key=InputConstants.Type.KEYSYM.getOrCreate(code);
+                          boolean inUse=occupied(mc,code,null);
+                          log("FREE_KEY_CHECK code="+code+" key="+key.getName()+" occupied="+inUse);
+                          if(!inUse&&!primary.saveString().equals(key.getName()))return code;
+                      }throw new IllegalStateException("No verified free alternate binding");
+                  }
+                  static void checkBook(Minecraft mc,Screen screen,String expected,String captureName)throws Exception{
+                      if(mc.getWindow().getGuiScaledWidth()>330||mc.getWindow().getGuiScaledWidth()<300||
+                          !view(screen).equals("READ")||!entry(screen).equals(ORIGIN)||
+                          findButton(screen,"book.anyas_true_origins.choose","Choose this Origin")!=null)
+                          throw new IllegalStateException("Expected compact read-only Shulker Book");
+                      List<String> summary=new ArrayList<>();
+                      for(Object c:(List<?>)field(screen,"currentSummary"))summary.add(((Component)c).getString());
+                      if(!summary.contains("Main: Anchor your shell")||!summary.contains("Key: "+expected)||
+                         !summary.contains("Limit: Needs a valid anchor."))
+                          throw new IllegalStateException("Actual Book summary did not match key "+expected+": "+summary);
+                      log("COMPACT_BOOK "+captureName+" gui="+mc.getWindow().getGuiScaledWidth()+"x"+mc.getWindow().getGuiScaledHeight()+
+                          " origin="+entry(screen)+" rendered_summary="+summary);
+                      capture(mc,captureName);
+                  }
+                  static void locateRow(Screen screen)throws Exception{
+                      list=(AbstractSelectionList<?>)field(screen,"keyBindsList");
+                      List<?> entries=list.children();row=null;
+                      for(int i=0;i<entries.size();i++){
+                          Object candidate=entries.get(i);
+                          if(candidate.getClass().getName().endsWith("$KeyEntry")&&field(candidate,"key")==primary){row=candidate;rowIndex=i;break;}
+                      }
+                      if(row==null)throw new IllegalStateException("Actual Primary key entry missing from vanilla Controls");
+                      log("VANILLA_KEY_LIST_PRIMARY index="+rowIndex+" row_count="+entries.size());
+                  }
+                  static int rowTop()throws Exception{
+                      var method=AbstractSelectionList.class.getDeclaredMethod("getRowTop",int.class);method.setAccessible(true);
+                      return (Integer)method.invoke(list,rowIndex);
+                  }
+                  static Button changeButton()throws Exception{return (Button)field(row,"changeButton");}
+                  static boolean rowVisible()throws Exception{
+                      int top=rowTop();return top>=list.getY()+5&&top+20<=list.getY()+list.getHeight()-5;
+                  }
+                  static void next(int value){stage=value;wait=0;}
+                  static void escape(Screen screen){
+                      if(!screen.keyPressed(GLFW.GLFW_KEY_ESCAPE,0,0))throw new IllegalStateException("Native Escape not handled by "+screen.getClass().getSimpleName());
+                  }
+                  static void tick(ClientTickEvent.Post e){
+                      var mc=Minecraft.getInstance();
+                      if(exists("done")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++ticks>6000)throw new IllegalStateException("Vanilla Controls fixture deadline");
+                      if(!initialized){requireMods();initialized=true;mark("client-connected");}
+                      Screen screen=mc.screen;
+                      String screenName=screen==null?"none":screen.getClass().getName();
+                      if(!lastScreen.equals(screenName)){lastScreen=screenName;log("NATIVE_SCREEN "+screenName);}
+                      boolean open=screenName.equals(BOOK);wait++;
+                      if(screen!=null)mc.getToasts().clear();
+                      try{
+                          if(stage==0){
+                              if(open&&exists("before")&&wait>30){
+                                  if(!view(screen).equals("WELCOME")&& !view(screen).equals("OPTIONAL"))throw new IllegalStateException("Expected actual initial chooser");
+                                  if(!entry(screen).equals(ORIGIN)){
+                                      press(screen,"book.anyas_true_origins.next","Next");wait=0;return;
+                                  }
+                                  press(screen,"book.anyas_true_origins.choose","Choose this Origin");log("NATIVE_CHOOSE_ONCE "+ORIGIN);next(1);
+                              }else if(!open&&screen==null&&wait>180&&exists("before")&&!requested){
+                                  requested=true;mc.player.connection.sendCommand("trueorigins book");
+                              }return;
+                          }
+                          if(stage==1&&!open&&screen==null&&announcements==1&&wait>30){mark("chosen");next(2);return;}
+                          if(stage==2&&screen==null&&exists("selected")){
+                              mc.player.connection.sendCommand("trueorigins book");next(3);return;
+                          }
+                          if(stage==3&&open&&wait>60){
+                              primary=mapping(mc,PRIMARY);KeyMapping ultimate=mapping(mc,ULTIMATE);
+                              if(!primary.isDefault()||primary.isUnbound())throw new IllegalStateException("Expected untouched bound Primary on disposable fresh client");
+                              beforeDisplay=primary.getTranslatedKeyMessage().getString();
+                              log("ACTUAL_PRIMARY_DEFAULT display="+beforeDisplay+" saved="+primary.saveString()+
+                                  " ultimate_default="+ultimate.getDefaultKey().getDisplayName().getString());
+                              newCode=chooseFree(mc);
+                              afterDisplay=InputConstants.Type.KEYSYM.getOrCreate(newCode).getDisplayName().getString();
+                              afterSaveString=InputConstants.Type.KEYSYM.getOrCreate(newCode).getName();
+                              if(afterDisplay.equals(beforeDisplay))throw new IllegalStateException("Chosen key must differ");
+                              checkBook(mc,screen,beforeDisplay,"compact-primary-before");
+                              write("key-before.txt",beforeDisplay);write("key-after.txt",afterDisplay);write("key-after-save.txt",afterSaveString);
+                              escape(screen);next(4);return;
+                          }
+                          if(stage==4&&screen==null){
+                              GLFW.glfwSetWindowSize(mc.getWindow().getWindow(),854,480);next(5);return;
+                          }
+                          if(stage==5&&screen==null&&wait>40&&mc.getWindow().getGuiScaledWidth()>=410){
+                              mc.pauseGame(false);next(6);return;
+                          }
+                          if(stage==5&&wait>160)throw new IllegalStateException("Native vanilla menu resize failed");
+                          if(stage==6&&screen instanceof PauseScreen&&wait>20){
+                              press(screen,"menu.options","Options...");next(7);return;
+                          }
+                          if(stage==7&&screen instanceof OptionsScreen&&wait>20){
+                              press(screen,"options.controls","Controls...");next(8);return;
+                          }
+                          if(stage==8&&screen instanceof ControlsScreen&&wait>20){
+                              press(screen,"controls.keybinds","Key Binds...");next(9);return;
+                          }
+                          if(stage==9&&screen instanceof KeyBindsScreen&&wait>10){
+                              locateRow(screen);next(10);return;
+                          }
+                          if(stage==10&&screen instanceof KeyBindsScreen&&wait>5){
+                              if(!rowVisible()){
+                                  if(++scrollActions>100)throw new IllegalStateException("Primary row not visible after bounded UI scrolling");
+                                  double delta=rowTop()>list.getY()+list.getHeight()/2.0?-3:3;
+                                  if(!screen.mouseScrolled(list.getX()+list.getWidth()/2.0,list.getY()+list.getHeight()/2.0,0,delta))
+                                      throw new IllegalStateException("Vanilla key-list mouse scroll was not handled");
+                                  wait=0;return;
+                              }
+                              Button change=changeButton();
+                              log("VANILLA_PRIMARY_ROW_VISIBLE scrolls="+scrollActions+" rowY="+rowTop()+" button="+change.getMessage().getString());
+                              if(change.getY()<list.getY()||change.getY()+change.getHeight()>list.getY()+list.getHeight())
+                                  throw new IllegalStateException("Change binding button is outside visible list area");
+                              capture(mc,"controls-primary-before");
+                              click(screen,change);
+                              if(field(screen,"selectedKey")!=primary)throw new IllegalStateException("Native key-entry change button did not select Primary mapping");
+                              next(11);return;
+                          }
+                          if(stage==11&&screen instanceof KeyBindsScreen&&wait>15){
+                              capture(mc,"controls-primary-listening");
+                              if(occupied(mc,newCode,null))throw new IllegalStateException("Alternate key was occupied before the key event");
+                              boolean handled=screen.keyPressed(newCode,GLFW.glfwGetKeyScancode(newCode),0);
+                              if(!handled||field(screen,"selectedKey")!=null||!primary.matches(newCode,GLFW.glfwGetKeyScancode(newCode))||
+                                 !primary.getTranslatedKeyMessage().getString().equals(afterDisplay)||primary.isDefault()||occupied(mc,newCode,primary))
+                                  throw new IllegalStateException("Vanilla key event did not install verified unoccupied binding");
+                              write("key-after-save.txt",primary.saveString());
+                              log("VANILLA_CONTROLS_NATIVE_KEY_EVENT handled=true actual="+primary.saveString()+" display="+afterDisplay+" conflicts=0");
+                              next(12);return;
+                          }
+                          if(stage==12&&screen instanceof KeyBindsScreen&&wait>20){
+                              if(!rowVisible())throw new IllegalStateException("Controls Primary row no longer visible");
+                              capture(mc,"controls-primary-after");
+                              log("VANILLA_PRIMARY_ROW_CHANGED button="+changeButton().getMessage().getString());
+                              escape(screen);next(13);return;
+                          }
+                          if(stage==13&&screen instanceof ControlsScreen&&wait>15){escape(screen);next(14);return;}
+                          if(stage==14&&screen instanceof OptionsScreen&&wait>15){escape(screen);next(15);return;}
+                          if(stage==15&&screen instanceof PauseScreen&&wait>15){escape(screen);next(16);return;}
+                          if(stage==16&&screen==null){
+                              GLFW.glfwSetWindowSize(mc.getWindow().getWindow(),640,480);next(17);return;
+                          }
+                          if(stage==17&&screen==null&&wait>40&&mc.getWindow().getGuiScaledWidth()<=330){
+                              mc.player.connection.sendCommand("trueorigins book");next(18);return;
+                          }
+                          if(stage==17&&wait>160)throw new IllegalStateException("Compact Book resize failed");
+                          if(stage==18&&open&&wait>60){
+                              if(!primary.getTranslatedKeyMessage().getString().equals(afterDisplay)||occupied(mc,newCode,primary))
+                                  throw new IllegalStateException("Control changed after vanilla UI exit");
+                              checkBook(mc,screen,afterDisplay,"compact-primary-after");
+                              if(announcements!=1)throw new IllegalStateException("Unexpected selection announcement count");
+                              log("NATIVE_PRIMARY_DIFFERENT_KEY_PASS "+beforeDisplay+" -> "+afterDisplay+" actual="+primary.saveString()+" conflict_count=0");
+                              mark("client-finished");next(19);
+                          }
+                      }catch(Exception ex){log("NATIVE_CONTROLS_ERROR stage="+stage+" "+ex);
+                          try{capture(mc,"failure-screen");}catch(Exception ignored){}
+                          throw new IllegalStateException(ex);
+                      }
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { origins_controls_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'origins-vanilla-controls-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="origins_controls_probe"
+          version="1"
+          displayName="Disposable vanilla Controls observer"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, os, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image, ImageStat
+          
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only bounded public hosted branch permitted")
+          root=Path(os.environ["RUNNER_TEMP"])/"origins-vanilla-controls"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]);java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames";shared=root/"shared";launcher=root/"launcher";server=root/"dedicated";client=root/"client"
+          graphics=[
+              ("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar","https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar","sha512","33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5"),
+              ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
+          ]
+          
+          
+          
+          pin=("test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar","92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a",724636)
+          def note(msg):
+              print(msg,flush=True)
+              with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
+          
+          def checked(body,alg,digest,filename):
+              actual=hashlib.new(alg,body).hexdigest()
+              if actual!=digest:raise RuntimeError(f"Digest mismatch for {filename}: {actual}")
+              note(f"VERIFIED {filename} {alg}={actual}")
+              return body
+          
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError(f"Official public download failed: {url}") from None
+                      time.sleep(2**i)
+          
+          
+          
+          
+          def prepare():
+              for path in (frames,shared,launcher,server,client):path.mkdir()
+              for filename,url,algorithm,digest in graphics:
+                  (shared/filename).write_bytes(checked(fetch(url),algorithm,digest,filename))
+              path,sha,size=pin;jar=repo/path
+              body=checked(jar.read_bytes(),"sha256",sha,jar.name)
+              if len(body)!=size:raise RuntimeError("Origins candidate byte count mismatch")
+              (shared/jar.name).write_bytes(body);note(f"EXACT_INPUT_SIZE {jar.name} bytes={size}")
+              obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
+              shutil.copy2(obs[0],shared/"probe.jar")
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a",installer.name))
+              for folder,render in ((server,False),(client,True)):
+                  mods=folder/"mods";mods.mkdir()
+                  names=[jar.name,"probe.jar"]
+                  if render:names += [item[0] for item in graphics]
+                  for filename in names:os.link(shared/filename,mods/filename)
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=1\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              (client/"config").mkdir()
+              (client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
+                  "enableVsync:false\nmaxFps:30\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+          
+          def report(seen):
+              for role in ("server","client"):
+                  path=frames/f"{role}.log"
+                  if not path.is_file():continue
+                  lines=path.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:note(f"CONTROLS {role} {line}")
+                  seen[role]=len(lines)
+          
+          def wait_marker(marker,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(seen)
+                  if (frames/marker).exists():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(f"{role} stopped before {marker}: exit={p.returncode}")
+                  time.sleep(2)
+              raise TimeoutError(marker)
+          
+          def assert_flags(args):
+              prohibited=("raidblooms.devPortals","anyas_true_origins.farmMountTest")
+              for key in ("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"):
+                  if any(flag in os.getenv(key,"") for flag in prohibited):raise RuntimeError("Unexpected developer property")
+              if any(flag in arg for arg in args for flag in prohibited):raise RuntimeError("Unexpected developer property")
+          
+          def screenshots():
+              for file in sorted(frames.glob("*.png")):
+                  with Image.open(file) as img:
+                      img.load()
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError(f"Blank native screenshot: {file.name}")
+                      note(f"PRIMARY_CONTROLS_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
+                  payload=base64.b64encode(file.read_bytes()).decode("ascii")
+                  for i in range(0,len(payload),4000):print(f"CONTROLS_PNG_B64 {file.name} {i//4000} {payload[i:i+4000]}",flush=True)
+          
+          def main():
+              version=prepare()
+              processes={};logs={};seen={}
+              args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",
+                  f"-Dorigins.controlsEvidence={frames}","-Dorigins.controlsRole=server",
+                  "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+              assert_flags(args)
+              try:
+                  logs["server"]=(frames/"server-runtime.log").open("wb")
+                  processes["server"]=subprocess.Popen(args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=logs["server"])
+                  wait_marker("server-started",processes,seen,360)
+                  name="ControlsViewer"
+                  if len(name)>16:raise RuntimeError("Fixture username too long")
+                  opts=utils.generate_test_options()
+                  opts.update(username=name,executablePath=str(java),gameDirectory=str(client),
+                      jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
+                          f"-Dorigins.controlsEvidence={frames}","-Dorigins.controlsRole=client"],
+                      customResolution=True,resolutionWidth="640",resolutionHeight="480")
+                  native=command.get_minecraft_command(version,str(launcher),opts);assert_flags(native)
+                  native.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+                  logs["client"]=(frames/"client-runtime.log").open("wb")
+                  processes["client"]=subprocess.Popen(native,cwd=client,stdout=logs["client"],stderr=subprocess.STDOUT)
+                  wait_marker("done",processes,seen,650)
+                  processes["client"].wait(timeout=120)
+                  if processes["client"].returncode!=0:raise RuntimeError("Native client shutdown failed")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush();processes["server"].wait(timeout=120)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated server shutdown failed")
+                  report(seen)
+                  expected=(frames/"key-after-save.txt").read_text().strip()
+                  before=(frames/"key-before.txt").read_text().strip();after=(frames/"key-after.txt").read_text().strip()
+                  options=(client/"options.txt").read_text(encoding="utf8",errors="replace").splitlines()
+                  actual=[line.split(":",1)[1] for line in options if line.startswith("key_key.anyas_true_origins.primary:")]
+                  if len(actual)!=1 or actual[0].split(":",1)[0]!=expected.split(":",1)[0] or before==after:
+                      raise RuntimeError(f"Actual vanilla saved Primary mapping missing or unchanged: {actual}; expected {expected}")
+                  note(f"DISPOSABLE_NATIVE_OPTIONS_PERSISTED primary={actual[0]} display_before={before} display_after={after}")
+                  required=("compact-primary-before.png","controls-primary-before.png","controls-primary-listening.png","controls-primary-after.png","compact-primary-after.png")
+                  if any(not (frames/n).is_file() for n in required):raise RuntimeError("Required native screenshot missing")
+                  note("PASS native vanilla Controls UI changed actual Primary to verified unoccupied non-default key and compact Book reflected it; same server selection and one Book")
+                  note("LIMIT disposable Origins-only fixture; no ability activation, migration, full pack, raid access, or live profile tested. Disposable runner options discarded.")
+              finally:
+                  report(seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  if not (frames/"done").exists():
+                      for role in ("server","client"):
+                          path=frames/f"{role}-runtime.log"
+                          if path.exists():
+                              print(f"{role} LAST RUNTIME LINES",flush=True)
+                              print("\n".join(path.read_text(encoding="utf8",errors="replace").splitlines()[-70:]),flush=True)
+                  screenshots()
+          
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'origins-vanilla-controls'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile vanilla Controls observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'origins-vanilla-controls'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Change actual Primary in vanilla Controls and verify compact Book
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/origins-vanilla-controls/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Vanilla Controls Primary remap verification failed' }
+      - name: Preserve native Controls and Book screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-origins-vanilla-controls-evidence
+          path: |
+            ${{ runner.temp }}/origins-vanilla-controls/frames/*.png
+            ${{ runner.temp }}/origins-vanilla-controls/frames/*.log
+            ${{ runner.temp }}/origins-vanilla-controls/frames/key-*.txt
+          if-no-files-found: ignore
+          retention-days: 3
