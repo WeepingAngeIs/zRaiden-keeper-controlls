@@ -339,10 +339,23 @@ jobs:
                           if(stage==11&&screen instanceof KeyBindsScreen&&wait>15){
                               capture(mc,"controls-primary-listening");
                               if(occupied(mc,newCode,null))throw new IllegalStateException("Alternate key was occupied before the key event");
-                              boolean handled=screen.keyPressed(newCode,GLFW.glfwGetKeyScancode(newCode),0);
-                              if(!handled||field(screen,"selectedKey")!=null||!primary.matches(newCode,GLFW.glfwGetKeyScancode(newCode))||
+                              int scanCode=GLFW.glfwGetKeyScancode(newCode);
+                              boolean handled=screen.keyPressed(newCode,scanCode,0);
+                              log("VANILLA_CONTROLS_NATIVE_KEY_DOWN handled="+handled+" key="+newCode+" scan="+scanCode+
+                                  " selected_primary="+(field(screen,"selectedKey")==primary)+" actual="+primary.saveString());
+                              if(!handled||field(screen,"selectedKey")!=primary)
+                                  throw new IllegalStateException("NeoForge key-down did not retain selected Primary row");
+                              next(111);return;
+                          }
+                          if(stage==111&&screen instanceof KeyBindsScreen&&wait>5){
+                              int scanCode=GLFW.glfwGetKeyScancode(newCode);
+                              boolean handled=screen.keyReleased(newCode,scanCode,0);
+                              log("VANILLA_CONTROLS_NATIVE_KEY_UP handled="+handled+" key="+newCode+" scan="+scanCode+
+                                  " selected_cleared="+(field(screen,"selectedKey")==null)+" actual="+primary.saveString()+
+                                  " display="+primary.getTranslatedKeyMessage().getString()+" conflicts="+occupied(mc,newCode,primary));
+                              if(!handled||field(screen,"selectedKey")!=null||!primary.matches(newCode,scanCode)||
                                  !primary.getTranslatedKeyMessage().getString().equals(afterDisplay)||primary.isDefault()||occupied(mc,newCode,primary))
-                                  throw new IllegalStateException("Vanilla key event did not install verified unoccupied binding");
+                                  throw new IllegalStateException("Vanilla key release did not commit the verified unoccupied binding");
                               write("key-after-save.txt",primary.saveString());
                               log("VANILLA_CONTROLS_NATIVE_KEY_EVENT handled=true actual="+primary.saveString()+" display="+afterDisplay+" conflicts=0");
                               next(12);return;
