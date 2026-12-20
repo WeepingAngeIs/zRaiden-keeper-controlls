@@ -188,6 +188,7 @@ jobs:
               private static volatile boolean exitShiftConfirmed,exitReturnChunkUnloaded,exitEventSeen,exitEventQualified;
               private static volatile double entryX,entryY,entryZ,ticketX,ticketY,ticketZ;
               private static volatile UUID actionBattle, originalPokemon;
+              private static volatile String opponentSpecies,battleObservationFailure;
               private static volatile int partyBefore=-1,partyAfter=-1;
               private static int actions,captureTicks,exitWait;
               private static boolean selectedBall,confirmedBall,reopenRequested,battleFrame,entryFrame;
@@ -392,22 +393,37 @@ jobs:
                               if (battleSeen && !battleEnded) {record("SERVER_BATTLE_ENDED");battleEnded=true;}
                               return;
                           }
-                          if (!battleSeen) {
-                              boolean opponent=false;
-                              var actors=(Iterable<?>)battle.getClass().getMethod("getActors").invoke(battle);
-                              for(Object participant:actors)for(Object bp:(Iterable<?>)participant.getClass().getMethod("getPokemonList").invoke(participant)){
-                                  Object pokemon=bp.getClass().getMethod("getOriginalPokemon").invoke(bp);
-                                  if(pokemon==null)continue;
-                                  String species=species(pokemon);int level=(Integer)pokemon.getClass().getMethod("getLevel").invoke(pokemon);
-                                  if(species.equals("cobblemon:squirtle")&&level==18)opponent=true;
-                              }
-                              if(!opponent)throw new IllegalStateException("Expected actual Water encounter Squirtle 18");
-                              record("SERVER_BATTLE_REGISTERED_SQUIRTLE_18");battleSeen=true;
-                          }
                           Object actor=battle.getClass().getMethod("getActor",net.minecraft.server.level.ServerPlayer.class).invoke(battle,player);
+                          if (!battleSeen) {
+                              if(actor==null)throw new IllegalStateException("Player battle actor missing");
+                              int opponents=0;
+                              var actors=(Iterable<?>)battle.getClass().getMethod("getActors").invoke(battle);
+                              for(Object participant:actors){
+                                  if(participant==actor)continue;
+                                  for(Object bp:(Iterable<?>)participant.getClass().getMethod("getPokemonList").invoke(participant)){
+                                      Object pokemon=bp.getClass().getMethod("getOriginalPokemon").invoke(bp);
+                                      if(pokemon==null)continue;
+                                      String id=species(pokemon);
+                                      int level=(Integer)pokemon.getClass().getMethod("getLevel").invoke(pokemon);
+                                      Object definition=pokemon.getClass().getMethod("getSpecies").invoke(pokemon);
+                                      String primary=elementName(definition,"getPrimaryType");
+                                      String secondary=elementName(definition,"getSecondaryType");
+                                      record("SERVER_WATER_OPPONENT species="+id.replace(':','.')+" level="+level+" primary="+primary+" secondary="+secondary);
+                                      if(level!=18||!(primary.equalsIgnoreCase("water")||secondary.equalsIgnoreCase("water")))
+                                          throw new IllegalStateException("Surprise opponent did not match Water type and level 18");
+                                      opponentSpecies=id;opponents++;
+                                  }
+                              }
+                              if(opponents!=1)throw new IllegalStateException("Expected one actual Water opponent");
+                              record("SERVER_BATTLE_REGISTERED_WATER_18");battleSeen=true;
+                          }
                           if (actor!=null && (Boolean)actor.getClass().getMethod("getMustChoose").invoke(actor) && actionBattle==null)
                               actionBattle=(UUID)battle.getClass().getMethod("getBattleId").invoke(battle);
-                      } catch (Exception e) {throw new IllegalStateException("Battle observation failed",e);}
+                      } catch (Exception e) {
+                          battleObservationFailure=e.getClass().getSimpleName();
+                          record("SERVER_BATTLE_OBSERVATION_ERROR_"+battleObservationFailure);
+                          if(e.getCause()!=null)record("SERVER_BATTLE_OBSERVATION_CAUSE_"+e.getCause().getClass().getSimpleName());
+                      }
                   });
               }
               private static void sendAction(Minecraft mc) {
@@ -426,6 +442,10 @@ jobs:
                   Object species=pokemon.getClass().getMethod("getSpecies").invoke(pokemon);
                   return species.getClass().getMethod("getResourceIdentifier").invoke(species).toString();
               }
+              private static String elementName(Object species,String method)throws Exception{
+                  Object type=species.getClass().getMethod(method).invoke(species);
+                  return type==null?"none":type.getClass().getMethod("getName").invoke(type).toString();
+              }
               private static void verifyCapture(Minecraft mc) {
                   var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
                   s.execute(() -> {
@@ -436,10 +456,10 @@ jobs:
                               for(Object pokemon:(Iterable<?>)partyStore(player))if(pokemon!=null){
                                   UUID uuid=(UUID)pokemon.getClass().getMethod("getUuid").invoke(pokemon);
                                   if(uuid.equals(originalPokemon)&&species(pokemon).equals("cobblemon:raichu"))original=true;
-                                  if(!uuid.equals(originalPokemon)&&species(pokemon).equals("cobblemon:squirtle"))reward=true;
+                                  if(!uuid.equals(originalPokemon)&&species(pokemon).equals(opponentSpecies))reward=true;
                               }
-                              if(!original||!reward)throw new IllegalStateException("Expected retained original Raichu and new captured Squirtle");
-                              partyAfter=partyCount(player);record("SERVER_CAPTURE_PARTY_COUNT_"+partyAfter+"_RAICHU_RETAINED_NEW_SQUIRTLE");
+                              if(!original||!reward)throw new IllegalStateException("Expected retained original Raichu and new captured opponent");
+                              partyAfter=partyCount(player);record("SERVER_CAPTURE_PARTY_COUNT_"+partyAfter+"_RAICHU_RETAINED_NEW_OPPONENT species="+opponentSpecies.replace(':','.'));
                           }
                       } catch(Exception e) {throw new IllegalStateException("Capture inspection failed",e);}
                   });
@@ -519,8 +539,11 @@ jobs:
                   if (stage==5) {
                       progress(mc,"waiting_battle");
                       if(++ticks>1200)throw new IllegalStateException("Ordinary survival battle did not complete");
+                      if(!battleFrame&&mc.screen!=null&&mc.screen.getClass().getSimpleName().equals("BattleGUI")){
+                          screenshot(mc,"raid-battle");battleFrame=true;
+                      }
+                      if(battleObservationFailure!=null)throw new IllegalStateException("Server battle observation failed: "+battleObservationFailure);
                       if (clientTicks%20==0) pollBattle(mc);
-                      if (battleSeen && !battleFrame && actionBattle!=null) {screenshot(mc,"raid-battle");battleFrame=true;}
                       if (!battleEnded) {sendAction(mc);return;}
                       if (actions<1) throw new IllegalStateException("Battle ended before any player action");
                       stage=6;ticks=0;exitWait=0;return;
@@ -558,7 +581,7 @@ jobs:
                       if (!returnedServer) return;
                       try {
                           screenshot(mc,"water-return");
-                          Files.writeString(OUT.resolve("receipt.txt"),"Natural Water 1-star Bloom ordinary integrated survival empty-hand entry, actual Squirtle level 18 battle, native Free Premier capture, retained Raichu and newly rewarded Squirtle, natural unloaded return verified.\n");
+                          Files.writeString(OUT.resolve("receipt.txt"),"Natural Water 1-star Bloom ordinary integrated survival empty-hand entry, randomized level 18 Water opponent "+opponentSpecies+", native Free Premier capture, retained Raichu and newly rewarded matching species, natural unloaded return verified.\n");
                           Files.writeString(OUT.resolve("complete.txt"),"natural Water lifecycle complete\n");
                           stage=4;
                       } catch (Exception e) {throw new RuntimeException("Combined receipt failed",e);}
@@ -779,9 +802,9 @@ jobs:
               progress=(frames/"progress.txt").read_text(encoding="utf-8")
               for marker in ("NATURAL_WATER_FEATURE_SUCCESS","SERVER_NATURAL_SITE_REPRODUCED",
                              "SERVER_NORMAL_SURVIVAL_OWNER op=false","SERVER_NATURAL_WATER_EMPTY_HAND_RIGHT_CLICK ordinary=true",
-                             "SERVER_WATER_POCKET_ENTRY","SERVER_BATTLE_REGISTERED_SQUIRTLE_18",
+                             "SERVER_WATER_POCKET_ENTRY","SERVER_BATTLE_REGISTERED_WATER_18",
                              "CLIENT_BATTLE_DEFAULT_ACTION_1","NATIVE_CAPTURE_MENU_OPEN","CLIENT_FREE_PREMIER_SELECTED",
-                             "CLIENT_CAPTURE_CONFIRMED","SERVER_CAPTURE_PARTY_COUNT_2_RAICHU_RETAINED_NEW_SQUIRTLE",
+                             "CLIENT_CAPTURE_CONFIRMED","SERVER_CAPTURE_PARTY_COUNT_2_RAICHU_RETAINED_NEW_OPPONENT",
                              "RAID_WIN_AND_CAPTURE_CONFIRMED","SERVER_EXACT_UNLOADED_RETURN_WATER",
                              "SERVER_PRE_EXIT_WATER has_chunk=false chunk_now=false sneak=true floor=true qualified=true"):
                   if marker not in progress:raise RuntimeError("Missing natural Water evidence: "+marker)
