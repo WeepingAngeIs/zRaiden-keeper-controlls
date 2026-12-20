@@ -1,0 +1,753 @@
+name: Exact dev15 natural different-type Survival entry and readability
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-natural-other-entry.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-natural-other-entry
+  cancel-in-progress: false
+jobs:
+  ordinary-survival:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 48
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare bounded natural different-type entry observer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-natural-other-entry'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight/mixin","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+          import net.minecraft.world.level.levelgen.Heightmap;
+          import net.minecraft.world.level.ChunkPos;
+          import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraft.world.level.block.state.properties.Property;
+          import net.minecraft.world.phys.HitResult;
+          import com.google.gson.JsonParser;
+          import net.minecraft.world.level.storage.LevelResource;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.bus.api.EventPriority;
+          import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.KeyMapping;
+          import com.mojang.blaze3d.platform.InputConstants;
+          import org.lwjgl.glfw.GLFW;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.TitleScreen;
+          import net.minecraft.client.gui.screens.ConfirmScreen;
+          import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+          import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.world.Difficulty;
+          import net.minecraft.world.level.levelgen.presets.WorldPresets;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.Direction;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.phys.BlockHitResult;
+          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+
+          @Mod("raidbloom_frame_probe")
+          public final class Probe {
+              private static volatile int stage = -1;
+              private static int ticks = 0, total = 0, clientTicks = 0, titleTicks = 0;
+              private static boolean opened = false, configured = false, created = false;
+              private static boolean acceptedExperimentalFixture = false;
+              private static String lastGate = "";
+              private static final Path OUT = Path.of(System.getProperty("raidbloom.portal"));
+              public Probe() {
+                  if(System.getProperty("raidblooms.devPortals")!=null||System.getProperty("raidblooms.disableNaturalSpawns")!=null)throw new IllegalStateException("Developer flag must be absent");
+                  record("DEVELOPER_PORTAL_PROPERTY_ABSENT");
+                  NeoForge.EVENT_BUS.addListener(Probe::tick);
+                  NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,Probe::observeEntry);
+                  NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+                  NeoForge.EVENT_BUS.addListener(Probe::nativeMessage);
+              }
+          
+              // Only fixed stages, screen classes and translation keys; never arbitrary screen text.
+              private static synchronized void record(String value) {
+                  try {
+                      Files.createDirectories(OUT);
+                      Files.writeString(OUT.resolve("progress.txt"),value+"\n",
+                          StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+                  } catch (Exception e) {throw new IllegalStateException("Observer diagnostic write failed",e);}
+              }
+              private static void progress(Minecraft mc, String gate) {
+                  String key = "none";
+                  if (mc.screen != null && mc.screen.getTitle().getContents() instanceof TranslatableContents t
+                      && t.getKey().matches("[a-zA-Z0-9_.-]{1,120}")) key=t.getKey();
+                  String state = gate+" screen="+(mc.screen==null?"none":mc.screen.getClass().getSimpleName())+
+                      " titleKey="+key+" overlay="+(mc.getOverlay()==null?"none":mc.getOverlay().getClass().getSimpleName())+
+                      " player="+(mc.player!=null)+" level="+(mc.level!=null)+
+                      " integrated="+(mc.getSingleplayerServer()!=null)+" active="+mc.isWindowActive()+" stage="+stage+
+                      " dim="+(mc.level==null?"none":mc.level.dimension().location().toString().replace(':','.'));
+                  if (!state.equals(lastGate) || clientTicks%200==0) {
+                      lastGate=state;
+                      record("tick="+clientTicks+" "+state+" settled="+ticks);
+                  }
+              }
+              private static void onboard(Minecraft mc) {
+                  if (mc.getSingleplayerServer()!=null || mc.player!=null) {
+                      progress(mc,"waiting_for_player"); return;
+                  }
+                  progress(mc,"waiting_world_entry");
+                  if (opened && configured && created && !acceptedExperimentalFixture && mc.getOverlay()==null
+                      && mc.screen instanceof ConfirmScreen confirm
+                      && confirm.getTitle().getContents() instanceof TranslatableContents title
+                      && title.getKey().equals("selectWorld.warning.experimental.title")) {
+                      Button proceed = null;
+                      for (var child:confirm.children()) if (child instanceof Button b && b.visible && b.active
+                          && b.getMessage().getContents() instanceof TranslatableContents label
+                          && label.getKey().equals("gui.yes")) {
+                          if (proceed != null) throw new IllegalStateException("Ambiguous disposable-world confirmation");
+                          proceed=b;
+                      }
+                      if (proceed != null) {
+                          acceptedExperimentalFixture=true;
+                          record("native_experimental_fixture_confirmed");
+                          proceed.onPress();
+                          return;
+                      }
+                  }
+                  if (!opened && mc.screen instanceof TitleScreen title && mc.getOverlay()==null) {
+                      if (++titleTicks>=80) {
+                          opened=true;
+                          record("native_world_open_from_title");
+                          CreateWorldScreen.openFresh(mc,title);
+                      }
+                  } else titleTicks=0;
+                  if (opened && !created && mc.screen instanceof CreateWorldScreen create && mc.getOverlay()==null) {
+                      if (!configured) {
+                          var state=create.getUiState();
+                          state.setName("BloomFrames");
+                          state.setSeed("123");
+                          state.setGameMode(WorldCreationUiState.SelectedGameMode.SURVIVAL);
+                          state.setAllowCommands(false);
+                          state.setDifficulty(Difficulty.NORMAL);
+                          state.setWorldType(state.getNormalPresetList().stream()
+                              .filter(entry->entry.preset()!=null && entry.preset().is(WorldPresets.NORMAL))
+                              .findFirst().orElseThrow(()->new IllegalStateException("Normal world preset missing")));
+                          state.setGenerateStructures(true);
+                          configured=true;
+                          record("native_normal_seed_123_world_configured");
+                      }
+                      String label=Component.translatable("selectWorld.create").getString();
+                      for (var child:create.children()) if (child instanceof Button b && b.visible && b.active
+                          && b.getMessage().getString().equals(label)) {
+                          created=true;
+                          record("native_create_pressed");
+                          b.onPress();
+                          break;
+                      }
+                  }
+              }
+          
+              private static final String BLOCK="raidblooms:bloom", POCKETS="raidblooms:raid_pockets";
+              private static final AtomicInteger ATTEMPTS=new AtomicInteger(),SUCCESSES=new AtomicInteger();
+              private static final Queue<Found> DISCOVERED=new ConcurrentLinkedQueue<>();
+              private static final List<ChunkPos> SEARCH=new ArrayList<>();
+              private static int requested,otherCandidates,verifiedCandidates,serverStage,serverWait;
+              private static long deadline;
+              private static boolean initialized;
+              private static volatile boolean searchFinished,farPositioned,nearPositioned,farCaptured,nearCaptured,entryEventSeen,enteredServer;
+              private static volatile Site selected;
+              private static volatile UUID fixtureId;
+              private static volatile double entryX,entryY,entryZ;
+              private static int farTicks,nearTicks,entryTicks;
+              private static boolean emptySlotInput,entryFrame;
+              public record Found(BlockPos pos,String type,String stars,String state,String biome,String ground){}
+              public record Site(Found found,Vec3 near,Vec3 far){}
+              private static String blockId(BlockState s){return BuiltInRegistries.BLOCK.getKey(s.getBlock()).toString();}
+              private static boolean bloom(BlockState s){return blockId(s).equals(BLOCK);}
+              private static <T extends Comparable<T>> String propValue(BlockState s,Property<T> p){return p.getName(s.getValue(p));}
+              private static String property(BlockState s,String key){
+                  for(Property<?> p:s.getProperties())if(p.getName().equals(key))return propValue(s,p);
+                  throw new IllegalStateException("Property absent: "+key);
+              }
+              public static void naturalAttempt(){ATTEMPTS.incrementAndGet();}
+              public static void naturalSucceeded(FeaturePlaceContext<?> ctx){
+                  var level=ctx.level();BlockPos pos=ctx.origin().immutable();
+                  BlockState state=level.getBlockState(pos);
+                  if(!bloom(state)||!property(state,"surprise").equals("true")||!property(state,"open").equals("false"))
+                      throw new IllegalStateException("Successful natural feature did not create a closed surprise Bloom");
+                  String biome=level.getBiome(pos).unwrapKey().map(k->k.location().toString()).orElse("unknown");
+                  Found found=new Found(pos,property(state,"raid_type"),property(state,"raid_stars"),state.toString(),biome,blockId(level.getBlockState(pos.below())));
+                  SUCCESSES.incrementAndGet();DISCOVERED.add(found);
+                  record("NATURAL_FEATURE_SUCCESS pos="+pos.toShortString()+" type="+found.type+" stars="+found.stars+" biome="+biome+" ground="+found.ground+" state="+found.state);
+              }
+              private static boolean eligibleType(String type){return !type.equals("fire")&&!type.equals("water");}
+              private static boolean ordinary(ServerPlayer p){
+                  var s=p.serverLevel().getServer();
+                  return !s.isDedicatedServer()&&s.isSingleplayerOwner(p.getGameProfile())&&!p.hasPermissions(2)&&!p.isSpectator()&&
+                    p.gameMode.getGameModeForPlayer()==GameType.SURVIVAL&&System.getProperty("raidblooms.devPortals")==null&&System.getProperty("raidblooms.disableNaturalSpawns")==null;
+              }
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  if(!mods.isLoaded("raidblooms")||!mods.isLoaded("cobblemon")||mods.isLoaded("anyas_true_origins")||
+                     mods.isLoaded("cobblemonraiddens")||mods.isLoaded("asymmetricbattles"))
+                      throw new IllegalStateException("Exact standalone Raid Bloom plus Cobblemon fixture required");
+                  String version=mods.getModContainerById("raidblooms").orElseThrow().getModInfo().getVersion().toString();
+                  if(!version.equals("0.1.0-dev.15"))throw new IllegalStateException("Wrong Raid Bloom version");
+                  record("EXACT_RAID_VERSION "+version+" natural_spawns_default=true developer_portal_absent=true");
+              }
+              private static void init(ServerLevel level,ServerPlayer p){
+                  requireMods();
+                  String generator=level.getChunkSource().getGenerator().getClass().getName();
+                  if(level.getSeed()!=123L||!generator.endsWith("NoiseBasedChunkGenerator"))throw new IllegalStateException("Expected seed 123 noise-based world");
+                  if(!ordinary(p))throw new IllegalStateException("Ordinary non-op integrated owner required");
+                  fixtureId=p.getUUID();
+                  ChunkPos center=new ChunkPos(level.getSharedSpawnPos());
+                  // Original run 50570581985 stopped after request 657, during ring 13.
+                  // Search only outer rings 14 through 22 in one existing-sized budget.
+                  for(int radius=14;radius<=22;radius++){
+                      for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++){
+                          if(Math.max(Math.abs(dx),Math.abs(dz))==radius)SEARCH.add(new ChunkPos(center.x+dx,center.z+dz));
+                      }
+                  }
+                  if(SEARCH.size()!=1296)throw new IllegalStateException("Unexpected bounded outer-ring requests");
+                  deadline=System.nanoTime()+12L*60*1_000_000_000;
+                  record("WORLDGEN_PLAN seed=123 spawn_chunk="+center.x+","+center.z+" rings=14-22 max_full_chunk_requests="+SEARCH.size()+" max_search_minutes=12 exclude_fire_water=true");
+                  record("SERVER_NORMAL_SURVIVAL_OWNER op=false developer_flag_absent=true no_party_or_item_grant=true");
+                  initialized=true;
+              }
+              private static boolean safeGround(ServerLevel level,BlockPos feet){
+                  BlockPos below=feet.below();
+                  return level.isEmptyBlock(feet)&&level.isEmptyBlock(feet.above())&&level.getFluidState(below).isEmpty()&&
+                      level.getBlockState(below).isFaceSturdy(level,below,Direction.UP);
+              }
+              private static boolean clearSight(ServerLevel level,Vec3 eye,BlockPos target){
+                  Vec3 delta=Vec3.atCenterOf(target).subtract(eye);
+                  int steps=(int)Math.ceil(delta.length()/0.12);
+                  for(int i=1;i<steps;i++){
+                      BlockPos at=BlockPos.containing(eye.add(delta.scale(i/(double)steps)));
+                      if(at.equals(target))continue;
+                      if(!level.getBlockState(at).getCollisionShape(level,at).isEmpty())return false;
+                  }return true;
+              }
+              private static Vec3 vantage(ServerLevel level,BlockPos target,double minimum,double maximum){
+                  int extent=(int)Math.ceil(maximum);
+                  var candidates=new ArrayList<Vec3>();Vec3 center=Vec3.atCenterOf(target);
+                  for(int dx=-extent;dx<=extent;dx++)for(int dz=-extent;dz<=extent;dz++){
+                      if(dx==0&&dz==0)continue;
+                      int x=target.getX()+dx,z=target.getZ()+dz,y=level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z);
+                      if(Math.abs(y-target.getY())>2)continue;
+                      BlockPos feet=new BlockPos(x,y,z);
+                      if(!safeGround(level,feet))continue;
+                      Vec3 at=new Vec3(x+.5,y,z+.5);double distance=at.distanceTo(center);
+                      if(distance<minimum||distance>maximum||!clearSight(level,at.add(0,1.62,0),target))continue;
+                      candidates.add(at);
+                  }
+                  return candidates.stream().min(Comparator.comparingDouble(p->Math.abs(p.y-target.getY())*5+Math.abs(p.distanceTo(center)-(minimum+maximum)/2))).orElse(null);
+              }
+              private static Site verify(ServerLevel level,Found f){
+                  level.getChunk(f.pos.getX()>>4,f.pos.getZ()>>4);
+                  BlockState actual=level.getBlockState(f.pos);
+                  if(!bloom(actual)||!property(actual,"surprise").equals("true")||!property(actual,"raid_type").equals(f.type)||
+                      !property(actual,"raid_stars").equals(f.stars)||!blockId(level.getBlockState(f.pos.below())).equals(f.ground)||
+                      !level.getFluidState(f.pos.below()).isEmpty()||!level.getBlockState(f.pos.below()).isFaceSturdy(level,f.pos.below(),Direction.UP)){
+                      record("NATURAL_RESULT_CHANGED_OR_INVALID pos="+f.pos.toShortString()+" state="+actual);return null;
+                  }
+                  Vec3 near=vantage(level,f.pos,1.8,3.15);
+                  if(near==null){record("NATURAL_RESULT_NO_SAFE_NEAR_VIEW pos="+f.pos.toShortString());return null;}
+                  Vec3 far=vantage(level,f.pos,5.2,7.0);
+                  verifiedCandidates++;
+                  record("NATURAL_RESULT_FULL_CHUNK_VERIFIED pos="+f.pos.toShortString()+" type="+f.type+" stars="+f.stars+" near="+near+" far="+far+" ground="+f.ground);
+                  return new Site(f,near,far);
+              }
+              private static void finish(String outcome,String details){
+                  try{
+                      Files.writeString(OUT.resolve("receipt.txt"),"OUTCOME="+outcome+"\n"+details+"\n");
+                      Files.writeString(OUT.resolve("complete.txt"),outcome+"\n");
+                  }catch(Exception ex){throw new IllegalStateException(ex);}
+                  stage=4;
+              }
+              private static void search(ServerLevel level){
+                  Found result;
+                  while((result=DISCOVERED.poll())!=null){
+                      if(!eligibleType(result.type)){
+                          record("EXCLUDED_KNOWN_ELEMENT "+result.type+" pos="+result.pos.toShortString());continue;
+                      }
+                      otherCandidates++;Site site=verify(level,result);
+                      if(site!=null){
+                          selected=site;searchFinished=true;
+                          record("SEARCH_RESULT DIFFERENT_NATURAL_TYPE full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates);
+                          record("SELECTED_NATURAL_BLOOM type="+result.type+" stars="+result.stars+" pos="+result.pos.toShortString()+" biome="+result.biome+" ground="+result.ground);
+                          return;
+                      }
+                  }
+                  if(requested>=SEARCH.size()||System.nanoTime()>=deadline){
+                      searchFinished=true;
+                      record("SEARCH_RESULT NO_ELIGIBLE_SAFE_OTHER_TYPE full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates+" verified="+verifiedCandidates);
+                      if(ATTEMPTS.get()==0)throw new IllegalStateException("No natural feature invocation observed");
+                      finish("NO_ELIGIBLE_NATURAL_SITE","Bounded natural search completed without safe non-Fire/non-Water site. No entry interaction.");
+                      return;
+                  }
+                  ChunkPos pos=SEARCH.get(requested++);level.getChunk(pos.x,pos.z);
+                  if(requested%128==0)record("SEARCH_PROGRESS full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get());
+              }
+              private static double yaw(Vec3 from,Vec3 target){Vec3 d=target.subtract(from);return Math.toDegrees(Math.atan2(-d.x,d.z));}
+              private static double pitch(Vec3 from,Vec3 target){Vec3 d=target.subtract(from);return -Math.toDegrees(Math.atan2(d.y,Math.sqrt(d.x*d.x+d.z*d.z)));}
+              private static void position(MinecraftServer s,ServerPlayer p,Vec3 at){
+                  Vec3 eye=at.add(0,1.62,0),aim=Vec3.atCenterOf(selected.found.pos);
+                  String tp=String.format(Locale.ROOT,"tp %s %.4f %.4f %.4f %.4f %.4f",p.getGameProfile().getName(),at.x,at.y,at.z,yaw(eye,aim),pitch(eye,aim));
+                  s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),tp);
+                  record("FIXTURE_ONLY_POSITION "+at+" ordinary_survival=true");
+              }
+              private static void screenshot(Minecraft mc,String name){
+                  try{
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(name+".png"));}
+                      record("NATIVE_SCREENSHOT_"+name);
+                  }catch(Exception ex){throw new IllegalStateException("Screenshot failed",ex);}
+              }
+              private static void serverTick(ServerTickEvent.Post e){
+                  if(stage<0||stage==4)return;
+                  var s=e.getServer();ServerLevel level=s.overworld();
+                  if(s.isDedicatedServer())throw new IllegalStateException("Integrated owner fixture required");
+                  ServerPlayer p=fixtureId==null?(s.getPlayerList().getPlayers().isEmpty()?null:s.getPlayerList().getPlayers().get(0)):s.getPlayerList().getPlayer(fixtureId);
+                  if(p==null)return;
+                  if(!ordinary(p))throw new IllegalStateException("Integrated non-op Survival status changed");
+                  if(!initialized){init(level,p);return;}
+                  if(!searchFinished){search(level);return;}
+                  if(selected==null)return;
+                  if(++serverWait>2200)throw new IllegalStateException("Selected site native entry deadline");
+                  BlockPos target=selected.found.pos;
+                  if(serverStage==0){
+                      if(selected.far!=null){
+                          position(s,p,selected.far);farPositioned=true;serverStage=1;
+                      }else{farCaptured=true;serverStage=1;}
+                      return;
+                  }
+                  if(serverStage==1&&farCaptured){
+                      position(s,p,selected.near);nearPositioned=true;serverStage=2;return;
+                  }
+                  if(serverStage==2&&p.serverLevel().dimension().equals(Level.OVERWORLD)&&p.position().distanceTo(selected.near)<.5){
+                      BlockState state=level.getBlockState(target);
+                      if(!bloom(state)||!property(state,"raid_type").equals(selected.found.type)||!property(state,"raid_stars").equals(selected.found.stars)||
+                          !property(state,"surprise").equals("true")||!blockId(level.getBlockState(target.below())).equals(selected.found.ground))
+                          throw new IllegalStateException("Live natural site provenance changed");
+                  }
+                  if(serverStage==2&&p.serverLevel().dimension().location().toString().equals(POCKETS)){
+                      if(!entryEventSeen)throw new IllegalStateException("Pocket arrival lacked ordinary native click");
+                      try{
+                          var folder=s.getWorldPath(LevelResource.ROOT).resolve("raidblooms-preview");
+                          Path ticket;
+                          try(var files=Files.list(folder)){
+                              var candidates=files.filter(f->f.getFileName().toString().contains(fixtureId.toString())&&f.getFileName().toString().endsWith(".json")).toList();
+                              if(candidates.size()!=1)throw new IllegalStateException("Expected one native return ticket");ticket=candidates.get(0);
+                          }
+                          var data=JsonParser.parseString(Files.readString(ticket)).getAsJsonObject();
+                          double x=data.get("x").getAsDouble(),y=data.get("y").getAsDouble(),z=data.get("z").getAsDouble();
+                          if(!data.get("dimension").getAsString().equals("minecraft:overworld")||Math.abs(x-entryX)>.1||Math.abs(y-entryY)>.1||Math.abs(z-entryZ)>.1)
+                              throw new IllegalStateException("Native entry ticket differed from witnessed entry");
+                          record("SERVER_NATIVE_TICKET x="+x+" y="+y+" z="+z+" dimension=minecraft.overworld");
+                      }catch(Exception ex){throw new IllegalStateException("Native ticket inspection failed",ex);}
+                      record("SERVER_POCKET_ENTRY type="+selected.found.type+" stars="+selected.found.stars+" floor="+blockId(p.serverLevel().getBlockState(p.blockPosition().below()))+" ordinary=true");
+                      enteredServer=true;serverStage=3;
+                  }
+              }
+              private static void observeEntry(PlayerInteractEvent.RightClickBlock event){
+                  if(stage!=1||selected==null||entryEventSeen||event.getHand()!=InteractionHand.MAIN_HAND||!event.getPos().equals(selected.found.pos)||
+                      !(event.getEntity() instanceof ServerPlayer p)||!p.getUUID().equals(fixtureId)||!p.serverLevel().dimension().equals(Level.OVERWORLD))return;
+                  BlockState state=p.serverLevel().getBlockState(event.getPos());
+                  if(!ordinary(p)||!p.getMainHandItem().isEmpty()||!property(state,"open").equals("true")||!property(state,"raid_type").equals(selected.found.type))
+                      throw new IllegalStateException("Qualified empty hand natural entry required");
+                  entryX=p.getX();entryY=p.getY();entryZ=p.getZ();entryEventSeen=true;
+                  record("SERVER_NATURAL_EMPTY_HAND_RIGHT_CLICK ordinary=true type="+selected.found.type+" stars="+selected.found.stars+" x="+entryX+" y="+entryY+" z="+entryZ);
+              }
+              private static void nativeMessage(ClientChatReceivedEvent.System event){
+                  String text=event.getMessage().getString().toLowerCase(Locale.ROOT);
+                  if(stage!=1)return;
+                  if(text.contains("pokemon")||text.contains("pokémon")||text.contains("party"))record("NATIVE_ENTRY_MESSAGE_PARTY "+(text.contains("need")?"need":"other"));
+                  else if(text.contains("permission")||text.contains("operator")||text.contains("cannot")||text.contains("unavailable"))record("NATIVE_ENTRY_MESSAGE_REFUSAL");
+              }
+              private static void aim(Minecraft mc){
+                  Vec3 target=Vec3.atCenterOf(selected.found.pos),eye=mc.player.getEyePosition();
+                  double targetYaw=yaw(eye,target),targetPitch=pitch(eye,target);
+                  mc.player.turn(net.minecraft.util.Mth.wrapDegrees(targetYaw-mc.player.getYRot())/.15,(targetPitch-mc.player.getXRot())/.15);
+              }
+              private static boolean emptyHand(Minecraft mc){
+                  if(mc.player.getMainHandItem().isEmpty())return true;
+                  if(emptySlotInput)return false;
+                  for(int i=0;i<9;i++)if(mc.player.getInventory().getItem(i).isEmpty()){
+                      KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_1+i));emptySlotInput=true;
+                      record("NATIVE_EMPTY_HOTBAR_KEY "+(i+1));return false;
+                  }throw new IllegalStateException("Ordinary empty hotbar slot unavailable");
+              }
+              private static void label(Minecraft mc,BlockState state)throws Exception{
+                  var method=Class.forName("dev.anya.raidblooms.BloomBlock").getDeclaredMethod("hoverLabel",BlockState.class);
+                  method.setAccessible(true);Component label=(Component)method.invoke(null,state);
+                  String rendered=label.getString(),translated=Component.translatable("type.raidblooms."+selected.found.type).getString();
+                  String key=label.getContents() instanceof TranslatableContents t?t.getKey():label.getContents().getClass().getName();
+                  record("NATIVE_HUD_COMPONENT_KEY "+key);record("NATIVE_HUD_LABEL "+rendered);
+                  record("NATIVE_HUD_LABEL_CODEPOINTS "+rendered.codePoints().mapToObj(Integer::toHexString).toList());
+                  boolean matches=key.equals("block.raidblooms.hover")&&rendered.contains(translated)&&rendered.contains(selected.found.stars+"\u2605");
+                  record("NATIVE_HUD_COMPONENT_MATCH "+matches);
+              }
+              private static void tick(ClientTickEvent.Post event){
+                  Minecraft mc=Minecraft.getInstance();clientTicks++;
+                  if(stage==4)return;
+                  if(mc.player==null||mc.level==null||mc.getSingleplayerServer()==null){onboard(mc);return;}
+                  if(++total>20000)throw new IllegalStateException("Natural integrated entry deadline stage "+stage);
+                  try{
+                      if(stage==-1){if(total<40)return;requireMods();stage=0;return;}
+                      if(stage==0){
+                          progress(mc,"waiting_other_natural_site");
+                          if(selected==null||mc.screen!=null||!mc.level.dimension().equals(Level.OVERWORLD))return;
+                          BlockState state=mc.level.getBlockState(selected.found.pos);
+                          if(!bloom(state))return;
+                          if(farPositioned&&!farCaptured&&selected.far!=null&&mc.player.position().distanceTo(selected.far)<.35){
+                              aim(mc);
+                              if(++farTicks==40){screenshot(mc,"natural-other-context");record("NATIVE_CONTEXT_STATE "+state);}
+                              if(farTicks>=65){screenshot(mc,"natural-other-context-second");farCaptured=true;}
+                              return;
+                          }
+                          if(!nearPositioned||mc.player.position().distanceTo(selected.near)>.35)return;
+                          aim(mc);
+                          if(!(mc.hitResult instanceof BlockHitResult hit)||hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(selected.found.pos)||
+                             !property(state,"open").equals("true")||!property(state,"raid_type").equals(selected.found.type)||!property(state,"raid_stars").equals(selected.found.stars)){
+                              nearTicks=0;return;
+                          }
+                          if(!emptyHand(mc)){nearTicks=0;return;}
+                          if(++nearTicks==40){
+                              mc.getToasts().clear();screenshot(mc,"natural-other-hover");label(mc,state);entryFrame=true;return;
+                          }
+                          if(nearTicks>=65&&entryFrame){
+                              screenshot(mc,"natural-other-hover-second");nearCaptured=true;
+                              stage=1;record("CLIENT_NATIVE_EMPTY_HAND_CLICK type="+selected.found.type+" stars="+selected.found.stars);
+                              var result=mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);
+                              record("CLIENT_NATIVE_USE_RESULT "+result);return;
+                          }
+                      }
+                      if(stage==1){
+                          progress(mc,"waiting_ordinary_pocket");
+                          if(++entryTicks>480){
+                              screenshot(mc,"natural-other-entry-unconfirmed");
+                              finish("ENTRY_UNCONFIRMED","Natural "+selected.found.type+" "+selected.found.stars+"-star Bloom found; ordinary native interaction observed="+entryEventSeen+" but pocket arrival unconfirmed.");
+                              return;
+                          }
+                          if(!enteredServer||!mc.level.dimension().location().toString().equals(POCKETS)||mc.screen!=null)return;
+                          if(++ticks>60){
+                              screenshot(mc,"natural-other-pocket");
+                              record("CLIENT_POCKET_ARRIVED type="+selected.found.type+" stars="+selected.found.stars);
+                              finish("NATURAL_OTHER_ENTRY_PASS","Natural "+selected.found.type+" "+selected.found.stars+"-star Bloom at "+selected.found.pos.toShortString()+" on "+selected.found.ground+
+                                " with ordinary integrated non-op empty-hand entry and native ticket. No battle, reward, or return performed.");
+                          }
+                      }
+                  }catch(Exception ex){record("NATIVE_OBSERVER_ERROR "+ex.getClass().getSimpleName()+" "+ex.getMessage());try{screenshot(mc,"failure-screen");}catch(Exception ignored){}throw new IllegalStateException(ex);}
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          package raidbloom.preflight.mixin;
+          
+          import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+          import raidbloom.preflight.Probe;
+          
+          @Mixin(targets="dev.anya.raidblooms.NaturalBloomFeature",remap=false)
+          public abstract class NaturalBloomObserver {
+              @Inject(method="place",at=@At("HEAD"),remap=false,require=1)
+              private void observeAttempt(FeaturePlaceContext<?> context,CallbackInfoReturnable<Boolean> result){
+                  Probe.naturalAttempt();
+              }
+              @Inject(method="place",at=@At("RETURN"),remap=false,require=1)
+              private void observeSuccessfulPlacement(FeaturePlaceContext<?> context,CallbackInfoReturnable<Boolean> result){
+                  if(Boolean.TRUE.equals(result.getReturnValue()))Probe.naturalSucceeded(context);
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/mixin/NaturalBloomObserver.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          {"required":true,"minVersion":"0.8","package":"raidbloom.preflight.mixin","compatibilityLevel":"JAVA_21","mixins":["NaturalBloomObserver"],"injectors":{"defaultRequire":1}}
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/raidbloom-natural-probe.mixins.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          dependencies { compileOnly files(new File(System.getenv("GITHUB_WORKSPACE"),"test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar")) }
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_frame_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-frame-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_frame_probe"
+          version="1"
+          displayName="Disposable Raid Bloom portal observer"
+          [[dependencies.raidbloom_frame_probe]]
+          modId="raidblooms"
+          type="required"
+          versionRange="[0.1.0-dev.15]"
+          ordering="AFTER"
+          side="CLIENT"
+          [[mixins]]
+          config="raidbloom-natural-probe.mixins.json"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          [
+            {
+              "name": "Cobblemon-neoforge-1.8.4+1.21.1.jar",
+              "size": 141635727,
+              "sha512": "060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04",
+              "url": "https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar"
+            },
+            {
+              "name": "iris-neoforge-1.8.14-beta.1+mc1.21.1.jar",
+              "size": 2540723,
+              "sha512": "33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5",
+              "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar"
+            },
+            {
+              "name": "kotlinforforge-5.12.0-all.jar",
+              "size": 7279276,
+              "sha512": "a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8",
+              "url": "https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar"
+            },
+            {
+              "name": "sodium-neoforge-0.8.13+mc1.21.1.jar",
+              "size": 1292934,
+              "sha512": "4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390",
+              "url": "https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar"
+            }
+          ]
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/deps.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from PIL import Image, ImageStat
+          from minecraft_launcher_lib import command, mod_loader, utils
+          
+          if os.name != "nt" or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_REF") != "refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only the existing disposable hosted Windows branch is allowed")
+          root = Path(os.environ["RUNNER_TEMP"]) / "raidbloom-natural-other-entry"
+          game, launcher, frames = (root / n for n in ("game","launcher","frames"))
+          java = Path(os.environ["JAVA_HOME"]) / "bin/java.exe"
+          repo = Path(os.environ["GITHUB_WORKSPACE"])
+          jar = repo / "test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar"
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r = requests.get(url,timeout=(15,150)); r.raise_for_status(); return r.content
+                  except requests.RequestException:
+                      if i==2: raise RuntimeError("Public dependency download failed") from None
+                      time.sleep(2**i)
+          def checked(body, algorithm, digest):
+              if hashlib.new(algorithm,body).hexdigest()!=digest: raise RuntimeError("Public binary digest mismatch")
+              return body
+          def thread_snapshot(pid):
+              # Do not publish raw dumps, paths, launcher arguments, or arbitrary log text.
+              try:
+                  result=subprocess.run([str(java.with_name("jcmd.exe")),str(pid),"Thread.print"],
+                                        capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=15)
+              except (OSError,subprocess.TimeoutExpired):
+                  print("THREAD_SNAPSHOT unavailable",flush=True);return
+              if result.returncode:
+                  print("THREAD_SNAPSHOT unavailable",flush=True);return
+              for block in re.split(r"\r?\n\r?\n",result.stdout):
+                  first=block.splitlines()[0] if block else ""
+                  match=re.match(r'^"(Render thread|Server thread|main)"',first)
+                  if match:
+                      frames_only=re.findall(r"(?m)^\s+at ([A-Za-z0-9_.$/@<>+-]+)\(",block)[:18]
+                      print("THREAD_SNAPSHOT",match.group(1)," | ".join(frames_only),flush=True)
+          
+          def progress_report(seen):
+              progress=frames/"progress.txt"
+              if not progress.is_file():return seen
+              lines=progress.read_text(encoding="utf-8",errors="replace").splitlines()
+              for line in lines[seen:]:
+                  if re.fullmatch(r"[A-Za-z0-9_.=+ -]{1,600}",line) or line.startswith(("NATURAL_FEATURE_SUCCESS ", "NATURAL_RESULT_", "SELECTED_NATURAL_BLOOM ", "WORLDGEN_PLAN ", "FIXTURE_ONLY_POSITION ", "NATIVE_CONTEXT_STATE ", "NATIVE_HUD_", "SERVER_POCKET_ENTRY ", "CLIENT_NATIVE_USE_RESULT ", "NATIVE_OBSERVER_ERROR ")):
+                      print("PORTAL_STAGE",line,flush=True)
+              return len(lines)
+          
+          def main():
+              mods=game/"mods"; mods.mkdir(parents=True)
+              frames.mkdir()
+              checked(jar.read_bytes(),"sha256","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368")
+              assert jar.stat().st_size==315590
+              shutil.copy2(jar,mods/jar.name)
+              print("EXACT_RAID_SHA256 60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368",flush=True)
+              deps=json.loads((root/"deps.json").read_text(encoding="utf-8-sig"))
+              for d in deps:
+                  body=checked(fetch(d["url"]),"sha512",d["sha512"])
+                  assert len(body)==d["size"]
+                  (mods/d["name"]).write_bytes(body)
+                  print("Verified public dependency",d["name"],flush=True)
+              observer=list((root/"probe/build/libs").glob("*.jar")); assert len(observer)==1
+              shutil.copy2(observer[0],mods/observer[0].name)
+              # No shader ZIP, resource pack, profile, save, or token is imported.
+              (game/"config").mkdir()
+              (game/"config/iris.properties").write_text("enableShaders=false\n")
+              (game/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "tutorialStep:none\nnarrator:0\nrenderDistance:5\nsimulationDistance:5\nenableVsync:false\nmaxFps:30\n"
+                  "graphicsMode:0\nparticles:0\nfov:0.0\nsoundCategory_master:0.0\nguiScale:2\n")
+              assert not (game/"saves").exists(), "Fresh native world required"
+              launcher.mkdir()
+              loader=mod_loader.get_mod_loader("neoforge")
+              version=loader.get_installed_version("1.21.1","21.1.249")
+              print("Installing official NeoForge 21.1.249",flush=True)
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              options=utils.generate_test_options()
+              options.update(username="BloomFixture",executablePath=str(java),gameDirectory=str(game),
+                  jvmArguments=["-Xms1G","-Xmx6G","-XX:+UseG1GC","-XX:ActiveProcessorCount=4",f"-Draidbloom.portal={frames}"],
+                  customResolution=True,resolutionWidth="854",resolutionHeight="480")
+              args=command.get_minecraft_command(version,str(launcher),options)
+              assert "--quickPlaySingleplayer" not in args, "Native creation must start from title"
+              print("Launching actual client at title for ordinary survival; developer portal property absent",flush=True)
+              with (root/"client-private-local.log").open("wb") as raw:
+                  p=subprocess.Popen(args,cwd=game,stdout=raw,stderr=subprocess.STDOUT)
+                  try:
+                      started=time.monotonic()
+                      deadline=started+23*60
+                      seen=0; samples=set()
+                      while time.monotonic()<deadline and p.poll() is None:
+                          seen=progress_report(seen)
+                          if (frames/"complete.txt").is_file():break
+                          age=int(time.monotonic()-started)
+                          for sample in (90,240,480,720,1080):
+                              if age>=sample and sample not in samples:
+                                  samples.add(sample)
+                                  print("CLIENT_ELAPSED",age,"progress_lines",seen,flush=True)
+                                  thread_snapshot(p.pid)
+                          time.sleep(3)
+                      seen=progress_report(seen)
+                      if not (frames/"complete.txt").is_file():
+                          thread_snapshot(p.pid) if p.poll() is None else None
+                          print("FINAL_PROGRESS_LINES",seen,flush=True)
+                          # Print only fixed categories, never raw output or credentials.
+                          log=(root/"client-private-local.log").read_text(encoding="utf8",errors="replace")
+                          for marker in ("OpenGL Version","Starting integrated minecraft server","Loading Minecraft","ModLoadingException",
+                                         "MixinApplyError","GLFW error","Iris","Sodium","OutOfMemoryError"):
+                              print("CLIENT_MARKER",marker,marker.lower() in log.lower())
+                          raise RuntimeError("Native portal check did not complete; exit="+str(p.poll()))
+                  finally:
+                      if p.poll() is None:p.kill()
+                      p.wait(timeout=30)
+                      for name in ("natural-other-context","natural-other-context-second","natural-other-hover","natural-other-hover-second","natural-other-pocket","natural-other-entry-unconfirmed","failure-screen"):
+                          file=frames/(name+".png")
+                          if not file.is_file():continue
+                          with Image.open(file) as img:
+                              img.load()
+                              print("NATIVE_OTHER_SCREENSHOT",name,img.size,hashlib.sha256(file.read_bytes()).hexdigest(),flush=True)
+                              if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:
+                                  print("NATIVE_OTHER_BLANK_FRAME",name,flush=True)
+                          encoded=base64.b64encode(file.read_bytes()).decode("ascii")
+                          for index in range(0,len(encoded),4096):
+                              print("OTHER_RAID_PNG_B64",name,index//4096,encoded[index:index+4096],flush=True)
+              receipt=(frames/"receipt.txt").read_text(encoding="utf-8")
+              progress=(frames/"progress.txt").read_text(encoding="utf-8")
+              print("NATURAL_OTHER_RECEIPT",receipt,flush=True)
+              if "OUTCOME=NO_ELIGIBLE_NATURAL_SITE" in receipt:
+                  if "SEARCH_RESULT NO_ELIGIBLE_SAFE_OTHER_TYPE" not in progress:raise RuntimeError("Bounded search receipt missing")
+                  print("BOUNDED_SEARCH_NO_ELIGIBLE_OTHER_TYPE",flush=True)
+                  return
+              for marker in ("SELECTED_NATURAL_BLOOM","SERVER_NORMAL_SURVIVAL_OWNER op=false","CLIENT_NATIVE_EMPTY_HAND_CLICK",
+                             "SERVER_NATURAL_EMPTY_HAND_RIGHT_CLICK","NATIVE_HUD_COMPONENT_MATCH true"):
+                  if marker not in progress:raise RuntimeError("Missing natural different-type evidence: "+marker)
+              for name in ("natural-other-hover","natural-other-hover-second"):
+                  with Image.open(frames/(name+".png")) as img:
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank "+name)
+              if "OUTCOME=ENTRY_UNCONFIRMED" in receipt:
+                  raise RuntimeError("Ordinary entry unconfirmed; no retry requested")
+              for marker in ("SERVER_POCKET_ENTRY","SERVER_NATIVE_TICKET","CLIENT_POCKET_ARRIVED"):
+                  if marker not in progress:raise RuntimeError("Missing actual ordinary entry evidence "+marker)
+              with Image.open(frames/"natural-other-pocket.png") as img:
+                  if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank pocket frame")
+              print("NATURAL_OTHER_ACCESSIBILITY_PASS server received empty hand native click and confirmed pocket",flush=True)
+
+          if __name__=="__main__":
+              main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-natural-other-entry'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile read-only natural entry observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-natural-other-entry'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Start flag-off ordinary survival native client
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-natural-other-entry/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Natural different-type entry check failed' }
+      - name: Preserve natural accessibility receipt and frames
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-dev15-natural-other-entry-evidence
+          path: |
+            ${{ runner.temp }}/raidbloom-natural-other-entry/frames/*.png
+            ${{ runner.temp }}/raidbloom-natural-other-entry/frames/receipt.txt
+            ${{ runner.temp }}/raidbloom-natural-other-entry/frames/complete.txt
+            ${{ runner.temp }}/raidbloom-natural-other-entry/frames/progress.txt
+          if-no-files-found: ignore
+          retention-days: 3
