@@ -1,0 +1,649 @@
+name: Exact Origins Book overview.1 native layout and controls
+on:
+  push:
+    branches: [test/raid-bloom-dev15]
+    paths: ['.github/workflows/raid-bloom-origin-book-overview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: raid-bloom-origin-book-overview
+  cancel-in-progress: false
+jobs:
+  overview:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    runs-on: windows-2022
+    timeout-minutes: 42
+    env:
+      GALLIUM_DRIVER: llvmpipe
+      LP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.8'
+      - name: Prepare native Book overview harness
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Only standard hosted Windows is allowed' }
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-book-overview'
+          New-Item -ItemType Directory -Force -Path "$root/probe/src/main/java/raidbloom/preflight","$root/probe/src/main/resources/META-INF" | Out-Null
+          @'
+          package raidbloom.preflight;
+          
+          import java.nio.file.*;
+          import java.util.*;
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.Screenshot;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.network.chat.contents.TranslatableContents;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.util.FormattedCharSequence;
+          import net.minecraft.world.level.GameType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.fml.loading.FMLEnvironment;
+          import net.neoforged.fml.common.Mod;
+          import net.neoforged.fml.ModList;
+          import net.neoforged.neoforge.common.NeoForge;
+          import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import org.lwjgl.glfw.GLFW;
+          
+          @Mod("raidbloom_book_overview_probe")
+          public final class Probe {
+              private static final Path OUT=Path.of(System.getProperty("raidbloom.overviewEvidence"));
+              private static final String ROLE=System.getProperty("raidbloom.overviewRole");
+              private static final String NAME="OverviewFixture";
+              private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
+              private static final String PASSIVE="anyas_true_origins:cave_dweller";
+              private static final String ACTIVE="anyas_true_origins:futakuchi_onna";
+              private static final String VERSION="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1";
+              private static boolean serverInit,prepared,assignedObserved,escapeObserved;
+              private static CompoundTag chosenTag;
+              private static int serverTicks;
+              private static void log(String line){
+                  try{Files.writeString(OUT.resolve(ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+                  catch(Exception e){throw new IllegalStateException(e);}
+              }
+              private static void mark(String filename){try{Files.writeString(OUT.resolve(filename),"observed\n");}catch(Exception e){throw new IllegalStateException(e);}}
+              private static boolean exists(String filename){return Files.exists(OUT.resolve(filename));}
+              public Probe(){
+                  if(System.getProperty("raidblooms.devPortals")!=null||System.getProperty("anyas_true_origins.farmMountTest")!=null)
+                      throw new IllegalStateException("Gameplay developer properties must be absent");
+                  if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();
+                  else NeoForge.EVENT_BUS.addListener(Probe::serverTick);
+              }
+              private static void requireMods(){
+                  var mods=ModList.get();
+                  for(String id:List.of("anyas_true_origins","raidblooms","cobblemon","cobblemonraiddens","asymmetricbattles","geckolib"))
+                      if(!mods.isLoaded(id))throw new IllegalStateException("Missing "+id);
+                  if(mods.isLoaded("neoorigins"))throw new IllegalStateException("Legacy NeoOrigins unexpected");
+                  String version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
+                  if(!version.equals(VERSION))throw new IllegalStateException("Wrong Origins version "+version);
+                  log("EXACT_OVERVIEW_MOD_VERSION "+version);
+              }
+              @SuppressWarnings({"rawtypes","unchecked"})
+              private static CompoundTag tag(ServerPlayer p)throws Exception{
+                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
+                  var selection=origins.getDeclaredField("SELECTION");selection.setAccessible(true);
+                  return (CompoundTag)p.getData((java.util.function.Supplier)selection.get(null));
+              }
+              private static String assigned(ServerPlayer p)throws Exception{
+                  var method=Class.forName("dev.anya.trueorigins.Selection").getDeclaredMethod("assigned",CompoundTag.class);
+                  method.setAccessible(true);Object id=method.invoke(null,tag(p));return id==null?"none":id.toString();
+              }
+              private static String active(ServerPlayer p)throws Exception{
+                  var method=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
+                  method.setAccessible(true);return (String)method.invoke(null,p);
+              }
+              private static int books(ServerPlayer p){
+                  int count=0;
+                  for(int i=0;i<p.getInventory().getContainerSize();i++){
+                      var stack=p.getInventory().getItem(i);
+                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:origin_book"))count+=stack.getCount();
+                  }return count;
+              }
+              private static void selected(ServerPlayer p)throws Exception{
+                  String id=assigned(p),effective=active(p);
+                  if(!id.equals(ACTIVE)||!effective.equals("futakuchi_onna")||books(p)!=1)
+                      throw new IllegalStateException("Expected one chosen active Futakuchi-onna and one Book");
+                  log("SERVER_ACTIVE_ORIGIN assigned="+id+" active="+effective+" books="+books(p));
+              }
+              private static void serverTick(ServerTickEvent.Post event){
+                  MinecraftServer s=event.getServer();
+                  if(exists("done"))return;
+                  if(!s.isDedicatedServer())throw new IllegalStateException("Dedicated server required");
+                  if(!serverInit){requireMods();serverInit=true;mark("server-started");}
+                  ServerPlayer p=s.getPlayerList().getPlayerByName(NAME);
+                  if(p==null)return;
+                  if(++serverTicks>9000)throw new IllegalStateException("Server observer deadline");
+                  if(p.hasPermissions(2)||p.isSpectator()||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)
+                      throw new IllegalStateException("Ordinary non-OP survival required");
+                  try{
+                      if(!prepared&&serverTicks>35){
+                          if(!assigned(p).equals("none")||books(p)!=1)throw new IllegalStateException("Fresh player and one Book required");
+                          log("SERVER_FRESH_UNASSIGNED survival=true op=false books=1");prepared=true;mark("before");
+                      }
+                      if(prepared&&!assignedObserved&&exists("choice-complete")){
+                          selected(p);chosenTag=tag(p).copy();assignedObserved=true;mark("selected");
+                      }
+                      if(assignedObserved&&!escapeObserved&&exists("details-escaped")){
+                          selected(p);
+                          if(!chosenTag.equals(tag(p)))throw new IllegalStateException("Details Escape changed server selection tag");
+                          log("SERVER_DETAILS_ESCAPE_SELECTION_UNCHANGED");escapeObserved=true;mark("escape-checked");
+                      }
+                      if(escapeObserved&&exists("client-finished")){
+                          selected(p);
+                          if(!chosenTag.equals(tag(p)))throw new IllegalStateException("Readback changed server selection tag");
+                          log("SERVER_BOOK_REOPEN_STATE_PASS");mark("done");
+                      }
+                  }catch(Exception e){log("SERVER_OVERVIEW_ERROR "+e);throw new IllegalStateException(e);}
+              }
+              private static final class ClientSide {
+                  static int stage,wait,ticks,announcements,normalWidth,compactWidth;
+                  static int sweptPages;
+                  static boolean initialized,requested,toastLogged;
+                  static String lastScreen="";
+                  static KeyMapping ultimate;
+                  static final Set<String> swept=new LinkedHashSet<>();
+                  static void install(){
+                      NeoForge.EVENT_BUS.addListener(ClientSide::tick);
+                      NeoForge.EVENT_BUS.addListener(ClientSide::chat);
+                  }
+                  static void chat(ClientChatReceivedEvent.System e){
+                      String text=e.getMessage().getString();
+                      if(text.startsWith(NAME+" chose ")){
+                          announcements++;log("NATIVE_CHOICE_ANNOUNCEMENT count="+announcements+" "+text);
+                          if(announcements>1)throw new IllegalStateException("Duplicate native choice announcement");
+                      }
+                  }
+                  static Object field(Object o,String name)throws Exception{
+                      var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);
+                  }
+                  static Object invoke(Object o,String method)throws Exception{
+                      var m=o.getClass().getDeclaredMethod(method);m.setAccessible(true);return m.invoke(o);
+                  }
+                  static int number(Object screen,String name)throws Exception{return (Integer)field(screen,name);}
+                  static String view(Screen screen)throws Exception{return invoke(field(screen,"packet"),"view").toString();}
+                  static List<?> entries(Screen screen)throws Exception{return (List<?>)field(screen,"entries");}
+                  static String entry(Screen screen)throws Exception{
+                      return invoke(entries(screen).get(number(screen,"page")),"id").toString();
+                  }
+                  static Button button(Screen screen,String key,String fallback){
+                      for(var child:screen.children())if(child instanceof Button b&&b.visible&&b.active){
+                          var t=b.getMessage().getContents();
+                          if((t instanceof TranslatableContents k&&k.getKey().equals(key))||b.getMessage().getString().equals(fallback))return b;
+                      }return null;
+                  }
+                  static Button choose(Screen screen){return button(screen,"book.anyas_true_origins.choose","Choose this Origin");}
+                  static void press(Screen screen,String key,String fallback){
+                      Button b=button(screen,key,fallback);
+                      if(b==null)throw new IllegalStateException("Native button unavailable: "+key);
+                      b.onPress();
+                  }
+                  static String text(FormattedCharSequence seq){
+                      StringBuilder b=new StringBuilder();
+                      seq.accept((index,style,cp)->{b.appendCodePoint(cp);return true;});
+                      return b.toString();
+                  }
+                  static List<String> summary(Screen screen)throws Exception{
+                      var result=new ArrayList<String>();
+                      for(Object c:(List<?>)field(screen,"currentSummary"))result.add(((Component)c).getString());
+                      return result;
+                  }
+                  @SuppressWarnings("unchecked")
+                  static List<FormattedCharSequence> lines(Screen screen,String key)throws Exception{
+                      return (List<FormattedCharSequence>)field(screen,key);
+                  }
+                  static int overviewPages(Screen screen)throws Exception{
+                      int per=number(screen,"linesPerPage"),count=lines(screen,"overviewLines").size();
+                      return (count+per-1)/per;
+                  }
+                  static void capture(Minecraft mc,String name)throws Exception{
+                      try(var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())){image.writeToFile(OUT.resolve(name+".png"));}
+                  }
+                  static void inspect(Minecraft mc,Screen screen,String label,boolean requireOverview)throws Exception{
+                      int left=number(screen,"left"),top=number(screen,"top"),width=number(screen,"bookWidth"),height=number(screen,"bookHeight");
+                      int textPage=number(screen,"textPage"),per=number(screen,"linesPerPage"),ovPages=overviewPages(screen);
+                      boolean overview=textPage<ovPages;
+                      List<FormattedCharSequence> wrapped=lines(screen,overview?"overviewLines":"lines");
+                      int start=(overview?textPage:textPage-ovPages)*per,end=Math.min(wrapped.size(),start+per);
+                      int center=left+width/2,available=width/2-24;
+                      int visibleWidth=0,buttonTop=top+height,guiW=mc.getWindow().getGuiScaledWidth(),guiH=mc.getWindow().getGuiScaledHeight();
+                      boolean fit=left>=0&&top>=0&&left+width<=guiW&&top+height<=guiH&&start>=0&&end>start&&(!requireOverview||overview);
+                      var buttons=new ArrayList<Button>();
+                      for(var child:screen.children())if(child instanceof Button b&&b.visible){
+                          buttons.add(b);
+                          if(b.getX()>=center)buttonTop=Math.min(buttonTop,b.getY());
+                          fit &= b.getX()>=left&&b.getY()>=top&&b.getX()+b.getWidth()<=left+width&&b.getY()+b.getHeight()<=top+height;
+                          log("VISIBLE_BUTTON "+label+" "+b.getMessage().getString()+" active="+b.active+" bounds="+b.getX()+","+b.getY()+","+b.getWidth()+","+b.getHeight());
+                      }
+                      for(int i=0;i<buttons.size();i++)for(int k=i+1;k<buttons.size();k++){
+                          Button a=buttons.get(i),b=buttons.get(k);
+                          boolean overlap=a.getX()<b.getX()+b.getWidth()&&b.getX()<a.getX()+a.getWidth()&&
+                              a.getY()<b.getY()+b.getHeight()&&b.getY()<a.getY()+a.getHeight();
+                          fit &= !overlap;
+                      }
+                      for(int i=Math.max(0,start);i<end;i++){
+                          FormattedCharSequence line=wrapped.get(i);int lineWidth=mc.font.width(line);
+                          visibleWidth=Math.max(visibleWidth,lineWidth);
+                          fit &= lineWidth<=available;
+                          log("RENDERED_LINE "+label+" index="+i+" pixels="+lineWidth+" text="+text(line));
+                      }
+                      int textBottom=top+30+(end-start)*9;
+                      fit &= textBottom<=buttonTop;
+                      log("BOOK_LAYOUT "+label+" origin="+entry(screen)+" view="+view(screen)+" gui="+guiW+"x"+guiH+
+                          " framebuffer="+mc.getWindow().getWidth()+"x"+mc.getWindow().getHeight()+" book="+width+"x"+height+
+                          " page="+textPage+" overviewPages="+ovPages+" lines="+(end-start)+"/"+per+
+                          " maxWidth="+visibleWidth+"/"+available+" textBottom="+textBottom+" buttonTop="+buttonTop+" fit="+fit);
+                      log("SUMMARY_COMPONENTS "+label+" "+summary(screen));
+                      if(!fit){capture(mc,"layout-failure");throw new IllegalStateException("Book layout did not fit: "+label);}
+                  }
+                  static void expected(Screen screen,String expectedPower,String expectedKey,String expectedLimit)throws Exception{
+                      List<String> actual=summary(screen);
+                      if(!actual.contains(expectedPower)||!actual.contains(expectedKey)||!actual.contains(expectedLimit))
+                          throw new IllegalStateException("Expected rendered overview components absent: "+actual);
+                  }
+                  static void requireEntry(Screen screen,String id)throws Exception{
+                      if(!entry(screen).equals(id))throw new IllegalStateException("Expected "+id+"; got "+entry(screen));
+                  }
+                  static void passive(Screen screen)throws Exception{
+                      requireEntry(screen,PASSIVE);
+                      expected(screen,"Passive: Shelter restores pace","No custom ability key","Limit: Open daylight slows you.");
+                  }
+                  static void active(Screen screen,String key)throws Exception{
+                      requireEntry(screen,ACTIVE);
+                      expected(screen,"Ultimate: Devour of Worlds","Key: "+key,"Limit: Server gated; hits spend reserve.");
+                  }
+                  static KeyMapping ultimate(Minecraft mc){
+                      for(KeyMapping mapping:mc.options.keyMappings)if(mapping.getName().equals("key.anyas_true_origins.ultimate"))return mapping;
+                      throw new IllegalStateException("Actual Origin ultimate mapping missing");
+                  }
+                  static void bindJ(){
+                      ultimate.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_J));KeyMapping.resetMapping();
+                  }
+                  static void unbind(){
+                      ultimate.setKey(InputConstants.UNKNOWN);KeyMapping.resetMapping();
+                  }
+                  static void nextStage(int value){stage=value;wait=0;}
+                  static void tick(ClientTickEvent.Post event){
+                      var mc=Minecraft.getInstance();
+                      if(exists("done")){mc.stop();return;}
+                      if(mc.player==null||mc.level==null)return;
+                      if(++ticks>9000)throw new IllegalStateException("Native Book observer deadline");
+                      if(!initialized){requireMods();initialized=true;mark("client-connected");}
+                      var screen=mc.screen;
+                      String screenName=screen==null?"none":screen.getClass().getName();
+                      if(!lastScreen.equals(screenName)){lastScreen=screenName;log("NATIVE_SCREEN "+screenName);}
+                      boolean open=screenName.equals(BOOK);
+                      if(open){
+                          // Use the real game toast manager so unrelated first-join notifications do not hide Book pixels.
+                          mc.getToasts().clear();
+                          if(!toastLogged){toastLogged=true;log("DISMISSED_TRANSIENT_TOASTS_FOR_NATIVE_FRAME");}
+                      }
+                      wait++;
+                      try{
+                          if(stage==0){
+                              if(open&&exists("before")&&wait>100){
+                                  if(!view(screen).equals("WELCOME")||choose(screen)==null)throw new IllegalStateException("Fresh welcome chooser missing");
+                                  normalWidth=mc.getWindow().getGuiScaledWidth();passive(screen);
+                                  inspect(mc,screen,"normal-passive",true);capture(mc,"normal-passive");
+                                  press(screen,"book.anyas_true_origins.next","Next");nextStage(1);
+                              }else if(!open&&screen==null&&wait>180&&exists("before")&&!requested){
+                                  requested=true;mc.player.connection.sendCommand("trueorigins book");
+                              }return;
+                          }
+                          if(stage==1&&open&&wait>45){
+                              ultimate=ultimate(mc);String original=ultimate.isUnbound()?"Not bound":ultimate.getTranslatedKeyMessage().getString();
+                              active(screen,original);inspect(mc,screen,"normal-default",true);capture(mc,"normal-default");
+                              log("ACTUAL_DEFAULT_ULTIMATE "+original);bindJ();nextStage(2);return;
+                          }
+                          if(stage==2&&open&&wait>45){
+                              if(ultimate.isUnbound()||!ultimate.getTranslatedKeyMessage().getString().equalsIgnoreCase("J"))
+                                  throw new IllegalStateException("Remapped key did not change actual client mapping");
+                              active(screen,ultimate.getTranslatedKeyMessage().getString());
+                              inspect(mc,screen,"normal-remapped",true);capture(mc,"normal-remapped");
+                              unbind();nextStage(3);return;
+                          }
+                          if(stage==3&&open&&wait>45){
+                              if(!ultimate.isUnbound())throw new IllegalStateException("Actual ultimate key is still bound");
+                              active(screen,"Not bound");inspect(mc,screen,"normal-unbound",true);capture(mc,"normal-unbound");
+                              bindJ();GLFW.glfwSetWindowSize(mc.getWindow().getWindow(),640,480);nextStage(4);return;
+                          }
+                          if(stage==4&&open&&wait>60&&mc.getWindow().getGuiScaledWidth()<=330){
+                              compactWidth=mc.getWindow().getGuiScaledWidth();
+                              if(compactWidth>=normalWidth)throw new IllegalStateException("Compact GUI did not shrink");
+                              active(screen,ultimate.getTranslatedKeyMessage().getString());
+                              inspect(mc,screen,"compact-active",true);capture(mc,"compact-active");
+                              press(screen,"book.anyas_true_origins.previous","Previous");nextStage(5);return;
+                          }
+                          if(stage==4&&wait>260)throw new IllegalStateException("Native window resize did not reach compact GUI");
+                          if(stage==5&&open&&wait>40){
+                              passive(screen);inspect(mc,screen,"compact-passive",true);capture(mc,"compact-passive");
+                              nextStage(6);return;
+                          }
+                          if(stage==6&&open&&wait>10){
+                              String id=entry(screen);int page=number(screen,"textPage"),pages=overviewPages(screen);
+                              if(pages==0){
+                                  log("COMPACT_SUMMARY_UNSUPPORTED "+id);
+                                  inspect(mc,screen,"compact-"+id.replace(':','-')+"-details",false);
+                              }else{
+                                  inspect(mc,screen,"compact-"+id.replace(':','-')+"-overview-"+page,true);sweptPages++;
+                                  if(id.endsWith(":rokurokubi")||id.endsWith(":cow")||id.endsWith(":farm"))
+                                      capture(mc,"compact-"+id.substring(id.indexOf(':')+1)+"-page-"+page);
+                              }
+                              if(page+1<pages){
+                                  press(screen,"book.anyas_true_origins.more","Read on");wait=0;return;
+                              }
+                              swept.add(id);
+                              Button next=button(screen,"book.anyas_true_origins.next","Next");
+                              if(next!=null){next.onPress();wait=0;return;}
+                              if(swept.size()!=entries(screen).size())throw new IllegalStateException("Did not inspect every available compact Origin");
+                              log("COMPACT_SWEEP origin_count="+swept.size()+" overview_pages="+sweptPages+" ids="+swept);nextStage(7);return;
+                          }
+                          if(stage==7&&open&&wait>10){
+                              if(!entry(screen).equals(ACTIVE)){
+                                  press(screen,"book.anyas_true_origins.previous","Previous");wait=0;return;
+                              }
+                              Button choose=choose(screen);
+                              if(choose==null)throw new IllegalStateException("Actual eligible choose button unavailable");
+                              active(screen,ultimate.getTranslatedKeyMessage().getString());
+                              choose.onPress();log("NATIVE_CHOOSE_ONCE "+ACTIVE);nextStage(8);return;
+                          }
+                          if(stage==8&&!open&&screen==null&&announcements==1&&wait>40){
+                              mark("choice-complete");nextStage(9);return;
+                          }
+                          if(stage==9&&!open&&screen==null&&exists("selected")){
+                              mc.player.connection.sendCommand("trueorigins book");nextStage(10);return;
+                          }
+                          if(stage==10&&open&&wait>40){
+                              if(!view(screen).equals("READ")||choose(screen)!=null)throw new IllegalStateException("Known Origin must open read-only Book");
+                              active(screen,ultimate.getTranslatedKeyMessage().getString());
+                              inspect(mc,screen,"selected-overview-"+number(screen,"textPage"),true);
+                              Button details=button(screen,"book.anyas_true_origins.details","Details");
+                              if(details!=null){capture(mc,"selected-before-details");details.onPress();nextStage(11);return;}
+                              press(screen,"book.anyas_true_origins.more","Read on");wait=0;return;
+                          }
+                          if(stage==11&&open&&wait>40){
+                              if(number(screen,"textPage")<overviewPages(screen))throw new IllegalStateException("Details button did not open long description");
+                              inspect(mc,screen,"selected-details",false);capture(mc,"selected-details");
+                              if(!screen.shouldCloseOnEsc()||!screen.keyPressed(GLFW.GLFW_KEY_ESCAPE,0,0))
+                                  throw new IllegalStateException("Ordinary Details Escape was rejected");
+                              log("NATIVE_DETAILS_ESCAPE_HANDLED");nextStage(12);return;
+                          }
+                          if(stage==12&&!open&&screen==null&&wait>20){mark("details-escaped");nextStage(13);return;}
+                          if(stage==13&&!open&&screen==null&&exists("escape-checked")){
+                              mc.player.connection.sendCommand("trueorigins book");nextStage(14);return;
+                          }
+                          if(stage==14&&open&&wait>60){
+                              if(!view(screen).equals("READ")||number(screen,"textPage")!=0||choose(screen)!=null||announcements!=1)
+                                  throw new IllegalStateException("Reopened Book did not return to same read-only Overview");
+                              active(screen,ultimate.getTranslatedKeyMessage().getString());
+                              inspect(mc,screen,"reopened-overview",true);capture(mc,"reopened-overview");
+                              log("NATIVE_DETAILS_REOPEN_OVERVIEW_PASS announcements=1");mark("client-finished");nextStage(15);
+                          }
+                      }catch(Exception e){log("NATIVE_OVERVIEW_ERROR stage="+stage+" "+e);throw new IllegalStateException(e);}
+                  }
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          plugins {
+              id 'java-library'
+              id 'net.neoforged.moddev' version '2.0.148'
+          }
+          java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+          neoForge {
+              version = '21.1.249'
+              mods { raidbloom_book_overview_probe { sourceSet(sourceSets.main) } }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/build.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+          rootProject.name = 'raidbloom-book-overview-probe'
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/settings.gradle", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          modLoader="javafml"
+          loaderVersion="[4,)"
+          license="MIT"
+          [[mods]]
+          modId="raidbloom_book_overview_probe"
+          version="1"
+          displayName="Disposable native Book overview observer"
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          import base64, hashlib, os, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+          from minecraft_launcher_lib import command, mod_loader, utils
+          from PIL import Image, ImageStat
+          
+          if os.name!="nt" or os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("GITHUB_REF")!="refs/heads/test/raid-bloom-dev15":
+              raise SystemExit("Only bounded public hosted branch permitted")
+          root=Path(os.environ["RUNNER_TEMP"])/"raidbloom-book-overview"
+          repo=Path(os.environ["GITHUB_WORKSPACE"]);java=Path(os.environ["JAVA_HOME"])/"bin/java.exe"
+          frames=root/"frames";shared=root/"shared";launcher=root/"launcher";server=root/"dedicated";client=root/"client"
+          common=[
+              ("Cobblemon-neoforge-1.8.4+1.21.1.jar","https://cdn.modrinth.com/data/MdwFAVRL/versions/xsVHrAsY/Cobblemon-neoforge-1.8.4%2B1.21.1.jar","sha512","060579fb8ac67ddd131c9cc9076ef512cda9e66e7a584c7c82326be9ef0cbb69ce6c99ff772aa78f990dc1b771bac02f3bbba68a9c7ff68c557009c64f733d04"),
+              ("kotlinforforge-5.12.0-all.jar","https://mediafilez.forgecdn.net/files/8335/665/kotlinforforge-5.12.0-all.jar","sha512","a72aac9116f556a33494951fa30f6465da37fb58b2fffa1860feb6d5760bce8e636c32a7350c2eae50651c16405740cca0d94ba1b3a1ba5f87fe014dd941a3f8"),
+              ("cobblemonraiddens-neoforge-0.14.5-1.21.1.jar","https://edge.forgecdn.net/files/10110/130/cobblemonraiddens-neoforge-0.14.5-1.21.1.jar","sha256","727ef6f46f9fa468f5c817c67163826516c92b84f2eb4ebd3128a928b82d2992"),
+              ("asymmetricbattles-neoforge-1.5.5-1.21.1.jar","https://edge.forgecdn.net/files/10107/731/asymmetricbattles-neoforge-1.5.5-1.21.1.jar","sha256","9a369734efb8cb1326ea9ca3ddfbca7a5134cc1415ac341a86f9fe07be3d42c7"),
+              ("geckolib-neoforge-1.21.1-4.9.3.jar","https://edge.forgecdn.net/files/8893/490/geckolib-neoforge-1.21.1-4.9.3.jar","sha256","20a1995e4074f387ff549e2c57ea79dd7d41ee83c6afb9dd6a6e840e592d1c47"),
+          ]
+          
+          
+          graphics=[
+              ("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar","https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar","sha512","33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5"),
+              ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
+          ]
+          
+          
+          pins=[
+              ("test-builds/raid-bloom/dev.15/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.15.jar","60e7d94cdbbccb69073b15b44adf9df7d392a7a87ebe3794f45db0550b600368",315590),
+              ("test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar","92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a",724636),
+          ]
+          def note(msg):
+              print(msg,flush=True)
+              with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
+          
+          def checked(body,alg,digest,filename):
+              actual=hashlib.new(alg,body).hexdigest()
+              if actual!=digest:raise RuntimeError(f"Digest mismatch for {filename}: {actual}")
+              note(f"VERIFIED {filename} {alg}={actual}")
+              return body
+          
+          def fetch(url):
+              for i in range(3):
+                  try:
+                      r=requests.get(url,timeout=(20,180));r.raise_for_status();return r.content
+                  except requests.RequestException:
+                      if i==2:raise RuntimeError(f"Official public download failed: {url}") from None
+                      time.sleep(2**i)
+          
+          
+          
+          def prepare():
+              for path in (frames,shared,launcher,server,client):path.mkdir()
+              for filename,url,algorithm,digest in common+graphics:
+                  (shared/filename).write_bytes(checked(fetch(url),algorithm,digest,filename))
+              for path,sha,size in pins:
+                  jar=repo/path; body=checked(jar.read_bytes(),"sha256",sha,jar.name)
+                  if len(body)!=size:raise RuntimeError(f"Input size mismatch: {jar.name}")
+                  (shared/jar.name).write_bytes(body)
+                  note(f"EXACT_INPUT_SIZE {jar.name} bytes={size}")
+              obs=list((root/"probe/build/libs").glob("*.jar"));assert len(obs)==1
+              shutil.copy2(obs[0],shared/"probe.jar")
+              installer=shared/"neoforge-installer.jar"
+              installer.write_bytes(checked(fetch("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.249/neoforge-21.1.249-installer.jar"),"sha256","d88b448eab73cd65bdf1720844a4828262de30a15fc71bd04dd81acc61c5399a",installer.name))
+              for folder,render in ((server,False),(client,True)):
+                  mods=folder/"mods";mods.mkdir()
+                  names=[item[0] for item in common]+[Path(path).name for path,_,_ in pins]+["probe.jar"]
+                  if render:names += [item[0] for item in graphics]
+                  for filename in names:os.link(shared/filename,mods/filename)
+              with (frames/"installer.log").open("wb") as log:
+                  subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+              (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
+              (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=1\ngamemode=survival\n"
+                  "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
+              (client/"config").mkdir()
+              (client/"config/iris.properties").write_text("enableShaders=false\n")
+              (client/"options.txt").write_text("version:3955\nonboardAccessibility:false\npauseOnLostFocus:false\n"
+                  "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
+                  "enableVsync:false\nmaxFps:30\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
+              loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              return version
+          
+          def report(seen):
+              for role in ("server","client"):
+                  path=frames/f"{role}.log"
+                  if not path.is_file():continue
+                  lines=path.read_text(encoding="utf8",errors="replace").splitlines()
+                  for line in lines[seen.get(role,0):]:note(f"OVERVIEW {role} {line}")
+                  seen[role]=len(lines)
+          
+          def wait_marker(marker,processes,seen,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  report(seen)
+                  if (frames/marker).exists():return
+                  for role,p in processes.items():
+                      if p.poll() is not None:raise RuntimeError(f"{role} stopped before {marker}: exit={p.returncode}")
+                  time.sleep(2)
+              raise TimeoutError(marker)
+          
+          def assert_flags(args):
+              prohibited=("raidblooms.devPortals","anyas_true_origins.farmMountTest")
+              for key in ("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"):
+                  if any(flag in os.getenv(key,"") for flag in prohibited):raise RuntimeError("Unexpected developer property")
+              if any(flag in arg for arg in args for flag in prohibited):raise RuntimeError("Unexpected developer property")
+          
+          def screenshots():
+              invalid=[]
+              for file in sorted(frames.glob("*.png")):
+                  try:
+                      with Image.open(file) as img:
+                          img.load()
+                          if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError(f"Blank native screenshot: {file.name}")
+                          note(f"NATIVE_BOOK_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
+                      payload=base64.b64encode(file.read_bytes()).decode("ascii")
+                      for i in range(0,len(payload),4000):print(f"OVERVIEW_PNG_B64 {file.name} {i//4000} {payload[i:i+4000]}",flush=True)
+                  except Exception as error:
+                      note(f"SCREENSHOT_READ_ERROR {file.name} {error}");invalid.append(file.name)
+              if invalid:raise RuntimeError(f"Invalid native screenshot files: {invalid}")
+          
+          def main():
+              version=prepare()
+              processes={};logs={};seen={}
+              server_args=[str(java),"-Xms1G","-Xmx4G","-XX:ActiveProcessorCount=2",
+                  f"-Draidbloom.overviewEvidence={frames}","-Draidbloom.overviewRole=server",
+                  "@"+str(server/"libraries/net/neoforged/neoforge/21.1.249/win_args.txt"),"nogui"]
+              assert_flags(server_args)
+              try:
+                  logs["server"]=(frames/"server-runtime.log").open("wb")
+                  processes["server"]=subprocess.Popen(server_args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
+                  wait_marker("server-started",processes,seen,420)
+                  opts=utils.generate_test_options()
+                  opts.update(username="OverviewFixture",executablePath=str(java),gameDirectory=str(client),
+                      jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
+                          f"-Draidbloom.overviewEvidence={frames}","-Draidbloom.overviewRole=client"],
+                      customResolution=True,resolutionWidth="854",resolutionHeight="480")
+                  args=command.get_minecraft_command(version,str(launcher),opts);assert_flags(args)
+                  args.extend(["--quickPlayMultiplayer","127.0.0.1:25565"])
+                  logs["client"]=(frames/"client-runtime.log").open("wb")
+                  processes["client"]=subprocess.Popen(args,cwd=client,stdout=logs["client"],stderr=subprocess.STDOUT)
+                  wait_marker("done",processes,seen,900)
+                  processes["client"].wait(timeout=120)
+                  if processes["client"].returncode!=0:raise RuntimeError("Native client shutdown failure")
+                  processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
+                  processes["server"].wait(timeout=150)
+                  if processes["server"].returncode!=0:raise RuntimeError("Dedicated shutdown failure")
+                  report(seen)
+                  required=("normal-passive.png","normal-default.png","normal-remapped.png","normal-unbound.png","compact-active.png","compact-passive.png",
+                            "selected-before-details.png","selected-details.png","reopened-overview.png")
+                  if any(not (frames/n).is_file() for n in required):raise RuntimeError("Missing native required frame")
+                  receipt=(frames/"receipt.log").read_text()
+                  if "COMPACT_SWEEP" not in receipt or "SERVER_BOOK_REOPEN_STATE_PASS" not in receipt:
+                      raise RuntimeError("Missing native sweep or server unchanged-state proof")
+                  note("PASS actual Book overview ability, limits, passive wording, live remapped and unbound key, compact rendered pagination, one ordinary choice, Details Escape and readback reopen")
+                  note("LIMIT isolated native client/server fixture only; no full Unyielding, released build, Afterglow, Raid Bloom gameplay or live server tested")
+              finally:
+                  report(seen)
+                  for role,p in reversed(list(processes.items())):
+                      if p.poll() is None:
+                          if role=="server":
+                              try:p.stdin.write(b"stop\n");p.stdin.flush();p.wait(timeout=60)
+                              except (OSError,subprocess.TimeoutExpired):p.kill()
+                          else:p.kill()
+                      p.wait(timeout=30)
+                  for log in logs.values():log.close()
+                  if not (frames/"done").exists():
+                      for role in ("server","client"):
+                          path=frames/f"{role}-runtime.log"
+                          if path.exists():
+                              print(f"{role} LAST RUNTIME LINES",flush=True)
+                              print("\n".join(path.read_text(encoding="utf8",errors="replace").splitlines()[-60:]),flush=True)
+                  screenshots()
+          
+          if __name__=="__main__":main()
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
+
+      - name: Install pinned public Mesa and Gradle
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-book-overview'
+          $mesa = Join-Path $root 'mesa.7z'
+          curl.exe -fsSL --retry 3 'https://github.com/pal1000/mesa-dist-win/releases/download/25.1.9/mesa3d-25.1.9-release-msvc.7z' -o $mesa
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $mesa).Hash.ToLowerInvariant() -ne 'dd83c3c4cc4d7706c9e21b277388447a2fc5367b0912f9ee45621e36aeb3b7d2') { throw 'Mesa checksum mismatch' }
+          & 7z x -y "-o$root/graphics" $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath "$root/graphics" -Filter 'opengl32.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (-not $driver) { throw 'Missing x64 Mesa' }
+          Copy-Item -Path (Join-Path $driver.Directory.FullName '*.dll') -Destination (Join-Path $env:JAVA_HOME 'bin')
+          curl.exe -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip' -o "$root/gradle.zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
+          & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
+      - name: Compile native Book overview observer
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'raidbloom-book-overview'
+          & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
+          if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
+      - name: Verify rendered Book overview, key bindings, sizing and Details
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
+          python "$env:RUNNER_TEMP/raidbloom-book-overview/run.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Book overview verification failed' }
+      - name: Preserve native Book screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-origins-book-overview-evidence
+          path: |
+            ${{ runner.temp }}/raidbloom-book-overview/frames/*.png
+            ${{ runner.temp }}/raidbloom-book-overview/frames/*.log
+            ${{ runner.temp }}/raidbloom-book-overview/frames/*.json
+          if-no-files-found: ignore
+          retention-days: 3
