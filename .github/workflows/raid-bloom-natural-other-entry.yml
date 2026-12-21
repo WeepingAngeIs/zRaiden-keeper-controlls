@@ -1,4 +1,4 @@
-name: Exact dev15 natural different-type Survival entry and readability
+name: Exact dev15 natural Rock Survival entry and return
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.8'
-      - name: Prepare bounded natural different-type entry observer
+      - name: Prepare exact natural Rock entry and return observer
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -98,6 +98,7 @@ jobs:
                   record("DEVELOPER_PORTAL_PROPERTY_ABSENT");
                   NeoForge.EVENT_BUS.addListener(Probe::tick);
                   NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,Probe::observeEntry);
+                  NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,Probe::observeExit);
                   NeoForge.EVENT_BUS.addListener(Probe::serverTick);
                   NeoForge.EVENT_BUS.addListener(Probe::nativeMessage);
               }
@@ -183,15 +184,19 @@ jobs:
               private static final String BLOCK="raidblooms:bloom", POCKETS="raidblooms:raid_pockets";
               private static final AtomicInteger ATTEMPTS=new AtomicInteger(),SUCCESSES=new AtomicInteger();
               private static final Queue<Found> DISCOVERED=new ConcurrentLinkedQueue<>();
-              private static final List<ChunkPos> SEARCH=new ArrayList<>();
-              private static final int START_REQUEST_CURSOR=57;
+              private static final BlockPos ROCK=new BlockPos(320,63,-168);
               private static int requested,otherCandidates,verifiedCandidates,serverStage,serverWait;
-              private static long deadline;
+              private static boolean targetRequested;
+              private static int returnWait,exitClientTicks,returnClientTicks;
+              private static String lastExitState="";
               private static boolean initialized;
               private static volatile boolean searchFinished,farPositioned,nearPositioned,farCaptured,nearCaptured,entryEventSeen,enteredServer;
               private static volatile Site selected;
               private static volatile UUID fixtureId;
-              private static volatile double entryX,entryY,entryZ;
+              private static volatile double entryX,entryY,entryZ,ticketX,ticketY,ticketZ;
+              private static volatile float entryHealth;
+              private static volatile boolean exitReady,exitEventSeen,exitUnloaded,returnedServer;
+              private static boolean releasedShift;
               private static int farTicks,nearTicks,entryTicks;
               private static boolean emptySlotInput,entryFrame;
               public record Found(BlockPos pos,String type,String stars,String state,String biome,String ground){}
@@ -214,7 +219,6 @@ jobs:
                   SUCCESSES.incrementAndGet();DISCOVERED.add(found);
                   record("NATURAL_FEATURE_SUCCESS pos="+pos.toShortString()+" type="+found.type+" stars="+found.stars+" biome="+biome+" ground="+found.ground+" state="+found.state);
               }
-              private static boolean eligibleType(String type){return !type.equals("water")&&!type.equals("steel");}
               private static boolean ordinary(ServerPlayer p){
                   var s=p.serverLevel().getServer();
                   return !s.isDedicatedServer()&&s.isSingleplayerOwner(p.getGameProfile())&&!p.hasPermissions(2)&&!p.isSpectator()&&
@@ -236,20 +240,8 @@ jobs:
                   if(!ordinary(p))throw new IllegalStateException("Ordinary non-op integrated owner required");
                   fixtureId=p.getUUID();
                   ChunkPos center=new ChunkPos(level.getSharedSpawnPos());
-                  // Keep the original ordered outer rings from run 50689589723.
-                  // Its 57 completed direct requests leave zero-based cursor 57 as the next request.
-                  for(int radius=14;radius<=22;radius++){
-                      for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++){
-                          if(Math.max(Math.abs(dx),Math.abs(dz))==radius)SEARCH.add(new ChunkPos(center.x+dx,center.z+dz));
-                      }
-                  }
-                  if(SEARCH.size()!=1296)throw new IllegalStateException("Unexpected bounded outer-ring requests");
-                  ChunkPos first=SEARCH.get(START_REQUEST_CURSOR);
-                  if(first.x!=1||first.z!=-14)throw new IllegalStateException("Resume cursor does not match recorded seed-123 plan");
-                  deadline=System.nanoTime()+12L*60*1_000_000_000;
-                  record("WORLDGEN_PLAN seed=123 spawn_chunk="+center.x+","+center.z+" rings=14-22 plan_chunks="+SEARCH.size()+
-                      " start_request_cursor="+START_REQUEST_CURSOR+" first_chunk="+first.x+","+first.z+
-                      " max_full_chunk_requests="+(SEARCH.size()-START_REQUEST_CURSOR)+" max_search_minutes=12 exclude_water_steel_at_selection=true");
+                  if(center.x!=0||center.z!=0)throw new IllegalStateException("Unexpected seed-123 spawn chunk");
+                  record("WORLDGEN_PLAN seed=123 target_rock_pos=320,63,-168 target_chunk=20,-11 max_full_chunk_requests=1 prior_run=50713736417");
                   record("SERVER_NORMAL_SURVIVAL_OWNER op=false developer_flag_absent=true no_party_or_item_grant=true");
                   initialized=true;
               }
@@ -305,29 +297,28 @@ jobs:
                   stage=4;
               }
               private static void search(ServerLevel level){
-                  int cursor=START_REQUEST_CURSOR+requested;
                   Found result;
                   while((result=DISCOVERED.poll())!=null){
-                      if(!eligibleType(result.type)){
-                          record("EXCLUDED_KNOWN_ELEMENT "+result.type+" pos="+result.pos.toShortString());continue;
+                      if(!result.pos.equals(ROCK))continue;
+                      if(!result.type.equals("rock")||!result.stars.equals("1")||!result.biome.equals("minecraft:taiga")||!result.ground.equals("minecraft:grass_block")){
+                          record("ROCK_NATURAL_SITE_CHANGED type="+result.type+" stars="+result.stars+" biome="+result.biome+" ground="+result.ground);
+                          searchFinished=true;finish("ROCK_SITE_UNCONFIRMED","Recorded natural Rock site changed. No interaction.");return;
                       }
                       otherCandidates++;Site site=verify(level,result);
                       if(site!=null){
                           selected=site;searchFinished=true;
-                          record("SEARCH_RESULT DIFFERENT_NATURAL_TYPE full_chunk_requests="+requested+" next_request_cursor="+cursor+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates);
+                          record("SEARCH_RESULT KNOWN_NATURAL_ROCK full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates);
                           record("SELECTED_NATURAL_BLOOM type="+result.type+" stars="+result.stars+" pos="+result.pos.toShortString()+" biome="+result.biome+" ground="+result.ground);
                           return;
                       }
+                      searchFinished=true;finish("ROCK_SITE_UNCONFIRMED","Rock feature observed but completed chunk or safe sightline failed. No interaction.");return;
                   }
-                  if(cursor>=SEARCH.size()||System.nanoTime()>=deadline){
-                      searchFinished=true;
-                      record("SEARCH_RESULT NO_ELIGIBLE_SAFE_OTHER_TYPE full_chunk_requests="+requested+" next_request_cursor="+cursor+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates+" verified="+verifiedCandidates);
-                      if(ATTEMPTS.get()==0)throw new IllegalStateException("No natural feature invocation observed");
-                      finish("NO_ELIGIBLE_NATURAL_SITE","Bounded natural search completed without a safe naturally generated type other than Water or Steel. No entry interaction.");
-                      return;
+                  if(!targetRequested){
+                      targetRequested=true;requested++;level.getChunk(ROCK.getX()>>4,ROCK.getZ()>>4);return;
                   }
-                  ChunkPos pos=SEARCH.get(cursor);requested++;level.getChunk(pos.x,pos.z);
-                  if(requested%128==0)record("SEARCH_PROGRESS full_chunk_requests="+requested+" next_request_cursor="+(START_REQUEST_CURSOR+requested)+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get());
+                  searchFinished=true;
+                  record("SEARCH_RESULT ROCK_SITE_NOT_OBSERVED full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get());
+                  finish("ROCK_SITE_UNCONFIRMED","Known target chunk naturally generated but the exact Rock feature was not observed. No interaction.");
               }
               private static double yaw(Vec3 from,Vec3 target){Vec3 d=target.subtract(from);return Math.toDegrees(Math.atan2(-d.x,d.z));}
               private static double pitch(Vec3 from,Vec3 target){Vec3 d=target.subtract(from);return -Math.toDegrees(Math.atan2(d.y,Math.sqrt(d.x*d.x+d.z*d.z)));}
@@ -353,7 +344,7 @@ jobs:
                   if(!initialized){init(level,p);return;}
                   if(!searchFinished){search(level);return;}
                   if(selected==null)return;
-                  if(++serverWait>2200)throw new IllegalStateException("Selected site native entry deadline");
+                  if(++serverWait>3000)throw new IllegalStateException("Selected site native entry/return deadline");
                   BlockPos target=selected.found.pos;
                   if(serverStage==0){
                       if(selected.far!=null){
@@ -383,11 +374,51 @@ jobs:
                           double x=data.get("x").getAsDouble(),y=data.get("y").getAsDouble(),z=data.get("z").getAsDouble();
                           if(!data.get("dimension").getAsString().equals("minecraft:overworld")||Math.abs(x-entryX)>.1||Math.abs(y-entryY)>.1||Math.abs(z-entryZ)>.1)
                               throw new IllegalStateException("Native entry ticket differed from witnessed entry");
+                          ticketX=x;ticketY=y;ticketZ=z;
                           record("SERVER_NATIVE_TICKET x="+x+" y="+y+" z="+z+" dimension=minecraft.overworld");
                       }catch(Exception ex){throw new IllegalStateException("Native ticket inspection failed",ex);}
-                      record("SERVER_POCKET_ENTRY type="+selected.found.type+" stars="+selected.found.stars+" floor="+blockId(p.serverLevel().getBlockState(p.blockPosition().below()))+" ordinary=true");
+                      String floor=blockId(p.serverLevel().getBlockState(p.blockPosition().below()));
+                      if(!floor.startsWith("raidblooms:arena_rock"))throw new IllegalStateException("Rock pocket floor differs: "+floor);
+                      record("SERVER_POCKET_ENTRY type="+selected.found.type+" stars="+selected.found.stars+" floor="+floor+" ordinary=true");
                       enteredServer=true;serverStage=3;
                   }
+                  if(serverStage==3&&stage==2&&p.serverLevel().dimension().location().toString().equals(POCKETS)){
+                      returnWait++;
+                      boolean has=level.hasChunkAt(returnBlock()),now=chunkNow(s),sneak=p.isShiftKeyDown();
+                      String state="RETURN_WAIT has_chunk="+has+" chunk_now="+now+" sneak="+sneak;
+                      if(!state.equals(lastExitState)){lastExitState=state;record(state);}
+                      // Prefer a naturally unloaded destination. If it stays loaded, still test the ordinary return.
+                      exitReady=sneak&&((!has&&!now)||returnWait>=900);
+                  }
+                  if(serverStage==3&&stage==3&&p.serverLevel().dimension().equals(Level.OVERWORLD)){
+                      if(!exitEventSeen)throw new IllegalStateException("Return arrived without witnessed ordinary floor click");
+                      if(!exactReturn(p.getX(),p.getY(),p.getZ()))throw new IllegalStateException("Returned at different Overworld position "+p.position());
+                      if(p.getHealth()!=entryHealth)throw new IllegalStateException("Health changed on safe portal return");
+                      if(!p.onGround())return;
+                      record("SERVER_ROCK_EXACT_RETURN x="+p.getX()+" y="+p.getY()+" z="+p.getZ()+" health="+p.getHealth()+" unloaded_at_click="+exitUnloaded);
+                      returnedServer=true;serverStage=4;
+                  }
+              }
+              private static BlockPos returnBlock(){return BlockPos.containing(ticketX,ticketY,ticketZ);}
+              private static boolean chunkNow(MinecraftServer s){
+                  BlockPos pos=returnBlock();
+                  return s.overworld().getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4)!=null;
+              }
+              private static boolean exactReturn(double x,double y,double z){
+                  return Math.abs(x-ticketX)<.1&&Math.abs(y-ticketY)<.1&&Math.abs(z-ticketZ)<.1;
+              }
+              private static void observeExit(PlayerInteractEvent.RightClickBlock event){
+                  if(stage!=3||exitEventSeen||event.getHand()!=InteractionHand.MAIN_HAND||
+                      !(event.getEntity() instanceof ServerPlayer p)||!p.getUUID().equals(fixtureId)||
+                      !p.serverLevel().dimension().location().toString().equals(POCKETS))return;
+                  var s=p.serverLevel().getServer();
+                  boolean has=s.overworld().hasChunkAt(returnBlock()),now=chunkNow(s),sneak=p.isShiftKeyDown();
+                  BlockPos floor=event.getPos();String id=blockId(p.serverLevel().getBlockState(floor));
+                  boolean actualFloor=floor.getY()==80&&id.startsWith("raidblooms:arena_rock");
+                  boolean qualified=ordinary(p)&&p.getMainHandItem().isEmpty()&&sneak&&actualFloor;
+                  record("SERVER_PRE_ROCK_EXIT has_chunk="+has+" chunk_now="+now+" sneak="+sneak+" floor="+actualFloor+" empty_hand="+p.getMainHandItem().isEmpty()+" qualified="+qualified);
+                  if(!qualified)throw new IllegalStateException("Return initiation was not ordinary sneak empty-hand floor click");
+                  exitEventSeen=true;exitUnloaded=!has&&!now;
               }
               private static void observeEntry(PlayerInteractEvent.RightClickBlock event){
                   if(stage!=1||selected==null||entryEventSeen||event.getHand()!=InteractionHand.MAIN_HAND||!event.getPos().equals(selected.found.pos)||
@@ -395,17 +426,30 @@ jobs:
                   BlockState state=p.serverLevel().getBlockState(event.getPos());
                   if(!ordinary(p)||!p.getMainHandItem().isEmpty()||!property(state,"open").equals("true")||!property(state,"raid_type").equals(selected.found.type))
                       throw new IllegalStateException("Qualified empty hand natural entry required");
-                  entryX=p.getX();entryY=p.getY();entryZ=p.getZ();entryEventSeen=true;
+                  entryX=p.getX();entryY=p.getY();entryZ=p.getZ();entryHealth=p.getHealth();entryEventSeen=true;
                   record("SERVER_NATURAL_EMPTY_HAND_RIGHT_CLICK ordinary=true type="+selected.found.type+" stars="+selected.found.stars+" x="+entryX+" y="+entryY+" z="+entryZ);
               }
               private static void nativeMessage(ClientChatReceivedEvent.System event){
                   String text=event.getMessage().getString().toLowerCase(Locale.ROOT);
+                  if(stage==3){
+                      if(text.contains("return")&&(text.contains("blocked")||text.contains("could not")||text.contains("operator")))record("NATIVE_ROCK_RETURN_REFUSAL");
+                      return;
+                  }
                   if(stage!=1)return;
                   if(text.contains("pokemon")||text.contains("pokémon")||text.contains("party"))record("NATIVE_ENTRY_MESSAGE_PARTY "+(text.contains("need")?"need":"other"));
                   else if(text.contains("permission")||text.contains("operator")||text.contains("cannot")||text.contains("unavailable"))record("NATIVE_ENTRY_MESSAGE_REFUSAL");
               }
               private static void aim(Minecraft mc){
                   Vec3 target=Vec3.atCenterOf(selected.found.pos),eye=mc.player.getEyePosition();
+                  double targetYaw=yaw(eye,target),targetPitch=pitch(eye,target);
+                  mc.player.turn(net.minecraft.util.Mth.wrapDegrees(targetYaw-mc.player.getYRot())/.15,(targetPitch-mc.player.getXRot())/.15);
+              }
+              private static BlockPos arenaFloor(Minecraft mc){
+                  BlockPos floor=mc.player.blockPosition().below();
+                  return floor.getY()==80&&blockId(mc.level.getBlockState(floor)).startsWith("raidblooms:arena_rock")?floor:null;
+              }
+              private static void aimFloor(Minecraft mc,BlockPos floor){
+                  Vec3 target=Vec3.atCenterOf(floor).add(0,.5,0),eye=mc.player.getEyePosition();
                   double targetYaw=yaw(eye,target),targetPitch=pitch(eye,target);
                   mc.player.turn(net.minecraft.util.Mth.wrapDegrees(targetYaw-mc.player.getYRot())/.15,(targetPitch-mc.player.getXRot())/.15);
               }
@@ -435,7 +479,7 @@ jobs:
                   try{
                       if(stage==-1){if(total<40)return;requireMods();stage=0;return;}
                       if(stage==0){
-                          progress(mc,"waiting_other_natural_site");
+                          progress(mc,"waiting_known_natural_rock");
                           if(selected==null||mc.screen!=null||!mc.level.dimension().equals(Level.OVERWORLD))return;
                           BlockState state=mc.level.getBlockState(selected.found.pos);
                           if(!bloom(state))return;
@@ -473,11 +517,48 @@ jobs:
                           if(++ticks>60){
                               screenshot(mc,"natural-other-pocket");
                               record("CLIENT_POCKET_ARRIVED type="+selected.found.type+" stars="+selected.found.stars);
-                              finish("NATURAL_OTHER_ENTRY_PASS","Natural "+selected.found.type+" "+selected.found.stars+"-star Bloom at "+selected.found.pos.toShortString()+" on "+selected.found.ground+
-                                " with ordinary integrated non-op empty-hand entry and native ticket. No battle, reward, or return performed.");
+                              if(!mc.options.keyShift.isDefault()||!mc.options.keyShift.matches(GLFW.GLFW_KEY_LEFT_SHIFT,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_LEFT_SHIFT)))
+                                  throw new IllegalStateException("Native Sneak binding differs");
+                              record("ACTUAL_SNEAK_KEY "+mc.options.keyShift.saveString());
+                              mc.options.keyShift.setDown(true);record("CLIENT_NATIVE_SNEAK_DOWN");
+                              stage=2;ticks=0;return;
                           }
                       }
-                  }catch(Exception ex){record("NATIVE_OBSERVER_ERROR "+ex.getClass().getSimpleName()+" "+ex.getMessage());try{screenshot(mc,"failure-screen");}catch(Exception ignored){}throw new IllegalStateException(ex);}
+                      if(stage==2){
+                          progress(mc,"waiting_normal_rock_return");
+                          if(++exitClientTicks>1500){
+                              mc.options.keyShift.setDown(false);screenshot(mc,"rock-return-unconfirmed");
+                              finish("ROCK_RETURN_UNCONFIRMED","Natural Rock entry succeeded. No qualified normal floor click before bounded timeout.");return;
+                          }
+                          if(!mc.level.dimension().location().toString().equals(POCKETS)||mc.screen!=null)return;
+                          var floor=arenaFloor(mc);
+                          if(floor==null||!emptyHand(mc))return;
+                          aimFloor(mc,floor);
+                          if(!exitReady||!mc.player.isShiftKeyDown()||!(mc.hitResult instanceof BlockHitResult hit)||
+                              hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(floor)||hit.getDirection()!=Direction.UP)return;
+                          screenshot(mc,"rock-sneak-return");
+                          stage=3;record("CLIENT_NATIVE_ROCK_SNEAK_FLOOR_CLICK");
+                          var result=mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);
+                          record("CLIENT_ROCK_RETURN_USE_RESULT "+result);return;
+                      }
+                      if(stage==3){
+                          progress(mc,"waiting_rock_overworld_return");
+                          if(++returnClientTicks>600){
+                              mc.options.keyShift.setDown(false);screenshot(mc,"rock-return-unconfirmed");
+                              finish("ROCK_RETURN_UNCONFIRMED","Natural Rock entry succeeded and return click observed="+exitEventSeen+" but exact return unconfirmed.");return;
+                          }
+                          if(!mc.level.dimension().equals(Level.OVERWORLD)||mc.screen!=null)return;
+                          if(!releasedShift){mc.options.keyShift.setDown(false);releasedShift=true;record("CLIENT_NATIVE_SNEAK_UP");}
+                          if(!returnedServer||!exactReturn(mc.player.getX(),mc.player.getY(),mc.player.getZ())||
+                             !mc.player.onGround()||mc.player.getHealth()!=entryHealth)return;
+                          if(++ticks>=30){
+                              screenshot(mc,"rock-overworld-return");
+                              record("CLIENT_ROCK_EXACT_RETURN x="+mc.player.getX()+" y="+mc.player.getY()+" z="+mc.player.getZ()+" health="+mc.player.getHealth());
+                              finish("NATURAL_ROCK_ENTRY_RETURN_PASS","Natural Rock 1-star Bloom at "+selected.found.pos.toShortString()+
+                                  " ordinary integrated non-op empty-hand entry and native exact safe return; destination unloaded at click="+exitUnloaded+". No battle or reward performed.");
+                          }
+                      }
+                  }catch(Exception ex){mc.options.keyShift.setDown(false);record("NATIVE_OBSERVER_ERROR "+ex.getClass().getSimpleName()+" "+ex.getMessage());try{screenshot(mc,"failure-screen");}catch(Exception ignored){}throw new IllegalStateException(ex);}
               }
           }
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
@@ -679,7 +760,7 @@ jobs:
                   finally:
                       if p.poll() is None:p.kill()
                       p.wait(timeout=30)
-                      for name in ("natural-other-context","natural-other-context-second","natural-other-hover","natural-other-hover-second","natural-other-pocket","natural-other-entry-unconfirmed","failure-screen"):
+                      for name in ("natural-other-context","natural-other-context-second","natural-other-hover","natural-other-hover-second","natural-other-pocket","natural-other-entry-unconfirmed","rock-sneak-return","rock-overworld-return","rock-return-unconfirmed","failure-screen"):
                           file=frames/(name+".png")
                           if not file.is_file():continue
                           with Image.open(file) as img:
@@ -693,23 +774,27 @@ jobs:
               receipt=(frames/"receipt.txt").read_text(encoding="utf-8")
               progress=(frames/"progress.txt").read_text(encoding="utf-8")
               print("NATURAL_OTHER_RECEIPT",receipt,flush=True)
-              if "OUTCOME=NO_ELIGIBLE_NATURAL_SITE" in receipt:
-                  if "SEARCH_RESULT NO_ELIGIBLE_SAFE_OTHER_TYPE" not in progress:raise RuntimeError("Bounded search receipt missing")
-                  print("BOUNDED_SEARCH_NO_ELIGIBLE_OTHER_TYPE",flush=True)
-                  return
-              for marker in ("SELECTED_NATURAL_BLOOM","SERVER_NORMAL_SURVIVAL_OWNER op=false","CLIENT_NATIVE_EMPTY_HAND_CLICK",
-                             "SERVER_NATURAL_EMPTY_HAND_RIGHT_CLICK","NATIVE_HUD_COMPONENT_MATCH true"):
-                  if marker not in progress:raise RuntimeError("Missing natural different-type evidence: "+marker)
+              if "OUTCOME=ROCK_SITE_UNCONFIRMED" in receipt:
+                  raise RuntimeError("Exact known natural Rock reproduction did not pass; no retry")
+              for marker in ("SELECTED_NATURAL_BLOOM type=rock stars=1","SERVER_NORMAL_SURVIVAL_OWNER op=false","CLIENT_NATIVE_EMPTY_HAND_CLICK type=rock",
+                             "SERVER_NATURAL_EMPTY_HAND_RIGHT_CLICK ordinary=true type=rock","NATIVE_HUD_COMPONENT_MATCH true"):
+                  if marker not in progress:raise RuntimeError("Missing natural Rock evidence: "+marker)
               for name in ("natural-other-hover","natural-other-hover-second"):
                   with Image.open(frames/(name+".png")) as img:
                       if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank "+name)
               if "OUTCOME=ENTRY_UNCONFIRMED" in receipt:
                   raise RuntimeError("Ordinary entry unconfirmed; no retry requested")
-              for marker in ("SERVER_POCKET_ENTRY","SERVER_NATIVE_TICKET","CLIENT_POCKET_ARRIVED"):
-                  if marker not in progress:raise RuntimeError("Missing actual ordinary entry evidence "+marker)
-              with Image.open(frames/"natural-other-pocket.png") as img:
-                  if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank pocket frame")
-              print("NATURAL_OTHER_ACCESSIBILITY_PASS server received empty hand native click and confirmed pocket",flush=True)
+              for marker in ("SERVER_POCKET_ENTRY type=rock","SERVER_NATIVE_TICKET","CLIENT_POCKET_ARRIVED type=rock"):
+                  if marker not in progress:raise RuntimeError("Missing actual ordinary Rock entry evidence "+marker)
+              if "OUTCOME=ROCK_RETURN_UNCONFIRMED" in receipt:
+                  raise RuntimeError("Native Rock entry proven; safe return unconfirmed")
+              if "OUTCOME=NATURAL_ROCK_ENTRY_RETURN_PASS" not in receipt:raise RuntimeError("Exact Rock return receipt missing")
+              for marker in ("CLIENT_NATIVE_ROCK_SNEAK_FLOOR_CLICK","SERVER_PRE_ROCK_EXIT","SERVER_ROCK_EXACT_RETURN","CLIENT_ROCK_EXACT_RETURN"):
+                  if marker not in progress:raise RuntimeError("Missing actual ordinary Rock return evidence "+marker)
+              for name in ("natural-other-pocket","rock-sneak-return","rock-overworld-return"):
+                  with Image.open(frames/(name+".png")) as img:
+                      if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank "+name)
+              print("NATURAL_ROCK_ACCESSIBILITY_AND_RETURN_PASS",flush=True)
 
           if __name__=="__main__":
               main()
@@ -732,7 +817,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
           & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
-      - name: Compile read-only natural entry observer
+      - name: Compile natural Rock entry and return observer
         shell: powershell
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-natural-other-entry'
@@ -744,7 +829,7 @@ jobs:
           python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-natural-other-entry/run.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Natural different-type entry check failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Natural Rock entry and return check failed' }
       - name: Preserve natural accessibility receipt and frames
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
