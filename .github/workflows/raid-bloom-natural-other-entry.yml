@@ -1,4 +1,4 @@
-name: Exact dev15 natural Rock ordinary chunk reload control
+name: Exact dev15 natural Rock vanilla dimension control
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.8'
-      - name: Prepare read-only Rock no-portal reload observer
+      - name: Prepare read-only Rock vanilla portal observer
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -180,8 +180,8 @@ jobs:
               private static final Queue<Found> DISCOVERED=new ConcurrentLinkedQueue<>();
               private static final BlockPos ROCK=new BlockPos(320,63,-168);
               private static int requested,otherCandidates,verifiedCandidates,serverStage,serverWait,spawnWait;
-              private static boolean targetRequested,initialized,serverAwayRecorded;
-              private static volatile boolean searchFinished,nearPositioned,clientBaseline,awayIssued,reloadIssued,serverSettled,serverFinal,requestFinalServer;
+              private static boolean targetRequested,initialized,outboundContact,returnContact;
+              private static volatile boolean searchFinished,nearPositioned,clientBaseline,overworldApproach,netherArrived,clientNetherArrived,netherApproach,returnReady,overworldArrived,clientOverworldArrived,viewRestored,serverSettled,serverFinal,requestFinalServer;
               private static volatile Site selected;
               private static volatile UUID fixtureId;
               private static volatile Vec3 awayPosition,beforePosition;
@@ -189,7 +189,9 @@ jobs:
               private static int unloadedTicks,firstUnloadedTick=-1,firstReloadTick=-1,serverBattleChecks,interactionEvents;
               private static String lastUnloadState="",lastReloadState="";
               private static java.lang.reflect.Method battleByPlayer;
-              private static boolean clientAway,clientReloaded;
+              private static boolean walking,clientReloaded;
+              private static int walkTicks;
+              private static final Vec3 OVERWORLD_APPROACH=new Vec3(323.5,64,-166.5),NETHER_APPROACH=new Vec3(40.5,64,-22.5);
               private static int nearTicks,settledClientTicks;
               public record Found(BlockPos pos,String type,String stars,String state,String biome,String ground){}
               public record Site(Found found,Vec3 near,Vec3 far){}
@@ -382,24 +384,80 @@ jobs:
                       record("NATIVE_SCREENSHOT_"+name);
                   }catch(Exception ex){throw new IllegalStateException("Screenshot failed",ex);}
               }
+              private static void fixtureCommand(MinecraftServer s,ServerLevel world,String command){
+                  s.getCommands().performPrefixedCommand(s.createCommandSourceStack().withLevel(world),command);
+              }
+              private static void frame(MinecraftServer s,ServerLevel world,int x,int z){
+                  fixtureCommand(s,world,"fill "+x+" 63 "+z+" "+(x+3)+" 63 "+z+" minecraft:obsidian");
+                  fixtureCommand(s,world,"fill "+x+" 67 "+z+" "+(x+3)+" 67 "+z+" minecraft:obsidian");
+                  fixtureCommand(s,world,"fill "+x+" 64 "+z+" "+x+" 66 "+z+" minecraft:obsidian");
+                  fixtureCommand(s,world,"fill "+(x+3)+" 64 "+z+" "+(x+3)+" 66 "+z+" minecraft:obsidian");
+                  // Ignite the actual frame. Never place portal blocks directly.
+                  fixtureCommand(s,world,"setblock "+(x+1)+" 64 "+z+" minecraft:fire");
+                  for(int ix=x+1;ix<=x+2;ix++)for(int y=64;y<=66;y++){
+                      BlockState state=world.getBlockState(new BlockPos(ix,y,z));
+                      if(!blockId(state).equals("minecraft:nether_portal")||!property(state,"axis").equals("x"))
+                          throw new IllegalStateException("Vanilla frame ignition did not form the intended portal in "+world.dimension().location());
+                  }
+                  record("SERVER_CONTROL_NATIVE_FRAME dimension="+world.dimension().location()+" x="+x+" y=63 z="+z+" portal_cells=6");
+              }
+              private static void buildPortalFixture(MinecraftServer s){
+                  ServerLevel overworld=s.overworld(),nether=s.getLevel(Level.NETHER);
+                  if(nether==null)throw new IllegalStateException("No vanilla Nether level");
+                  // Keep every Overworld fixture block at x>=322, outside the original Rock and its ground.
+                  fixtureCommand(s,overworld,"fill 322 64 -168 326 69 -161 minecraft:air");
+                  fixtureCommand(s,overworld,"fill 322 63 -168 326 63 -161 minecraft:stone");
+                  frame(s,overworld,322,-165);
+                  nether.getChunk(2,-2);
+                  fixtureCommand(s,nether,"fill 37 63 -25 45 69 -17 minecraft:cobblestone hollow");
+                  fixtureCommand(s,nether,"setblock 38 68 -24 minecraft:glowstone");
+                  fixtureCommand(s,nether,"setblock 44 68 -18 minecraft:glowstone");
+                  frame(s,nether,39,-21);
+              }
+              private static boolean inPortal(Level world,BlockPos pos){
+                  return blockId(world.getBlockState(pos)).equals("minecraft:nether_portal");
+              }
+              private static void approach(MinecraftServer s,ServerPlayer p,ServerLevel expected,Vec3 at){
+                  if(p.serverLevel()!=expected)throw new IllegalStateException("Same-dimension fixture positioning guard failed");
+                  fixtureCommand(s,expected,String.format(Locale.ROOT,"tp %s %.4f %.4f %.4f 0 0",p.getGameProfile().getName(),at.x,at.y,at.z));
+                  record("FIXTURE_ONLY_POSITION "+at+" dimension="+expected.dimension().location()+" ordinary_survival=true same_dimension=true");
+              }
+              private static void observeUnload(MinecraftServer s){
+                  ServerLevel level=s.overworld();
+                  boolean has=level.hasChunkAt(ROCK),now=loadedChunk(level,ROCK)!=null;
+                  String status="SERVER_CONTROL_UNLOAD_WAIT has_chunk="+has+" chunk_now="+now;
+                  if(!status.equals(lastUnloadState)){record(status);lastUnloadState=status;}
+                  if(!has&&!now){
+                      if(unloadedTicks==0){firstUnloadedTick=s.getTickCount();serverSnapshot(s,"control_first_unloaded");}
+                      unloadedTicks++;
+                  }else if(unloadedTicks>0){
+                      if(serverStage<4) {unloadedTicks=0;firstUnloadedTick=-1;}
+                      else if(firstReloadTick<0){
+                          if(unloadedTicks<80||!returnContact)throw new IllegalStateException("Original chunk loaded before 80 continuous unloaded ticks and native return-portal contact");
+                          firstReloadTick=s.getTickCount();
+                          serverSnapshot(s,"control_first_loaded_after_reload");
+                          record("SERVER_CONTROL_CONTINUOUS_UNLOAD ticks="+unloadedTicks+" first_server_tick="+firstUnloadedTick+" last_server_tick="+(firstReloadTick-1));
+                      }
+                  }
+              }
               private static void serverTick(ServerTickEvent.Post e){
                   if(stage<0||stage==4)return;
-                  var s=e.getServer();ServerLevel level=s.overworld();
+                  var s=e.getServer();ServerLevel level=s.overworld(),nether=s.getLevel(Level.NETHER);
                   if(s.isDedicatedServer())throw new IllegalStateException("Integrated owner fixture required");
                   ServerPlayer p=fixtureId==null?(s.getPlayerList().getPlayers().isEmpty()?null:s.getPlayerList().getPlayers().get(0)):s.getPlayerList().getPlayer(fixtureId);
                   if(p==null)return;
-                  if(!ordinary(p)||!p.serverLevel().dimension().equals(Level.OVERWORLD))
-                      throw new IllegalStateException("Ordinary same-Overworld non-op Survival required throughout");
-                  if(!initialized){init(level,p);return;}
+                  if(!ordinary(p))throw new IllegalStateException("Ordinary non-op integrated Survival required throughout");
+                  if(!initialized){if(p.serverLevel()!=level)throw new IllegalStateException("Expected Overworld spawn");init(level,p);return;}
                   if(!searchFinished){search(level);return;}
                   if(selected==null)return;
                   observeNoBattle(p);
                   if(p.getHealth()!=initialHealth)throw new IllegalStateException("Control player health changed");
-                  if(++serverWait>3000)throw new IllegalStateException("No-portal reload control deadline stage="+serverStage);
+                  if(++serverWait>3600)throw new IllegalStateException("Vanilla dimension control deadline stage="+serverStage);
                   if(serverStage==0){
+                      buildPortalFixture(s);
                       position(s,p,selected.near);nearPositioned=true;serverStage=1;return;
                   }
-                  if(serverStage==1&&clientBaseline&&p.position().distanceTo(selected.near)<.15&&p.onGround()){
+                  if(serverStage==1&&clientBaseline&&p.serverLevel()==level&&p.position().distanceTo(selected.near)<.15&&p.onGround()){
                       LevelChunk chunk=loadedChunk(level,ROCK);
                       if(chunk==null)throw new IllegalStateException("Original Rock unavailable at baseline");
                       BlockState state=chunk.getBlockState(ROCK);
@@ -407,46 +465,59 @@ jobs:
                          !property(state,"surprise").equals("true")||!property(state,"open").equals("true"))
                           throw new IllegalStateException("Expected original open Rock 1-star state before departing");
                       beforePosition=p.position();serverSnapshot(s,"control_before_departure");
-                      record("SERVER_CONTROL_START_POS "+beforePosition+" health="+p.getHealth()+" ordinary=true interaction_events="+interactionEvents);
-                      position(s,p,awayPosition);awayIssued=true;serverStage=2;return;
+                      approach(s,p,level,OVERWORLD_APPROACH);overworldApproach=true;serverStage=2;return;
                   }
-                  if(serverStage==2&&p.position().distanceTo(awayPosition)<.15&&p.onGround()){
-                      if(!serverAwayRecorded){
-                          record("SERVER_CONTROL_AWAY_POS "+p.position()+" dimension=minecraft.overworld health="+p.getHealth());serverAwayRecorded=true;
-                      }
-                      boolean has=level.hasChunkAt(ROCK),now=loadedChunk(level,ROCK)!=null;
-                      String status="CONTROL_UNLOAD_WAIT has_chunk="+has+" chunk_now="+now;
-                      if(!status.equals(lastUnloadState)){record(status);lastUnloadState=status;}
-                      if(!has&&!now){
-                          if(unloadedTicks==0){
-                              firstUnloadedTick=s.getTickCount();serverSnapshot(s,"control_first_unloaded");
+                  if(serverStage==2){
+                      if(p.serverLevel()==level){
+                          if(!outboundContact&&inPortal(level,p.blockPosition())){
+                              outboundContact=true;serverSnapshot(s,"control_outbound_portal_contact");
+                              record("SERVER_CONTROL_OUTBOUND_PORTAL_CONTACT pos="+p.position()+" health="+p.getHealth());
                           }
-                          unloadedTicks++;
-                          if(unloadedTicks>=80){
-                              serverSnapshot(s,"control_unloaded_before_reload");
-                              record("SERVER_CONTROL_CONTINUOUS_UNLOAD ticks="+unloadedTicks+" first_server_tick="+firstUnloadedTick+
-                                  " last_server_tick="+s.getTickCount()+" has_chunk=false chunk_now=false");
-                              position(s,p,beforePosition);
-                              reloadIssued=true;serverStage=3;return;
-                          }
-                      }else{unloadedTicks=0;firstUnloadedTick=-1;}
+                      }else if(p.serverLevel()==nether){
+                          if(!outboundContact||p.getX()<37||p.getX()>46||p.getY()<64||p.getY()>68||p.getZ()<-25||p.getZ()>-16)
+                              throw new IllegalStateException("Native portal contact or safe Nether destination not confirmed");
+                          record("SERVER_CONTROL_NATIVE_NETHER_ARRIVAL pos="+p.position()+" health="+p.getHealth());
+                          netherArrived=true;serverStage=3;return;
+                      }else throw new IllegalStateException("Unexpected outbound dimension");
                   }
-                  if(serverStage==3&&p.position().distanceTo(beforePosition)<.15){
-                      LevelChunk chunk=loadedChunk(level,ROCK);
-                      if(chunk==null)return;
-                      if(firstReloadTick<0){
-                          firstReloadTick=s.getTickCount();
-                          serverSnapshot(s,"control_first_loaded_after_reload");
-                          record("SERVER_CONTROL_RETURN_POSITION "+p.position()+" health="+p.getHealth()+" dimension=minecraft.overworld");
+                  if(serverStage==3){
+                      if(p.serverLevel()!=nether)throw new IllegalStateException("Unexpected Nether departure before return");
+                      observeUnload(s);
+                      if(clientNetherArrived&&!netherApproach){approach(s,p,nether,NETHER_APPROACH);netherApproach=true;}
+                      if(netherApproach&&p.position().distanceTo(NETHER_APPROACH)<.15&&!p.isOnPortalCooldown()&&unloadedTicks>=80){
+                          serverSnapshot(s,"control_unloaded_before_reload");
+                          record("SERVER_CONTROL_RETURN_READY unloaded_ticks="+unloadedTicks+" native_cooldown="+p.getPortalCooldown());
+                          returnReady=true;serverStage=4;return;
                       }
+                  }
+                  if(serverStage==4){
+                      observeUnload(s);
+                      if(p.serverLevel()==nether){
+                          if(!returnContact&&inPortal(nether,p.blockPosition())){
+                              returnContact=true;record("SERVER_CONTROL_RETURN_PORTAL_CONTACT pos="+p.position()+" health="+p.getHealth());
+                          }
+                      }else if(p.serverLevel()==level){
+                          if(!returnContact||p.getX()<322||p.getX()>327||p.getY()<64||p.getY()>68||p.getZ()<-168||p.getZ()>-160)
+                              throw new IllegalStateException("Native return portal contact or expected Overworld destination not confirmed");
+                          record("SERVER_CONTROL_NATIVE_OVERWORLD_ARRIVAL pos="+p.position()+" health="+p.getHealth());
+                          overworldArrived=true;serverStage=5;
+                      }else throw new IllegalStateException("Unexpected return dimension");
+                  }
+                  if(serverStage>=5){
+                      if(p.serverLevel()!=level)throw new IllegalStateException("Unexpected post-return dimension");
+                      if(firstReloadTick<0)observeUnload(s);
+                      if(clientOverworldArrived&&!viewRestored){
+                          position(s,p,beforePosition);viewRestored=true;
+                      }
+                      if(firstReloadTick<0||!viewRestored||p.position().distanceTo(beforePosition)>.15)return;
                       String current=blockSnapshot(level,ROCK);
                       if(!current.equals(lastReloadState)){lastReloadState=current;serverSnapshot(s,"control_reload_state_change");}
                       if(!serverSettled&&s.getTickCount()-firstReloadTick>=100&&p.onGround()){
                           serverSnapshot(s,"control_reloaded_settled_100_ticks");serverSettled=true;
-                          record("SERVER_CONTROL_BATTLE_ABSENT checks="+serverBattleChecks+" active=false interactions="+interactionEvents);
                       }
                       if(requestFinalServer&&!serverFinal){
-                          serverSnapshot(s,"control_final");record("SERVER_CONTROL_NO_INTERACTION_OR_BATTLE checks="+serverBattleChecks+" active=false interactions="+interactionEvents);
+                          serverSnapshot(s,"control_final");
+                          record("SERVER_CONTROL_NO_INTERACTION_OR_BATTLE checks="+serverBattleChecks+" active=false interactions="+interactionEvents);
                           serverFinal=true;
                       }
                   }
@@ -476,9 +547,9 @@ jobs:
                   Minecraft mc=Minecraft.getInstance();clientTicks++;
                   if(stage==4)return;
                   if(mc.player==null||mc.level==null||mc.getSingleplayerServer()==null){onboard(mc);return;}
-                  if(++total>20000)throw new IllegalStateException("No-portal reload control native deadline stage "+stage);
+                  if(++total>20000)throw new IllegalStateException("Vanilla dimension control native deadline stage "+stage);
                   try{
-                      if(!mc.level.dimension().equals(Level.OVERWORLD))throw new IllegalStateException("Unexpected client dimension transition");
+                      if(!mc.level.dimension().equals(Level.OVERWORLD)&&!mc.level.dimension().equals(Level.NETHER))throw new IllegalStateException("Unexpected client dimension");
                       if(mc.screen!=null&&mc.screen.getClass().getSimpleName().equals("BattleGUI"))throw new IllegalStateException("Unexpected battle UI");
                       if(stage==-1){if(total<40)return;requireMods();stage=0;return;}
                       if(stage==0){
@@ -498,28 +569,59 @@ jobs:
                           }
                       }
                       if(stage==1){
-                          progress(mc,"waiting_ordinary_same_world_unload_reload");
-                          if(awayIssued&&!clientAway&&mc.screen==null&&mc.player.position().distanceTo(awayPosition)<.15){
-                              record("CLIENT_CONTROL_AWAY_POS "+mc.player.position()+" original_chunk_loaded="+(loadedChunk(mc.level,ROCK)!=null));
-                              screenshot(mc,"rock-control-away");clientAway=true;
-                          }
-                          if(reloadIssued&&mc.player.position().distanceTo(beforePosition)<.15&&loadedChunk(mc.level,ROCK)!=null){
-                              if(!clientReloaded){
-                                  clientSnapshot(mc,"control_first_loaded_after_reload");
-                                  clientReloaded=true;stage=2;return;
+                          progress(mc,"waiting_native_outbound_portal");
+                          if(mc.level.dimension().equals(Level.NETHER)){
+                              mc.options.keyUp.setDown(false);walking=false;
+                              if(netherArrived&&mc.screen==null){
+                                  record("CLIENT_CONTROL_NATIVE_NETHER_ARRIVAL pos="+mc.player.position()+" dimension="+mc.level.dimension().location());
+                                  screenshot(mc,"rock-control-nether");clientNetherArrived=true;stage=2;return;
+                              }
+                          }else if(overworldApproach&&mc.screen==null){
+                              if(!walking&&walkTicks==0&&mc.player.position().distanceTo(OVERWORLD_APPROACH)<.15){
+                                  walking=true;mc.options.keyUp.setDown(true);
+                                  record("CLIENT_CONTROL_NORMAL_WALK outbound key="+mc.options.keyUp.getTranslatedKeyMessage().getString());
+                              }
+                              if(walking){
+                                  if(inPortal(mc.level,mc.player.blockPosition())){
+                                      mc.options.keyUp.setDown(false);walking=false;walkTicks=1;
+                                      record("CLIENT_CONTROL_OUTBOUND_PORTAL_CONTACT pos="+mc.player.position());
+                                  }else if(++walkTicks>80)throw new IllegalStateException("Native walk did not reach outbound portal");
                               }
                           }
                       }
                       if(stage==2){
-                          if(mc.screen!=null||mc.player.position().distanceTo(beforePosition)>.15||loadedChunk(mc.level,ROCK)==null)return;
+                          progress(mc,"waiting_native_return_portal");
+                          if(mc.level.dimension().equals(Level.OVERWORLD)){
+                              mc.options.keyUp.setDown(false);walking=false;
+                              if(overworldArrived&&mc.screen==null){
+                                  record("CLIENT_CONTROL_NATIVE_OVERWORLD_ARRIVAL pos="+mc.player.position()+" dimension="+mc.level.dimension().location());
+                                  screenshot(mc,"rock-control-native-return");clientOverworldArrived=true;stage=3;return;
+                              }
+                          }else if(returnReady&&mc.screen==null){
+                              if(!walking&&walkTicks!=1000&&mc.player.position().distanceTo(NETHER_APPROACH)<.15){
+                                  walking=true;walkTicks=0;mc.options.keyUp.setDown(true);
+                                  record("CLIENT_CONTROL_NORMAL_WALK return key="+mc.options.keyUp.getTranslatedKeyMessage().getString());
+                              }
+                              if(walking){
+                                  if(inPortal(mc.level,mc.player.blockPosition())){
+                                      mc.options.keyUp.setDown(false);walking=false;walkTicks=1000;
+                                      record("CLIENT_CONTROL_RETURN_PORTAL_CONTACT pos="+mc.player.position());
+                                  }else if(++walkTicks>80)throw new IllegalStateException("Native walk did not reach return portal");
+                              }
+                          }
+                      }
+                      if(stage==3){
+                          if(!viewRestored||mc.screen!=null||mc.player.position().distanceTo(beforePosition)>.15||loadedChunk(mc.level,ROCK)==null)return;
                           aim(mc);
+                          if(!clientReloaded){clientSnapshot(mc,"control_first_loaded_after_reload");clientReloaded=true;}
                           if(!serverSettled||!mc.player.onGround()||mc.player.getHealth()!=initialHealth)return;
+                          if(!(mc.hitResult instanceof BlockHitResult hit)||hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(ROCK))return;
                           if(++settledClientTicks>=30)requestFinalServer=true;
                           if(!serverFinal)return;
                           clientSnapshot(mc,"control_reloaded_settled");
                           screenshot(mc,"rock-control-after");
                           record("CLIENT_CONTROL_EXACT_POS "+mc.player.position()+" health="+mc.player.getHealth()+" dimension=minecraft.overworld no_battle_gui=true no_interaction=true");
-                          finish("ROCK_CHUNK_RELOAD_CONTROL_PASS","Natural Rock site observed before and after ordinary same-world fixture travel with 80 consecutive unloaded server ticks. No portal interaction or battle. Interpret observed type from authoritative snapshots.");
+                          finish("ROCK_VANILLA_DIMENSION_CONTROL_PASS","Original natural Rock site observed across native Survival Nether portal traversal, at least 80 consecutive unloaded server ticks, and return without Bloom interaction or battle. Interpret type from authoritative snapshots.");
                       }
                   }catch(Exception ex){
                       record("NATIVE_OBSERVER_ERROR "+ex.getClass().getSimpleName()+" "+ex.getMessage());
@@ -727,7 +829,7 @@ jobs:
                   finally:
                       if p.poll() is None:p.kill()
                       p.wait(timeout=30)
-                      for name in ("rock-control-before","rock-control-away","rock-control-after","failure-screen"):
+                      for name in ("rock-control-before","rock-control-nether","rock-control-native-return","rock-control-after","failure-screen"):
                           file=frames/(name+".png")
                           if not file.is_file():continue
                           with Image.open(file) as img:
@@ -742,20 +844,22 @@ jobs:
               progress=(frames/"progress.txt").read_text(encoding="utf-8")
               print("NATURAL_OTHER_RECEIPT",receipt,flush=True)
               if "OUTCOME=ROCK_SITE_UNCONFIRMED" in receipt:raise RuntimeError("Known Rock site reproduction did not pass; no retry")
-              if "OUTCOME=ROCK_CHUNK_RELOAD_CONTROL_PASS" not in receipt:raise RuntimeError("No-portal control receipt missing")
+              if "OUTCOME=ROCK_VANILLA_DIMENSION_CONTROL_PASS" not in receipt:raise RuntimeError("Vanilla dimension control receipt missing")
               for marker in ("SELECTED_NATURAL_BLOOM type=rock stars=1","SERVER_NORMAL_SURVIVAL_OWNER op=false",
-                             "SERVER_ROCK_SNAPSHOT phase=control_before_departure","SERVER_CONTROL_AWAY_POS",
-                             "SERVER_ROCK_SNAPSHOT phase=control_first_unloaded","SERVER_CONTROL_CONTINUOUS_UNLOAD ticks=80",
+                             "SERVER_ROCK_SNAPSHOT phase=control_before_departure","SERVER_CONTROL_NATIVE_FRAME dimension=minecraft:overworld",
+                             "SERVER_CONTROL_NATIVE_FRAME dimension=minecraft:the_nether","SERVER_CONTROL_OUTBOUND_PORTAL_CONTACT","SERVER_CONTROL_NATIVE_NETHER_ARRIVAL",
+                             "SERVER_CONTROL_RETURN_PORTAL_CONTACT","SERVER_CONTROL_NATIVE_OVERWORLD_ARRIVAL","CLIENT_CONTROL_NATIVE_NETHER_ARRIVAL","CLIENT_CONTROL_NATIVE_OVERWORLD_ARRIVAL",
+                             "SERVER_ROCK_SNAPSHOT phase=control_first_unloaded","SERVER_CONTROL_CONTINUOUS_UNLOAD ticks=",
                              "SERVER_ROCK_SNAPSHOT phase=control_unloaded_before_reload","SERVER_ROCK_SNAPSHOT phase=control_first_loaded_after_reload",
                              "SERVER_ROCK_SNAPSHOT phase=control_reloaded_settled_100_ticks","SERVER_ROCK_SNAPSHOT phase=control_final",
                              "CLIENT_ROCK_HOVER phase=control_before_departure","CLIENT_ROCK_SNAPSHOT phase=control_first_loaded_after_reload",
                              "CLIENT_ROCK_SNAPSHOT phase=control_reloaded_settled","CLIENT_CONTROL_EXACT_POS","SERVER_CONTROL_NO_INTERACTION_OR_BATTLE"):
                   if marker not in progress:raise RuntimeError("Missing actual reload-only evidence "+marker)
               if "SERVER_UNEXPECTED_CONTROL_INTERACTION" in progress:raise RuntimeError("Unexpected interaction during no-portal control")
-              for name in ("rock-control-before","rock-control-away","rock-control-after"):
+              for name in ("rock-control-before","rock-control-nether","rock-control-native-return","rock-control-after"):
                   with Image.open(frames/(name+".png")) as img:
                       if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank "+name)
-              print("ROCK_ORDINARY_CHUNK_RELOAD_CONTROL_PASS",flush=True)
+              print("ROCK_VANILLA_DIMENSION_CONTROL_PASS",flush=True)
 
           if __name__=="__main__":
               main()
@@ -778,7 +882,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
           & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
-      - name: Compile no-portal reload observer
+      - name: Compile vanilla portal observer
         shell: powershell
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-natural-other-entry'
@@ -790,7 +894,7 @@ jobs:
           python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-natural-other-entry/run.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Rock ordinary chunk reload control failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Rock vanilla dimension control failed' }
       - name: Preserve natural accessibility receipt and frames
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
