@@ -184,6 +184,7 @@ jobs:
               private static final AtomicInteger ATTEMPTS=new AtomicInteger(),SUCCESSES=new AtomicInteger();
               private static final Queue<Found> DISCOVERED=new ConcurrentLinkedQueue<>();
               private static final List<ChunkPos> SEARCH=new ArrayList<>();
+              private static final int START_REQUEST_CURSOR=57;
               private static int requested,otherCandidates,verifiedCandidates,serverStage,serverWait;
               private static long deadline;
               private static boolean initialized;
@@ -213,7 +214,7 @@ jobs:
                   SUCCESSES.incrementAndGet();DISCOVERED.add(found);
                   record("NATURAL_FEATURE_SUCCESS pos="+pos.toShortString()+" type="+found.type+" stars="+found.stars+" biome="+biome+" ground="+found.ground+" state="+found.state);
               }
-              private static boolean eligibleType(String type){return !type.equals("fire")&&!type.equals("water");}
+              private static boolean eligibleType(String type){return !type.equals("water")&&!type.equals("steel");}
               private static boolean ordinary(ServerPlayer p){
                   var s=p.serverLevel().getServer();
                   return !s.isDedicatedServer()&&s.isSingleplayerOwner(p.getGameProfile())&&!p.hasPermissions(2)&&!p.isSpectator()&&
@@ -235,16 +236,20 @@ jobs:
                   if(!ordinary(p))throw new IllegalStateException("Ordinary non-op integrated owner required");
                   fixtureId=p.getUUID();
                   ChunkPos center=new ChunkPos(level.getSharedSpawnPos());
-                  // Original run 50570581985 stopped after request 657, during ring 13.
-                  // Search only outer rings 14 through 22 in one existing-sized budget.
+                  // Keep the original ordered outer rings from run 50689589723.
+                  // Its 57 completed direct requests leave zero-based cursor 57 as the next request.
                   for(int radius=14;radius<=22;radius++){
                       for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++){
                           if(Math.max(Math.abs(dx),Math.abs(dz))==radius)SEARCH.add(new ChunkPos(center.x+dx,center.z+dz));
                       }
                   }
                   if(SEARCH.size()!=1296)throw new IllegalStateException("Unexpected bounded outer-ring requests");
+                  ChunkPos first=SEARCH.get(START_REQUEST_CURSOR);
+                  if(first.x!=1||first.z!=-14)throw new IllegalStateException("Resume cursor does not match recorded seed-123 plan");
                   deadline=System.nanoTime()+12L*60*1_000_000_000;
-                  record("WORLDGEN_PLAN seed=123 spawn_chunk="+center.x+","+center.z+" rings=14-22 max_full_chunk_requests="+SEARCH.size()+" max_search_minutes=12 exclude_fire_water=true");
+                  record("WORLDGEN_PLAN seed=123 spawn_chunk="+center.x+","+center.z+" rings=14-22 plan_chunks="+SEARCH.size()+
+                      " start_request_cursor="+START_REQUEST_CURSOR+" first_chunk="+first.x+","+first.z+
+                      " max_full_chunk_requests="+(SEARCH.size()-START_REQUEST_CURSOR)+" max_search_minutes=12 exclude_water_steel_at_selection=true");
                   record("SERVER_NORMAL_SURVIVAL_OWNER op=false developer_flag_absent=true no_party_or_item_grant=true");
                   initialized=true;
               }
@@ -300,6 +305,7 @@ jobs:
                   stage=4;
               }
               private static void search(ServerLevel level){
+                  int cursor=START_REQUEST_CURSOR+requested;
                   Found result;
                   while((result=DISCOVERED.poll())!=null){
                       if(!eligibleType(result.type)){
@@ -308,20 +314,20 @@ jobs:
                       otherCandidates++;Site site=verify(level,result);
                       if(site!=null){
                           selected=site;searchFinished=true;
-                          record("SEARCH_RESULT DIFFERENT_NATURAL_TYPE full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates);
+                          record("SEARCH_RESULT DIFFERENT_NATURAL_TYPE full_chunk_requests="+requested+" next_request_cursor="+cursor+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates);
                           record("SELECTED_NATURAL_BLOOM type="+result.type+" stars="+result.stars+" pos="+result.pos.toShortString()+" biome="+result.biome+" ground="+result.ground);
                           return;
                       }
                   }
-                  if(requested>=SEARCH.size()||System.nanoTime()>=deadline){
+                  if(cursor>=SEARCH.size()||System.nanoTime()>=deadline){
                       searchFinished=true;
-                      record("SEARCH_RESULT NO_ELIGIBLE_SAFE_OTHER_TYPE full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates+" verified="+verifiedCandidates);
+                      record("SEARCH_RESULT NO_ELIGIBLE_SAFE_OTHER_TYPE full_chunk_requests="+requested+" next_request_cursor="+cursor+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get()+" other_candidates="+otherCandidates+" verified="+verifiedCandidates);
                       if(ATTEMPTS.get()==0)throw new IllegalStateException("No natural feature invocation observed");
-                      finish("NO_ELIGIBLE_NATURAL_SITE","Bounded natural search completed without safe non-Fire/non-Water site. No entry interaction.");
+                      finish("NO_ELIGIBLE_NATURAL_SITE","Bounded natural search completed without a safe naturally generated type other than Water or Steel. No entry interaction.");
                       return;
                   }
-                  ChunkPos pos=SEARCH.get(requested++);level.getChunk(pos.x,pos.z);
-                  if(requested%128==0)record("SEARCH_PROGRESS full_chunk_requests="+requested+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get());
+                  ChunkPos pos=SEARCH.get(cursor);requested++;level.getChunk(pos.x,pos.z);
+                  if(requested%128==0)record("SEARCH_PROGRESS full_chunk_requests="+requested+" next_request_cursor="+(START_REQUEST_CURSOR+requested)+" feature_attempts="+ATTEMPTS.get()+" natural_successes="+SUCCESSES.get());
               }
               private static double yaw(Vec3 from,Vec3 target){Vec3 d=target.subtract(from);return Math.toDegrees(Math.atan2(-d.x,d.z));}
               private static double pitch(Vec3 from,Vec3 target){Vec3 d=target.subtract(from);return -Math.toDegrees(Math.atan2(d.y,Math.sqrt(d.x*d.x+d.z*d.z)));}
