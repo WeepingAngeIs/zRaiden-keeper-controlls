@@ -159,18 +159,26 @@ jobs:
                   if(p==null||!exists("healthy-connected"))return;
                   expect(!p.hasPermissions(2)&&p.gameMode.getGameModeForPlayer()==GameType.SURVIVAL,"ordinary client");
                   if(++age==40){
-                      var pos=l.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,new BlockPos(-320,0,168));
-                      log("REMOTE_LOAD "+pos+" generator="+l.getChunkSource().getGenerator().getClass().getSimpleName());
-                      p.teleportTo(pos.getX()+.5,pos.getY(),pos.getZ()+.5);
+                      var chunk=l.getChunk(-20,10);
+                      for(int i=0;i<256;i++){
+                          var pos=l.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,new BlockPos(-320+(i%16),0,160+((8+i/16)%16)));
+                          if(pos.getY()<=l.getMinBuildHeight()||!chunk.getBlockState(pos).isAir()||!chunk.getBlockState(pos.above()).isAir()
+                              ||!chunk.getFluidState(pos.below()).isEmpty()||!chunk.getBlockState(pos.below()).isFaceSturdy(l,pos.below(),net.minecraft.core.Direction.UP))continue;
+                          log("REMOTE_LOAD "+pos+" generator="+l.getChunkSource().getGenerator().getClass().getSimpleName()+" ground="+chunk.getBlockState(pos.below()));
+                          p.teleportTo(pos.getX()+.5,pos.getY(),pos.getZ()+.5);
+                          return;
+                      }
+                      log("NO_DRY_SURFACE");mark("done");return;
                   }
                   if(age<=40)return;
                   long key=net.minecraft.world.level.ChunkPos.asLong(-20,10);
-                  if(l.areEntitiesLoaded(key)&&l.getChunkSource().isPositionTicking(key))ready++;else ready=0;
+                  if(age%100==0)log("LOADING age="+age+" player="+p.position()+" alive="+p.isAlive()+" ready="+ready);
+                  if(p.isAlive()&&net.minecraft.world.level.ChunkPos.asLong(p.blockPosition())==key&&l.areEntitiesLoaded(key)&&l.getChunkSource().isPositionTicking(key))ready++;else ready=0;
                   if(ready==74){
                       log("LOAD_COMPLETE active="+ready+" elapsed="+(age-40)+" player="+p.position()+" loaded="+l.getChunkSource().getLoadedChunksCount());
                       mark("done");
                   }
-                  expect(age<1200,"load timeout");
+                  if(age>=1200){log("LOAD_TIMEOUT");mark("done");}
               }
               private static final class ClientSide {
                   static void install(){NeoForge.EVENT_BUS.addListener(ClientSide::tick);}
@@ -381,7 +389,10 @@ jobs:
                       logs[role]=(frames/f"{phase}-{role}-runtime.log").open("wb")
                       processes[role]=subprocess.Popen(native_args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
                       wait_marker(phase,role+"-connected",processes,seen,480)
-                  wait_marker(phase,"done",processes,seen,480)
+                  try:wait_marker(phase,"done",processes,seen,180)
+                  except (TimeoutError, RuntimeError):
+                      if processes["server"].poll() is None:watch(processes["server"],phase,seen)
+                      raise
                   for role in roles:
                       processes[role].wait(timeout=150)
                       if processes[role].returncode!=0:raise RuntimeError(role+" client shutdown failed")
@@ -409,6 +420,7 @@ jobs:
               version=prepare()
               if world.exists():raise RuntimeError("new world required")
               run_phase("shutdown",["healthy"],version)
+              if "LOAD_COMPLETE active=74" not in (frames/"shutdown-server.log").read_text(encoding="utf8"):raise RuntimeError("missing remote load")
               note("PASS normal Overworld clean server exit")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
