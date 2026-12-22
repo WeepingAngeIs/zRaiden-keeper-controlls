@@ -365,7 +365,7 @@ jobs:
                               method.setAccessible(true);
                               var label=((Component)method.invoke(null,state)).getString();
                               log("CLIENT_HOVER "+label+" state="+state);
-                              expect(label.contains("Psychic")&&label.contains("3★"),"cue");
+                              expect(label.contains("Psychic")&&label.endsWith("3"+Character.toString(0x2605)),"cue");
                               capture(mc,"psychic-hover");KeyMapping.click(mc.options.keyUse.getKey());entry=true;wait=0;
                               }
                               return;
