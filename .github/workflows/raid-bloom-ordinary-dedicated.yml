@@ -1,4 +1,4 @@
-name: Capture.1 Psychic proximity reopening
+name: Capture.1 natural ground availability
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.8'
-      - name: Prepare Psychic battle harness
+      - name: Prepare Natural ground harness
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -90,7 +90,7 @@ jobs:
                      System.getProperty("anyas_true_origins.farmMountTest")!=null)
                       throw new IllegalStateException("Developer properties must be absent");
                   if(FMLEnvironment.dist==Dist.CLIENT)ClientSide.install();
-                  else {NeoForge.EVENT_BUS.addListener(Probe::serverTick);NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,Probe::clickEvent);}
+                  else {NeoForge.EVENT_BUS.addListener(Probe::serverTick);}
               }
               private static void log(String line){
                   try{Files.writeString(OUT.resolve(PHASE+"-"+ROLE+".log"),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
@@ -164,132 +164,93 @@ jobs:
                   return count;
               }
               private static final String KASA="anyas_true_origins:kasa_obake";
-              private static final BlockPos SITE=new BlockPos(0,-60,0);
-              private static int step,stable;
-              private static void expect(boolean ok,String msg){if(!ok)throw new IllegalStateException(msg);}
-              private static boolean pocket(ServerPlayer p){return p.serverLevel().dimension().location().toString().equals("raidblooms:raid_pockets");}
-              private static boolean outside(ServerPlayer p,double z){
-                  return p.serverLevel()==p.serverLevel().getServer().overworld()&&p.distanceToSqr(.5,-60,z)<.25;
+
+              static void expect(boolean ok,String message){if(!ok)throw new IllegalStateException(message);}
+              static final ArrayDeque<net.minecraft.world.level.ChunkPos> plan=new ArrayDeque<>();
+              static BlockPos site;
+              static int requests,stable;
+              static long start;
+              static net.minecraft.world.level.block.state.BlockState initial;
+              static boolean bloom(net.minecraft.world.level.block.state.BlockState st){
+                  return BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().equals("raidblooms:bloom");
               }
-              private static void sample(ServerPlayer p,String why) {
-                  log("POSITION "+why+" "+p.getUUID()+" "+p.serverLevel().dimension().location()+" "+p.position()+" tick="+p.tickCount);
+              static void prepare(net.minecraft.server.level.ServerLevel level){
+                  expect(level.getSeed()==123&&System.getProperty("raidblooms.disableNaturalSpawns")==null,"natural settings");
+                  var order=new LinkedHashSet<net.minecraft.world.level.ChunkPos>();
+                  for(int[] xz:new int[][]{{320,-168},{26,241},{-144,-215},{234,-143},{371,-148}})
+                      order.add(new net.minecraft.world.level.ChunkPos(xz[0]>>4,xz[1]>>4));
+                  for(int r=14;r<=22;r++)for(int x=-r;x<=r;x++)for(int z=-r;z<=r;z++)
+                      if(Math.max(Math.abs(x),Math.abs(z))==r)order.add(new net.minecraft.world.level.ChunkPos(x,z));
+                  plan.addAll(order);
+                  start=System.nanoTime();
+                  log("GENERATION seed="+level.getSeed()+" generator="+level.getChunkSource().getGenerator().getClass().getSimpleName()+" disableNaturalSpawns=absent budget="+plan.size());
               }
-              private static void cmd(MinecraftServer s,String line){s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),line);}
-              private static Object room(MinecraftServer s,ServerPlayer p)throws Exception{
-                  var m=Class.forName("dev.anya.raidblooms.PreviewPortals").getDeclaredMethod("roomFor",MinecraftServer.class,UUID.class);
-                  m.setAccessible(true);return m.invoke(null,s,p.getUUID());
+              static boolean ground(net.minecraft.server.level.ServerLevel l,BlockPos q){
+                  return l.getFluidState(q).isEmpty()&&l.getBlockState(q).isFaceSturdy(l,q,net.minecraft.core.Direction.UP);
               }
-              static Object inspect(Object o,String name)throws Exception{
-                  var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);
-              }
-              static boolean entryUse,exitUse;
-              static int deadline;
-              static long returned,firstOpen=-1;
-              static String before;
-              static net.minecraft.server.level.ServerLevel arena;
-              static final Set<BlockPos> owned=new HashSet<>();
-              static boolean target(net.minecraft.world.level.block.state.BlockState st){
-                  String v=st.toString();
-                  return v.contains("raid_type=psychic")&&v.contains("raid_stars=3,")&&v.contains("open=true");
-              }
-              static void setup(MinecraftServer s,ServerPlayer p)throws Exception{
-                  verify(p,DEFAULT,1);
-                  cmd(s,"gamerule doMobSpawning false");cmd(s,"gamerule doDaylightCycle false");cmd(s,"time set 6000");
-                  cmd(s,"fill -12 -61 -12 12 -61 12 minecraft:stone");
-                  cmd(s,"fill -12 -60 -12 12 -56 12 minecraft:air");
-                  cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=psychic,raid_stars=3]");
-                  cmd(s,"tp "+HEALTHY+" 0.5 -60 -2.5 0 20.5");
-              }
-              static void clickEvent(PlayerInteractEvent.RightClickBlock e){
-                  if(!(e.getEntity() instanceof ServerPlayer p)||e.getHand()!=InteractionHand.MAIN_HAND)return;
-                  ordinary(p);
-                  var state=p.serverLevel().getBlockState(e.getPos());
-                  log("SERVER_USE "+e.getPos()+" "+state+" empty="+p.getMainHandItem().isEmpty()+" sneak="+p.isShiftKeyDown()+" step="+step);
-                  expect(p.getMainHandItem().isEmpty(),"empty hand");
-                      if(!pocket(p)){
-                          expect(step==1&&!entryUse&&e.getPos().equals(SITE)&&target(state)&&!p.isShiftKeyDown(),"incorrect entrance");
-                          entryUse=true;
-                      }else{
-                          expect(step==6&&!exitUse&&p.isShiftKeyDown()&&owned.contains(e.getPos())&&state.toString().contains("arena_psychic"),"unexpected floor action");
-                          exitUse=true;
-                      }
-              }
-              static void route(MinecraftServer s,ServerPlayer p)throws Exception{
-                  int base=0,accent=0,support=0,otherBarrier=0;
-                  Object active=room(s,p);
-                  BlockPos center=(BlockPos)inspect(active,"center"),spawn=(BlockPos)inspect(active,"spawn");
-                  for(Object tile:(List<?>)inspect(active,"owned")){
-                      var pos=(BlockPos)inspect(tile,"pos");
-                      var state=arena.getBlockState(pos);
-                      expect(owned.add(pos)&&state.equals(inspect(tile,"state")),"tile mismatch");
-                      String name=BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-                      switch(name){
-                          case "raidblooms:arena_psychic" -> base++;
-                          case "raidblooms:arena_psychic_accent" -> accent++;
-                          case "minecraft:barrier" -> {if(pos.getY()==center.getY())support++;else otherBarrier++;}
-                          default -> throw new IllegalStateException("unexpected block "+name);
+              static void scan(net.minecraft.server.level.ServerLevel l,ServerPlayer p){
+                  expect(!plan.isEmpty()&&System.nanoTime()-start<300000000000L,"natural scan exhausted");
+                  var c=plan.removeFirst();
+                  var chunk=l.getChunk(c.x,c.z);
+                  if(++requests<=5||requests%100==0)log("FULL request="+requests+" chunk="+c);
+                  var sections=chunk.getSections();
+                  for(int i=0;i<sections.length;i++){
+                      var sec=sections[i];
+                      if(!sec.getStates().maybeHas(Probe::bloom))continue;
+                      for(int x=0;x<16;x++)for(int y=0;y<16;y++)for(int z=0;z<16;z++){
+                          if(!bloom(sec.getBlockState(x,y,z)))continue;
+                          var b=new BlockPos(c.getMinBlockX()+x,(l.getSectionYFromSectionIndex(i)<<4)+y,c.getMinBlockZ()+z);
+                          var st=l.getBlockState(b);
+                          var soil=l.getBlockState(b.below());
+                          log("NATURAL_FULL request="+requests+" pos="+b+" state="+st+" biome="+l.getBiome(b).unwrapKey().orElseThrow().location()+" soil="+soil+" sturdyDry="+ground(l,b.below())+" clearAbove="+l.isEmptyBlock(b.above()));
+                          if(!st.toString().contains("surprise=true")||!ground(l,b.below())||!l.isEmptyBlock(b.above())||!l.getFluidState(b).isEmpty())continue;
+                          if(!soil.is(net.minecraft.tags.BlockTags.DIRT)&&!soil.is(net.minecraft.world.level.block.Blocks.SAND)&&!soil.is(net.minecraft.world.level.block.Blocks.STONE))continue;
+                          for(int dist:new int[]{3,2,1})for(var dir:net.minecraft.core.Direction.Plane.HORIZONTAL){
+                              var feet=b.relative(dir,dist);
+                              if(!ground(l,feet.below())||!l.noCollision(p,p.getBoundingBox().move(net.minecraft.world.phys.Vec3.atBottomCenterOf(feet).subtract(p.position()))))continue;
+                              boolean clear=true;
+                              for(int j=1;j<=dist;j++){
+                                  var at=b.relative(dir,j);
+                                  if(!l.isEmptyBlock(at)||!l.isEmptyBlock(at.above()))clear=false;
+                              }
+                              if(!clear)continue;
+                              site=b;initial=st;
+                              log("GROUND pos="+site+" view="+feet+" dry=true sturdy=true headroom=true before="+initial);
+                              write("site.txt",b.getX()+" "+b.getY()+" "+b.getZ());
+                              p.teleportTo(feet.getX()+.5,feet.getY(),feet.getZ()+.5);
+                              return;
+                          }
                       }
                   }
-                  log("ROUTE center="+center+" spawn="+spawn+" base="+base+" accent="+accent+" coplanar="+support+" otherBarrier="+otherBarrier+" total="+owned.size());
-                  expect(base==231&&accent==289&&support>0&&arena.getBlockState(p.blockPosition().below()).toString().contains("arena_psychic"),"psychic layout");
               }
               static void serverTick(ServerTickEvent.Post event){
                   if(exists("done"))return;
                   var s=event.getServer();
-                  expect(s.isDedicatedServer(),"dedicated only");
-                  if(!serverInitialized){requireMods();serverInitialized=true;mark("server-started");}
+                  var l=s.overworld();
+                  if(!serverInitialized){expect(s.isDedicatedServer(),"dedicated");requireMods();serverInitialized=true;mark("server-started");}
                   var p=s.getPlayerList().getPlayerByName(HEALTHY);if(p==null)return;
                   try{
                       ordinary(p);
                       if(++healthyTicks==40){unassigned(p);mark("healthy-before");}
                       if(!exists("chosen"))return;
-                      if(++deadline>2400)throw new IllegalStateException("stage timeout "+step);
-                      if(step==0){setup(s,p);step=1;return;}
-                      if(step==1){
-                          if(!exists("go")&&outside(p,-2.5)&&s.overworld().getBlockState(SITE).toString().contains("open=true")&&++stable>=35){
-                              before=s.overworld().getBlockState(SITE).toString();sample(p,"START");mark("go");
-                          }
-                          if(entryUse&&pocket(p)&&room(s,p)!=null){
-                              arena=p.serverLevel();
-                              route(s,p);sample(p,"ARRIVED");step=5;mark("inside");
-                          }return;
+                      if(start==0){verify(p,DEFAULT,1);prepare(l);}
+                      if(site==null){scan(l,p);return;}
+                      var st=l.getBlockState(site);
+                      double d=p.distanceToSqr(site.getCenter());
+                      expect(d<=12.25&&p.isAlive()&&p.serverLevel()==l&&bloom(st),"viewpoint");
+                      for(var prop:initial.getProperties())if(!Set.of("open","terrain").contains(prop.getName()))
+                          expect(initial.getValue(prop).equals(st.getValue(prop)),"identity changed");
+                      if(++stable==1||stable==20)log("PROXIMITY tick="+stable+" dist2="+d+" state="+st);
+                      if(stable==30){
+                          expect(st.toString().contains("open=true")&&ground(l,site.below())&&l.isEmptyBlock(site.above()),"availability");
+                          write("open.txt",st.toString());mark("go");
                       }
-                      if(step==5&&p.isShiftKeyDown()){step=6;mark("exit-go");return;}
-                      if(step==6&&exitUse&&outside(p,-2.5)){
-                          expect(room(s,p)==null,"room retained");
-                          int residual=0,unloaded=0;
-                          for(var pos:owned){
-                              if(!arena.hasChunkAt(pos))unloaded++;
-                              else if(!arena.getBlockState(pos).isAir())residual++;
-                          }
-                          log("ARENA_AFTER_RETURN owned="+owned.size()+" residual="+residual+" unloaded="+unloaded);
-                          expect(residual==0&&unloaded==0,"incomplete cleanup");
-                          log("ORIGINAL_AFTER "+s.overworld().getBlockState(SITE));
-                          returned=s.overworld().getGameTime();
-                          expect(p.distanceToSqr(.5,-60,-2.5)<0.0001,"position mismatch");
-                          sample(p,"RETURN");step=7;stable=0;
+                      if(exists("frame")){
+                          expect(st.toString().equals(read("open.txt")),"changed during view");
+                          log("AVAILABLE pos="+site+" player="+p.position()+" dist2="+d+" state="+st);mark("done");
                       }
-                      if(step==7){
-                          var level=s.overworld();
-                          long dt=level.getGameTime()-returned;
-                          double d2=p.distanceToSqr(SITE.getCenter());
-                          expect(dt==stable++&&level.hasChunkAt(SITE)&&p.serverLevel()==level&&p.isAlive()&&!p.isSpectator()&&d2<=12.25,"proximity sample gap");
-                          var st=level.getBlockState(SITE);
-                          boolean open=target(st);
-                          if(dt<=11||dt%10==0||(open&&firstOpen<0))
-                              log("PROXIMITY dt="+dt+" tick="+level.getGameTime()+" distanceSquared="+d2+" scheduled="+level.getBlockTicks().hasScheduledTick(SITE,st.getBlock())+" "+st);
-                          expect(st.toString().replace("open=false","open=true").equals(before),"Bloom identity changed");
-                          if(open&&firstOpen<0)firstOpen=dt;
-                          expect(firstOpen<0||open,"closed again");
-                          expect(firstOpen>=0||dt<40,"no reopening");
-                          expect(dt<240,"client frame timeout");
-                          if(firstOpen<0||dt<firstOpen+12)return;
-                          if(!exists("outside"))mark("outside");
-                          if(!exists("return-frame"))return;
-                          log("REOPEN firstOpen="+firstOpen+" last="+dt+" samples="+stable+" "+st);
-                          verify(p,DEFAULT,1);log("NORMAL_RETURN_CLEAN");mark("done");
-                      }
-                  }catch(Exception e){log("SERVER_FAILURE step="+step+" "+e);throw new IllegalStateException(e);}
+                      expect(stable<600,"no hover");
+                  }catch(Exception e){log("SERVER_FAILURE "+e);throw new IllegalStateException(e);}
               }
               private static final class ClientSide {
                   static void install(){
@@ -337,16 +298,6 @@ jobs:
                   }
                   static boolean asked,chosen,entry,start,exit,post,selected,confirmed,reopened,shot;
                   static int wait,aim,actions,buttons,offerTicks,battleTicks,after;
-                  static boolean looking(Minecraft mc){
-                      return mc.hitResult instanceof BlockHitResult hit&&BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(hit.getBlockPos()).getBlock()).toString().startsWith("raidblooms:arena_psychic");
-                  }
-                  static boolean useFloor(Minecraft mc,String reason){
-                      mc.player.setXRot(89);
-                      if(!looking(mc))return false;
-                      expect(mc.player.getMainHandItem().isEmpty(),"hand occupied");
-                      log("FLOOR_USE "+reason+" sneak="+mc.player.isShiftKeyDown());
-                      KeyMapping.click(mc.options.keyUse.getKey());return true;
-                  }
                   static void tick(ClientTickEvent.Post event){
                       var mc=Minecraft.getInstance();
                       if(exists("done")){mc.stop();return;}
@@ -370,42 +321,16 @@ jobs:
                               if(chosen&&screen==null&&healthyAnnouncements==1&&wait>30)mark("chosen");
                               return;
                           }
-                          if(!entry&&exists("go")&&screen==null){
-                              if(!p.getMainHandItem().isEmpty()){
-                                  for(int i=0;i<9;i++)if(p.getInventory().getItem(i).isEmpty()){
-                                      KeyMapping.click(mc.options.keyHotbarSlots[i].getKey());return;
-                                  }
-                                  throw new IllegalStateException("No empty slot");
-                              }
-                              if(mc.hitResult instanceof BlockHitResult hit&&hit.getBlockPos().equals(SITE)&&mc.level.getBlockState(SITE).toString().contains("open=true")&&++aim>=35){
-                              var state=mc.level.getBlockState(SITE);
-                              expect(target(state),"client type or stars");
-                              var method=state.getBlock().getClass().getDeclaredMethod("hoverLabel",net.minecraft.world.level.block.state.BlockState.class);
-                              method.setAccessible(true);
-                              var label=((Component)method.invoke(null,state)).getString();
-                              log("CLIENT_HOVER "+label+" state="+state);
-                              expect(label.contains("Psychic")&&label.endsWith("3"+Character.toString(0x2605)),"cue");
-                              KeyMapping.click(mc.options.keyUse.getKey());entry=true;wait=0;
-                              }
-                              return;
-                          }
-                          boolean inside=p.level().dimension().location().toString().equals("raidblooms:raid_pockets");
-                          if(inside&&exists("inside")&&screen==null){
-                              if(++after==45){p.setXRot(22);p.setYRot(32);}
-                    
-                              if(after==90)p.setXRot(68);
-                    
-                              if(after<125)return;
-                              mc.options.keyShift.setDown(true);
-                              if(!exit&&p.isShiftKeyDown()&&exists("exit-go"))exit=useFloor(mc,"return");
-                          }
-                          if(exit&&!inside){
-                              mc.options.keyShift.setDown(false);
-                              p.setYRot(0);p.setXRot(20.5f);
-                                  if(exists("outside")&&!exists("return-frame")&&screen==null&&mc.hitResult instanceof BlockHitResult hit&&hit.getBlockPos().equals(SITE)&&target(mc.level.getBlockState(SITE))&&++offerTicks>=35){
-                                      log("CLIENT_REOPEN "+hit.getBlockPos()+" "+mc.level.getBlockState(SITE));
-                                  capture(mc,"normal-return");mark("return-frame");
-                              }
+
+                          if(!exists("go")||exists("frame")||screen!=null)return;
+                          var xyz=read("site.txt").split(" ");
+                          var b=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
+                          var delta=b.getCenter().subtract(p.getEyePosition());
+                          p.setYRot((float)Math.toDegrees(Math.atan2(-delta.x,delta.z)));
+                          p.setXRot((float)-Math.toDegrees(Math.atan2(delta.y,delta.horizontalDistance())));
+                          var st=mc.level.getBlockState(b);
+                          if(mc.hitResult instanceof BlockHitResult h&&h.getBlockPos().equals(b)&&st.toString().equals(read("open.txt"))&&++aim>=35){
+                              log("CLIENT_NATURAL "+b+" "+st);capture(mc,"natural-ground");mark("frame");
                           }
                       }catch(Exception ex){log("CLIENT_FAILURE "+ex);throw new IllegalStateException(ex);}
                   }
@@ -434,7 +359,7 @@ jobs:
           [[mods]]
           modId="raidbloom_player_regression_probe"
           version="1"
-          displayName="Disposable Psychic battle observer"
+          displayName="Disposable Natural ground observer"
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
           @'
           import base64, hashlib, json, os, shutil, subprocess, time, uuid
@@ -503,8 +428,8 @@ jobs:
                   subprocess.run([str(java),"-jar",str(installer),"--installServer"],cwd=server,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
               (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
               (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
-                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
-                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=2\ngamemode=survival\n"
+                  "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:normal\n"
+                  "generate-structures=true\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=2\ngamemode=survival\n"
                   "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
               loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
               loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
@@ -647,7 +572,7 @@ jobs:
           def screenshots():
               for file in sorted(frames.glob("*.png")):
                   with Image.open(file) as img:
-                      img.load();note(f"NATIVE_FIRE_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
+                      img.load();note(f"NATIVE_NATURAL_SCREENSHOT {file.name} {img.size} SHA256 {hashlib.sha256(file.read_bytes()).hexdigest()}")
           def require(ok,why):
               if not ok:raise RuntimeError(why)
 
@@ -656,17 +581,10 @@ jobs:
           def main():
               version=prepare()
               require(not world.exists(),"new world")
-              run_phase("psychic",["healthy"],version)
-              snapshot("psychic","healthy")
-              verify_announcements("psychic","healthy",1,0)
-              doc=nbtlib.load(world/"playerdata"/(offline_uuid(players["healthy"])+".dat"),gzipped=True)
-              pos=list(map(float,doc["Pos"]))
-              require(str(doc["Dimension"])=="minecraft:overworld" and sum((x-y)**2 for x,y in zip(pos,(.5,-60,-2.5)))<.0001,"saved return")
-              require(not list((world/"raidblooms-preview"/"captures").rglob("*.json")),"unexpected capture")
-              for label in ("normal-return",):
-                  require((frames/(label+".png")).is_file(),"missing "+label)
+              run_phase("natural",["healthy"],version)
+              require((frames/"natural-ground.png").is_file(),"ground frame")
               screenshots()
-              note(f"PASS Psychic proximity reopening saved={pos}")
+              note("PASS natural ground and client availability")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -687,24 +605,24 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
           & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
-      - name: Compile Psychic observer
+      - name: Compile Natural observer
         shell: powershell
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
           & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
           if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
-      - name: Observe Psychic cue, layout and return
+      - name: Observe natural terrain and proximity
         shell: powershell
         run: |
           python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-player-regression/run.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Psychic capture failed' }
-      - name: Preserve Psychic observations and logs
+          if ($LASTEXITCODE -ne 0) { throw 'Natural observation failed' }
+      - name: Preserve Natural observations and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: psychic-reopen-evidence
+          name: natural-ground-evidence
           path: |
             ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
             ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
