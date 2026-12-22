@@ -1,4 +1,4 @@
-name: Reconnect.1 and Kasa.2 ordinary shared Fire restart
+name: Reconnect.1 and Kasa.2 second outside logout and backup lineage
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -84,7 +84,7 @@ jobs:
               private static int healthyAnnouncements,freshAnnouncements;
               private static int bookOpenings;
               private static int initialHealthyBooks,initialFreshBooks;
-              private static boolean restart(){return PHASE.equals("restart");}
+              private static boolean restart(){return !PHASE.equals("entry");}
               private static String nameForRole(){return ROLE.equals("healthy")?HEALTHY:FRESH;}
               public Probe(){
                   if(System.getProperty("raidblooms.devPortals")!=null||
@@ -199,13 +199,30 @@ jobs:
                   }
               }
               private static void serverTick(ServerTickEvent.Post event){
-                  if(exists("done"))return;
+                  if(exists("done")){
+                      if(restart()&&!exists("logged-out")&&event.getServer().getPlayerList().getPlayerCount()==0){
+                          log("OUTSIDE_GUEST_LOGGED_OUT serverEmpty=true");mark("logged-out");
+                      }
+                      return;
+                  }
                   MinecraftServer s=event.getServer();
                   expect(s.isDedicatedServer(),"dedicated only");
                   if(!serverInitialized){requireMods();serverInitialized=true;mark("server-started");}
                   var h=s.getPlayerList().getPlayerByName(HEALTHY);
                   var f=s.getPlayerList().getPlayerByName(FRESH);
                   try{
+                      if(restart()){
+                          expect(h==null,"guest only after entry");
+                          if(f==null||!exists("fresh-connected"))return;
+                          ordinary(f);
+                          expect(outside(f,3.5)&&room(s,f)==null,"guest position or membership conflict");
+                          if(++freshTicks==100){
+                              sample(f,"OUTSIDE_NO_MEMBERSHIP");
+                              verify(f,KASA,1);
+                              mark("done");
+                          }
+                          return;
+                      }
                       if(h==null)return;
                       ordinary(h);
                       if(++healthyTicks>12500)throw new IllegalStateException("host deadline step "+step);
@@ -340,6 +357,7 @@ jobs:
                           expect(mc.player.getName().getString().equals(nameForRole()),"name mismatch");
                           mark(ROLE+"-connected");log("JOINED "+nameForRole());
                       }
+                      if(restart())return;
                       var screen=mc.screen;
                       boolean open=screen!=null&&screen.getClass().getName().equals(BOOK);
                       if(open&&!bookWasOpen){bookOpenings++;wait=0;}
@@ -619,7 +637,8 @@ jobs:
                   for role in roles:
                       processes[role].wait(timeout=150)
                       if processes[role].returncode!=0:raise RuntimeError(role+" client shutdown failed")
-                  if phase=="restart":
+                  if phase!="entry":
+                      wait_marker(phase,"logged-out",{"server":processes["server"]},seen,90)
                       processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
                       processes["server"].wait(timeout=150)
                   if processes["server"].returncode!=0:raise RuntimeError("Server shutdown failed")
@@ -729,9 +748,9 @@ jobs:
               require(hpin==digest(hbody).encode()+b"\n" and h[:7]==["DISCONNECT1",*owner[1:4],guest,ids["fresh"],digest(gt)] and len(h)==10,"disconnect binding mismatch")
               note(f"SEALED {phase} raid={owner[2]} guest={guest} hint={h[7:]} next=1 quarantine=true")
               wanted={visit+".landing.v3"}
-              if phase=="restart":wanted.add(guest+".landing.v3")
+              if phase!="entry":wanted.add(guest+".landing.v3")
               require({p.name for p in marks}==wanted,"unexpected landing set")
-              if phase=="restart":
+              if phase!="entry":
                   raw=(folder/(guest+".landing.v3")).read_bytes()
                   body,pin=raw.rsplit(b"#",1)
                   parts=body.decode().split()
@@ -754,6 +773,7 @@ jobs:
                   for ext in (".dat",".dat_old"):
                       path=world/"playerdata"/(uid+ext)
                       if not path.exists() and ext==".dat_old":
+                          require(role!="fresh" or phase=="entry","guest backup missing")
                           note(f"BACKUP_ABSENT {phase} {role}");continue
                       data=nbtlib.load(path,gzipped=True)
                       raw=b"".join((int(n)&0xffffffff).to_bytes(4,"big") for n in data["UUID"])
@@ -766,9 +786,15 @@ jobs:
                       if ext==".dat_old":
                           if role=="fresh" and phase=="restart":
                               note(f"BACKUP_REVIEW dimension={dimension} same_as_pocket={pocket==[digest(path.read_bytes())]} reuse=OFF")
-                              require(dimension!="raidblooms:raid_pockets" or pocket==[digest(path.read_bytes())],"unrecognized pocket backup")
+                              require(dimension=="raidblooms:raid_pockets" and pocket==[digest(path.read_bytes())],"missing old-pocket baseline")
+                          if role=="fresh" and phase=="rotate":
+                              require(dimension=="minecraft:overworld" and pos==list(expected),"second backup not at return")
+                              require("RootVehicle" not in data and str(data.get("SpawnDimension",""))!="raidblooms:raid_pockets","unsafe guest backup")
+                              require("raidblooms.debit." not in str(data.get("NeoForgeData",{}).get("PlayerPersisted",{})),"backup debit")
                           continue
                       require("RootVehicle" not in data and "raidblooms.debit." not in data.get("NeoForgeData",{}).get("PlayerPersisted",{}).__str__(),"unexpected passenger or debit")
+                      if role=="fresh" and phase!="entry":
+                          require(pos==list(expected) and str(data.get("SpawnDimension",""))!="raidblooms:raid_pockets","unexpected return or respawn")
                       if phase=="entry" and role=="fresh":
                           require(dimension=="raidblooms:raid_pockets" and abs(pos[0])<16 and abs(pos[2])<16,"guest not saved inside")
                       else:
@@ -782,13 +808,27 @@ jobs:
               before=checkpoint("entry")
               saved={role:snapshot("entry",role) for role in players}
               for role in players:verify_announcements("entry",role,1,1)
-              run_phase("restart",["healthy","fresh"],version)
-              require(checkpoint("restart")==before,"journal changed after restart")
-              for role in players:
-                  require_same(saved[role],snapshot("restart",role),role)
-                  verify_announcements("restart",role,0,0)
-              screenshots()
-              note("PASS dedicated non-OP shared Fire entry, host landing and guest visit linked across restart, stable selections and one Book each. No settlement or reuse claim.")
+              uid=offline_uuid(players["fresh"])
+              primary=world/"playerdata"/(uid+".dat")
+              backup=world/"playerdata"/(uid+".dat_old")
+              run_phase("restart",["fresh"],version)
+              require(checkpoint("restart")==before,"journal changed beyond guest landing")
+              require_same(saved["fresh"],snapshot("restart","fresh"),"fresh")
+              first=digest(primary.read_bytes())
+              def journal_state():
+                  p=world/"raidblooms-preview"
+                  return {f.relative_to(p).as_posix():digest(f.read_bytes()) for f in p.rglob("*") if f.is_file()}
+              sealed=journal_state()
+              note(f"OUTSIDE_FIRST primary={first} pocket_backup={digest(backup.read_bytes())}")
+              run_phase("rotate",["fresh"],version)
+              require(checkpoint("rotate")==before and journal_state()==sealed,"new or altered visit, landing, claim or ticket")
+              require_same(saved["fresh"],snapshot("rotate","fresh"),"fresh")
+              require_same(saved["healthy"],snapshot("rotate","healthy"),"healthy")
+              current=digest(primary.read_bytes())
+              rotated=digest(backup.read_bytes())
+              require(rotated==first and first!=pocket[0] and not primary.samefile(backup),"backup lineage mismatch")
+              note(f"OUTSIDE_SECOND primary={current} backup={rotated} matched_first=True distinct_bytes={current!=first} unchanged_journal_files={len(sealed)}")
+              note("PASS guest outside logout rotated exact primary to Overworld backup, inventory and journal unchanged, no membership, reuse OFF")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -826,7 +866,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: reconnect-kasa-restart-evidence
+          name: guest-rotation-evidence
           path: |
             ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
             ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
