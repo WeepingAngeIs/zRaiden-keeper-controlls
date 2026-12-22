@@ -1,4 +1,4 @@
-name: Kasa full inventory drop and pickup
+name: Kasa.2 recipient-only pickup and persistence
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -94,6 +94,7 @@ jobs:
                   else {
                       NeoForge.EVENT_BUS.addListener(Probe::serverTick);
                       NeoForge.EVENT_BUS.addListener(Probe::join);
+                      NeoForge.EVENT_BUS.addListener(Probe::contact);
                       NeoForge.EVENT_BUS.addListener(Probe::pickup);
                   }
               }
@@ -112,9 +113,9 @@ jobs:
                   for(String id:List.of("neoorigins","origins_furries","origins_fantasy","origins_classes_ex"))
                       if(mods.isLoaded(id))throw new IllegalStateException("Unexpected legacy mod "+id);
                   var version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
-                  String expected="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1-art.1-kasa.1";
+                  String expected="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1-art.1-kasa.2";
                   String raid=mods.getModContainerById("raidblooms").orElseThrow().getModInfo().getVersion().toString();
-                  expect(raid.equals("0.1.0-dev.16-rc.3-landing.1"),"wrong Raid version "+raid);
+                  expect(raid.equals("0.1.0-dev.16-rc.3-capture.1"),"wrong Raid version "+raid);
                   log("EXACT_RAID_VERSION "+raid);
                   if(!version.equals(expected))throw new IllegalStateException("Unexpected Origins version "+version);
                   log("EXACT_ORIGIN_VERSION "+version);
@@ -215,18 +216,50 @@ jobs:
                   expect(full(p)==36&&inv.getFreeSlot()==-1&&stickSlot<9&&joins==0,"full fixture");
                   log("FULL_BEFORE slots=36 free=-1 books="+books(p)+" umbrellas="+umbrellas(p)+" entities="+joins+" stick="+stickSlot);
               }
+              static int attempts,firstTouch;
+              // Observe real playerTouch calls only. Never change the pickup event result.
+              static void contact(net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent.Pre e){
+                  if(!(e.getPlayer() instanceof ServerPlayer other)||!other.getGameProfile().getName().equals(HEALTHY))return;
+                  var i=e.getItemEntity();
+                  if(!i.getUUID().equals(drop)||i.hasPickUpDelay()||exists("release")||!umbrella(i.getItem()))return;
+                  var recipient=other.serverLevel().getServer().getPlayerList().getPlayerByName(FRESH);
+                  if(recipient==null||full(recipient)!=36||other.getInventory().getFreeSlot()<0)return;
+                  var n=new CompoundTag();i.saveWithoutId(n);
+                  int tick=other.serverLevel().getServer().getTickCount();
+                  if(attempts++==0){
+                      firstTouch=tick;
+                      log("NONOWNER_TOUCH id="+drop+" tick="+tick+" freeSlot="+other.getInventory().getFreeSlot()
+                          +" pickupForRecipient="+identity(i.getTarget(),recipient.getUUID())
+                          +" throwerRelativeToRecipient="+identity(n.hasUUID("Thrower")?n.getUUID("Thrower"):null,recipient.getUUID()));
+                  }
+              }
+
               static void serverTick(ServerTickEvent.Post event){
                   if(exists("done"))return;
                   var s=event.getServer();
                   if(!serverInitialized){requireMods();expect(s.isDedicatedServer(),"dedicated");serverInitialized=true;mark("server-started");}
                   var p=s.getPlayerList().getPlayerByName(FRESH);
-                  if(p==null)return;
+                  var other=s.getPlayerList().getPlayerByName(HEALTHY);
+                  if(other==null)return;
                   try{
+                      ordinary(other);
+                      if(++healthyTicks<40)return;
+                      if(!healthyPrepared){
+                          if(restart())verify(other,DEFAULT,1);else unassigned(other);
+                          healthyPrepared=true;mark("healthy-before");
+                      }
+                      if(!exists("healthy-observed")||p==null)return;
+                      expect(books(other)==1&&umbrellas(other)==0&&other.getInventory().getFreeSlot()>=0,"nonowner changed");
                       ordinary(p);
                       if(++freshTicks<40)return;
                       expect(freshTicks<2800,"deadline joins="+joins+" units="+units+" picks="+picks+" umbrellas="+umbrellas(p));
                       if(!freshPrepared){
-                          if(restart())verify(p,KASA,1);else fill(p);
+                          verify(other,DEFAULT,1);
+                          if(restart())verify(p,KASA,1);
+                          else {
+                              fill(p);
+                              other.teleportTo(p.serverLevel(),.5,-60,.5,180,0);
+                          }
                           freshPrepared=true;mark("fresh-before");return;
                       }
                       expect(joins<=(restart()?0:1)&&units<=1&&picks<=1,"extra umbrella");
@@ -234,7 +267,9 @@ jobs:
                           expect(full(p)==36&&books(p)==1&&umbrellas(p)==0,"inventory before release");
                           if(!exists("fresh-observed")||drop==null)return;
                           if(!(p.serverLevel().getEntity(drop) instanceof net.minecraft.world.entity.item.ItemEntity i)||i.hasPickUpDelay())return;
-                          if(++stable<25)return;
+                          if(attempts<2||s.getTickCount()-firstTouch<25)return;
+                          expect(p.getUUID().equals(i.getTarget())&&picks==0&&umbrellas(other)==0,"missing or wrong pickup restriction");
+                          log("NONOWNER_BLOCKED id="+drop+" contacts="+attempts+" elapsed="+(s.getTickCount()-firstTouch)+" umbrellas=0");
                           expect(assigned(p).equals(KASA)&&umbrella(i.getItem())&&i.getItem().getCount()==1&&units==1,"drop state");
                           log("AVAILABLE_FULL slots=36 id="+drop+" pickupTarget="+identity(i.getTarget(),p.getUUID())+" delay=false");
                           mark("release");stable=0;return;
@@ -243,7 +278,7 @@ jobs:
                       if(!exists("fresh-observed")||!exists("read-back"))return;
                       verifyOnce(p);
                       if(++stable<100)return;
-                      verify(p,KASA,1);
+                      verify(p,KASA,1);verify(other,DEFAULT,1);
                       log("SETTLED phase="+PHASE+" slots="+full(p)+" joins="+joins+" units="+units+" pickups="+picks+" books="+books(p)+" umbrellas="+umbrellas(p));
                       mark("done");
                   }catch(Exception e){log("CHECK_FAILED "+e);throw new IllegalStateException(e);}
@@ -303,7 +338,7 @@ jobs:
                   static int stage,wait,nexts,aim;
                   static boolean requested,clicked,exit,insideFrame;
                   static boolean host(){return ROLE.equals("healthy");}
-                  static String target(){return KASA;}
+                  static String target(){return host()?DEFAULT:KASA;}
                   static void tick(ClientTickEvent.Post event){
                       var mc=Minecraft.getInstance();
                       if(exists("done")){
@@ -327,6 +362,14 @@ jobs:
                           if(stage==0){
                               if(open&&wait>=12&&exists(ROLE+"-before")){
                                   String mode=view(screen);
+                              if(!restart()&&!exists(ROLE+"-ids")){
+                                  var entries=(List<?>)field(screen,"entries");
+                                  var ids=new java.util.TreeSet<String>();
+                                  for(Object e:entries)ids.add(invoke(e,"id").toString());
+                                  log("CHOOSER_IDS count="+entries.size()+" distinct="+ids.size()+" ids="+ids);
+                                  expect(entries.size()==25&&ids.equals(Set.of("anyas_true_origins:cave_dweller","anyas_true_origins:futakuchi_onna","anyas_true_origins:fae","anyas_true_origins:shulker","anyas_true_origins:manakete","anyas_true_origins:vampire","anyas_true_origins:grim_reaper","anyas_true_origins:feline","anyas_true_origins:tideborn","anyas_true_origins:dolphin","anyas_true_origins:dryad","anyas_true_origins:piranha_plant","anyas_true_origins:plague_victim","anyas_true_origins:threadbearer","anyas_true_origins:rokurokubi","anyas_true_origins:succubus","anyas_true_origins:yamabiko","anyas_true_origins:kasa_obake","anyas_true_origins:cow","anyas_true_origins:pig","anyas_true_origins:horse","anyas_true_origins:chicken","anyas_true_origins:sheep","anyas_true_origins:dog","anyas_true_origins:hedgehog")),"combined chooser IDs");
+                                  mark(ROLE+"-ids");
+                              }
                                   if(restart()){
                                       expect(mode.equals("READ")&&entry(screen).equals(target())&&findButton(screen,"book.anyas_true_origins.choose","Choose this Origin")==null,"restart selection");
                                       if(wait<60)return;
@@ -357,8 +400,9 @@ jobs:
                               expect(bookOpenings==1,"unexpected chooser");
                               mark(ROLE+"-observed");stage=3;wait=0;return;
                           }
+                          if(stage==3&&host())return;
                           if(stage==3&&restart()){mark("read-back");stage=6;return;}
-                          if(stage==3&&exists("release")&&screen==null){
+                          if(!host()&&stage==3&&exists("release")&&screen==null){
                               if(!mc.player.getMainHandItem().is(net.minecraft.world.item.Items.STICK)){
                                   for(int i=0;i<9;i++)if(mc.player.getInventory().getItem(i).is(net.minecraft.world.item.Items.STICK)){
                                       KeyMapping.click(mc.options.keyHotbarSlots[i].getKey());return;
@@ -434,10 +478,8 @@ jobs:
               ("sodium-neoforge-0.8.13+mc1.21.1.jar","https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar","sha512","4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390"),
           ]
 
-          raid=("test-builds/raid-bloom/landing.1/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.16-rc.3-landing.1-private.jar",
-                "b160f67ea57572275921332216efd0df2c38b3154cbedb196f4b4c3ca837a37c",427950)
-          kasa=("test-builds/origins/kasa.1/Anyas-True-Origins-1.21.1-kasa.1.jar",
-                "154e453a5e1c844e228e3610d2e22c9875934339416a5ea57b3ab495383b989e",1001148)
+          raid=("test-builds/raid-bloom/capture.1/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.16-rc.3-capture.1-private.jar","ada8e67926bf6d0869230f58e931d447492f9eb8995486d808caffb637ac916f",428745)
+          kasa=("test-builds/origins/kasa.2/Anyas-True-Origins-1.21.1-kasa.2.jar","79aab318f6fa454e99deee10bdaee3e839f35d440a4a17190850a92b147610d1",1001186)
           def note(msg):
               print(msg,flush=True)
               with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
@@ -550,8 +592,8 @@ jobs:
                       logs[role]=(frames/f"{phase}-{role}-runtime.log").open("wb")
                       processes[role]=subprocess.Popen(native_args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
                       wait_marker(phase,role+"-connected",processes,seen,480)
-                      if role=="healthy" and phase=="restart":
-                          wait_marker(phase,"healthy-before",processes,seen,150)
+                      if role=="healthy":
+                          wait_marker(phase,"healthy-observed",processes,seen,180)
                   wait_marker(phase,"done",processes,seen,720)
                   if phase=="entry":
                       require(all(p.poll() is None for p in processes.values()),"disconnect before server stop")
@@ -636,20 +678,25 @@ jobs:
 
           def digest(data):return hashlib.sha256(data).hexdigest()
 
+
           def main():
               version=prepare()
               require(not world.exists(),"new save required")
-              run_phase("entry",["fresh"],version)
-              saved=snapshot("entry","fresh")
+              roles=["healthy","fresh"]
+              run_phase("entry",roles,version)
+              before={role:snapshot("entry",role) for role in roles}
               verify_announcements("entry","fresh",0,1)
-              serverlog=(frames/"entry-server.log").read_text(encoding="utf8")
-              for signal in ("FULL_BEFORE ","DROP_JOIN ","AVAILABLE_FULL ","PICKUP_POST ","SETTLED "):
-                  require(serverlog.count(signal)==1,"unexpected count "+signal)
-              run_phase("restart",["fresh"],version)
-              require_same(saved,snapshot("restart","fresh"),"fresh")
-              verify_announcements("restart","fresh",0,0)
+              verify_announcements("entry","healthy",1,1)
+              log=(frames/"entry-server.log").read_text(encoding="utf8")
+              for signal in ("FULL_BEFORE ","DROP_JOIN ","NONOWNER_TOUCH ","NONOWNER_BLOCKED ","AVAILABLE_FULL ","PICKUP_POST ","SETTLED "):
+                  require(log.count(signal)==1,"missing or repeated "+signal)
+              for role in roles:require((frames/("entry-"+role+"-ids")).exists(),"missing chooser IDs")
+              run_phase("restart",roles,version)
+              for role in roles:
+                  require_same(before[role],snapshot("restart",role),role)
+                  verify_announcements("restart",role,0,0)
               screenshots()
-              note("PASS single full-inventory fallback, pickup and restart with no duplicate. See DROP_JOIN for ownership.")
+              note("PASS recipient-only pickup after non-owner contact, exact 25 IDs, one Book per player and one retained umbrella")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -687,7 +734,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: kasa-pickup-evidence
+          name: kasa-owner-evidence
           path: |
             ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
             ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
