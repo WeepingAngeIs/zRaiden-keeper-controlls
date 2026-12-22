@@ -1,4 +1,4 @@
-name: Capture.1 natural ground availability
+name: Capture.1 natural Rock tick eligibility
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -166,61 +166,69 @@ jobs:
               private static final String KASA="anyas_true_origins:kasa_obake";
 
               static void expect(boolean ok,String message){if(!ok)throw new IllegalStateException(message);}
-              static final ArrayDeque<net.minecraft.world.level.ChunkPos> plan=new ArrayDeque<>();
-              static BlockPos site;
-              static int requests,stable;
-              static long start;
-              static net.minecraft.world.level.block.state.BlockState initial;
-              static boolean bloom(net.minecraft.world.level.block.state.BlockState st){
-                  return BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString().equals("raidblooms:bloom");
-              }
-              static void prepare(net.minecraft.server.level.ServerLevel level){
-                  expect(level.getSeed()==123&&System.getProperty("raidblooms.disableNaturalSpawns")==null,"natural settings");
-                  var order=new LinkedHashSet<net.minecraft.world.level.ChunkPos>();
-                  for(int[] xz:new int[][]{{320,-168},{26,241},{-144,-215},{234,-143},{371,-148}})
-                      order.add(new net.minecraft.world.level.ChunkPos(xz[0]>>4,xz[1]>>4));
-                  for(int r=14;r<=22;r++)for(int x=-r;x<=r;x++)for(int z=-r;z<=r;z++)
-                      if(Math.max(Math.abs(x),Math.abs(z))==r)order.add(new net.minecraft.world.level.ChunkPos(x,z));
-                  plan.addAll(order);
-                  start=System.nanoTime();
-                  log("GENERATION seed="+level.getSeed()+" generator="+level.getChunkSource().getGenerator().getClass().getSimpleName()+" disableNaturalSpawns=absent budget="+plan.size());
-              }
-              static boolean ground(net.minecraft.server.level.ServerLevel l,BlockPos q){
-                  return l.getFluidState(q).isEmpty()&&l.getBlockState(q).isFaceSturdy(l,q,net.minecraft.core.Direction.UP);
-              }
-              static void scan(net.minecraft.server.level.ServerLevel l,ServerPlayer p){
-                  expect(!plan.isEmpty()&&System.nanoTime()-start<300000000000L,"natural scan exhausted");
-                  var c=plan.removeFirst();
-                  var chunk=l.getChunk(c.x,c.z);
-                  if(++requests<=5||requests%100==0)log("FULL request="+requests+" chunk="+c);
-                  var sections=chunk.getSections();
-                  for(int i=0;i<sections.length;i++){
-                      var sec=sections[i];
-                      if(!sec.getStates().maybeHas(Probe::bloom))continue;
-                      for(int x=0;x<16;x++)for(int y=0;y<16;y++)for(int z=0;z<16;z++){
-                          if(!bloom(sec.getBlockState(x,y,z)))continue;
-                          var b=new BlockPos(c.getMinBlockX()+x,(l.getSectionYFromSectionIndex(i)<<4)+y,c.getMinBlockZ()+z);
-                          var st=l.getBlockState(b);
-                          var soil=l.getBlockState(b.below());
-                          log("NATURAL_FULL request="+requests+" pos="+b+" state="+st+" biome="+l.getBiome(b).unwrapKey().orElseThrow().location()+" soil="+soil+" sturdyDry="+ground(l,b.below())+" clearAbove="+l.isEmptyBlock(b.above()));
-                          if(!st.toString().contains("surprise=true")||!ground(l,b.below())||!l.isEmptyBlock(b.above())||!l.getFluidState(b).isEmpty())continue;
-                          if(!soil.is(net.minecraft.tags.BlockTags.DIRT)&&!soil.is(net.minecraft.world.level.block.Blocks.SAND)&&!soil.is(net.minecraft.world.level.block.Blocks.STONE))continue;
-                          for(int dist:new int[]{3,2,1})for(var dir:net.minecraft.core.Direction.Plane.HORIZONTAL){
-                              var feet=b.relative(dir,dist);
-                              if(!ground(l,feet.below())||!l.noCollision(p,p.getBoundingBox().move(net.minecraft.world.phys.Vec3.atBottomCenterOf(feet).subtract(p.position()))))continue;
-                              boolean clear=true;
-                              for(int j=1;j<=dist;j++){
-                                  var at=b.relative(dir,j);
-                                  if(!l.isEmptyBlock(at)||!l.isEmptyBlock(at.above()))clear=false;
-                              }
-                              if(!clear)continue;
-                              site=b;initial=st;
-                              log("GROUND pos="+site+" view="+feet+" dry=true sturdy=true headroom=true before="+initial);
-                              write("site.txt",b.getX()+" "+b.getY()+" "+b.getZ());
-                              p.teleportTo(feet.getX()+.5,feet.getY(),feet.getZ()+.5);
-                              return;
-                          }
+
+              static final BlockPos site=new BlockPos(320,63,-168);
+              static int elapsed,active,near,cycles;
+              static long previousDue=-1,previousTime=-1;
+              static boolean initialized,walk;
+              static void setup(net.minecraft.server.level.ServerLevel l,ServerPlayer p){
+                  expect(l.getSeed()==123&&System.getProperty("raidblooms.disableNaturalSpawns")==null,"generator settings");
+                  var c=l.getChunk(20,-11);
+                  var st=c.getBlockState(site);
+                  log("SITE seed="+l.getSeed()+" initial="+st+" status="+c.getFullStatus()+" blockEntity="+st.hasBlockEntity());
+                  expect(st.toString().contains("raidblooms:bloom")&&st.toString().contains("surprise=true")&&!st.hasBlockEntity(),"site");
+                  for(int n:new int[]{5,4,3}){
+                      var b=site.west(n);
+                      boolean clear=true;
+                      for(int k=1;k<=n;k++){
+                          var a=site.west(k);
+                          if(!l.isEmptyBlock(a)||!l.isEmptyBlock(a.above()))clear=false;
+                          if(k>=(n==3?3:2)&&(!l.getBlockState(a.below()).isFaceSturdy(l,a.below(),net.minecraft.core.Direction.UP)||!l.getFluidState(a.below()).isEmpty()))clear=false;
                       }
+                      if(!clear)continue;
+                      log("VIEW_START west="+n+" feet="+b);
+                      write("site.txt","320 63 -168");
+                      p.teleportTo(b.getX()+.5,b.getY(),b.getZ()+.5);
+                      initialized=true;return;
+                  }
+                  throw new IllegalStateException("no clear level west approach");
+              }
+              static void observe(net.minecraft.server.level.ServerLevel l,ServerPlayer p){
+                  expect(++elapsed<=700,"observation bound");
+                  long key=net.minecraft.world.level.ChunkPos.asLong(site),now=l.getGameTime();
+                  var cache=l.getChunkSource();
+                  boolean entities=l.areEntitiesLoaded(key),range=l.shouldTickBlocksAt(key),ticking=cache.isPositionTicking(key);
+                  var c=cache.getChunkNow(20,-11);
+                  if(c==null){
+                      if(elapsed<=40||elapsed%20==0)log("NO_CHUNK elapsed="+elapsed+" game="+now+" range="+range+" ticking="+ticking+" entities="+entities);
+                      near=active=0;previousDue=-1;return;
+                  }
+                  var st=c.getBlockState(site);
+                  double d=p.distanceToSqr(site.getCenter());
+                  boolean eligible=entities&&ticking;
+                  boolean close=d<=12.25&&p.isAlive()&&!p.isSpectator()&&p.serverLevel()==l;
+                  boolean dry=c.getFluidState(site.below()).isEmpty();
+                  boolean sturdy=c.getBlockState(site.below()).isFaceSturdy(l,site.below(),net.minecraft.core.Direction.UP);
+                  boolean air=c.getBlockState(site.above()).isAir(),open=st.toString().contains("open=true");
+                  boolean pending=l.getBlockTicks().hasScheduledTick(site,st.getBlock());
+                  var queue=(net.minecraft.world.ticks.LevelChunkTicks<net.minecraft.world.level.block.Block>)c.getBlockTicks();
+                  long due=queue.getAll().filter(t->t.pos().equals(site)&&t.type()==st.getBlock()).mapToLong(t->t.triggerTick()).min().orElse(-1L);
+                  boolean rolled=previousTime+1==now&&previousDue>=0&&previousDue<=now&&due==now+10&&eligible;
+                  if(!eligible||!close||previousTime+1!=now){near=cycles=0;}
+                  if(eligible&&close){near++;if(rolled)cycles++;}
+                  active=eligible?active+1:0;
+                  if(elapsed<=35||elapsed%20==0||previousDue!=due||near==1||near==40||near==100||exists("frame"))
+                      log("TICK dt="+elapsed+" game="+now+" status="+c.getFullStatus()+" range="+range+" ticking="+ticking+" entities="+entities+" active="+active+" near="+near+" d2="+d+" pending="+pending+" due="+due+" rolled="+rolled+" cycles="+cycles+" dry="+dry+" sturdy="+sturdy+" air="+air+" "+st);
+                  previousDue=due;previousTime=now;
+                  expect(st.toString().contains("raid_type=rock")&&st.toString().contains("raid_stars=1,")&&st.toString().contains("surprise=true"),"identity");
+                  if(active>=12&&!walk){walk=true;mark("walk");}
+                  if(near>=100&&!exists("go"))throw new IllegalStateException("100 active nearby samples without confirmed opening and two reschedules");
+                  if(walk&&near>=32&&cycles>=2&&open&&dry&&sturdy&&air&&!exists("go")){
+                      write("open.txt",st.toString());mark("go");
+                  }
+                  if(exists("frame")){
+                      expect(eligible&&close&&dry&&sturdy&&air&&open&&st.toString().equals(read("open.txt")),"changed during view");
+                      log("AVAILABLE pos="+site+" player="+p.position()+" cycles="+cycles+" "+st);mark("done");
                   }
               }
               static void serverTick(ServerTickEvent.Post event){
@@ -233,23 +241,9 @@ jobs:
                       ordinary(p);
                       if(++healthyTicks==40){unassigned(p);mark("healthy-before");}
                       if(!exists("chosen"))return;
-                      if(start==0){verify(p,DEFAULT,1);prepare(l);}
-                      if(site==null){scan(l,p);return;}
-                      var st=l.getBlockState(site);
-                      double d=p.distanceToSqr(site.getCenter());
-                      expect(d<=12.25&&p.isAlive()&&p.serverLevel()==l&&bloom(st),"viewpoint");
-                      for(var prop:initial.getProperties())if(!Set.of("open","terrain").contains(prop.getName()))
-                          expect(initial.getValue(prop).equals(st.getValue(prop)),"identity changed");
-                      if(++stable==1||stable==20)log("PROXIMITY tick="+stable+" dist2="+d+" state="+st);
-                      if(stable==30){
-                          expect(st.toString().contains("open=true")&&ground(l,site.below())&&l.isEmptyBlock(site.above()),"availability");
-                          write("open.txt",st.toString());mark("go");
-                      }
-                      if(exists("frame")){
-                          expect(st.toString().equals(read("open.txt")),"changed during view");
-                          log("AVAILABLE pos="+site+" player="+p.position()+" dist2="+d+" state="+st);mark("done");
-                      }
-                      expect(stable<600,"no hover");
+
+                      if(!initialized){verify(p,DEFAULT,1);setup(l,p);return;}
+                      observe(l,p);
                   }catch(Exception e){log("SERVER_FAILURE "+e);throw new IllegalStateException(e);}
               }
               private static final class ClientSide {
@@ -322,12 +316,16 @@ jobs:
                               return;
                           }
 
-                          if(!exists("go")||exists("frame")||screen!=null)return;
+                          if(!exists("walk")||exists("frame")||screen!=null)return;
                           var xyz=read("site.txt").split(" ");
                           var b=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
                           var delta=b.getCenter().subtract(p.getEyePosition());
                           p.setYRot((float)Math.toDegrees(Math.atan2(-delta.x,delta.z)));
                           p.setXRot((float)-Math.toDegrees(Math.atan2(delta.y,delta.horizontalDistance())));
+                          if(!mc.level.hasChunkAt(b)||delta.lengthSqr()>40)return;
+                          boolean forward=delta.horizontalDistance()>3.04&&actions++<32;
+                          mc.options.keyUp.setDown(forward);
+                          if(forward||!exists("go"))return;
                           var st=mc.level.getBlockState(b);
                           if(mc.hitResult instanceof BlockHitResult h&&h.getBlockPos().equals(b)&&st.toString().equals(read("open.txt"))&&++aim>=35){
                               log("CLIENT_NATURAL "+b+" "+st);capture(mc,"natural-ground");mark("frame");
@@ -611,7 +609,7 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
           & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
           if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
-      - name: Observe natural terrain and proximity
+      - name: Observe Rock scheduled updates and proximity
         shell: powershell
         run: |
           python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
@@ -622,7 +620,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: natural-ground-evidence
+          name: rock-tick-evidence
           path: |
             ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
             ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
