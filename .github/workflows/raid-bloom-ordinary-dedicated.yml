@@ -1,4 +1,4 @@
-name: Capture.1 Psychic three-star arena route
+name: Capture.1 Psychic proximity reopening
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -184,6 +184,8 @@ jobs:
               }
               static boolean entryUse,exitUse;
               static int deadline;
+              static long returned,firstOpen=-1;
+              static String before;
               static net.minecraft.server.level.ServerLevel arena;
               static final Set<BlockPos> owned=new HashSet<>();
               static boolean target(net.minecraft.world.level.block.state.BlockState st){
@@ -245,7 +247,7 @@ jobs:
                       if(step==0){setup(s,p);step=1;return;}
                       if(step==1){
                           if(!exists("go")&&outside(p,-2.5)&&s.overworld().getBlockState(SITE).toString().contains("open=true")&&++stable>=35){
-                              sample(p,"START");mark("go");
+                              before=s.overworld().getBlockState(SITE).toString();sample(p,"START");mark("go");
                           }
                           if(entryUse&&pocket(p)&&room(s,p)!=null){
                               arena=p.serverLevel();
@@ -263,11 +265,28 @@ jobs:
                           log("ARENA_AFTER_RETURN owned="+owned.size()+" residual="+residual+" unloaded="+unloaded);
                           expect(residual==0&&unloaded==0,"incomplete cleanup");
                           log("ORIGINAL_AFTER "+s.overworld().getBlockState(SITE));
-                          expect(target(s.overworld().getBlockState(SITE)),"origin changed");
+                          returned=s.overworld().getGameTime();
                           expect(p.distanceToSqr(.5,-60,-2.5)<0.0001,"position mismatch");
-                          sample(p,"RETURN");step=7;stable=0;mark("outside");return;
+                          sample(p,"RETURN");step=7;stable=0;
                       }
-                      if(step==7&&exists("return-frame")&&++stable>=35){
+                      if(step==7){
+                          var level=s.overworld();
+                          long dt=level.getGameTime()-returned;
+                          double d2=p.distanceToSqr(SITE.getCenter());
+                          expect(dt==stable++&&level.hasChunkAt(SITE)&&p.serverLevel()==level&&p.isAlive()&&!p.isSpectator()&&d2<=12.25,"proximity sample gap");
+                          var st=level.getBlockState(SITE);
+                          boolean open=target(st);
+                          if(dt<=11||dt%10==0||(open&&firstOpen<0))
+                              log("PROXIMITY dt="+dt+" tick="+level.getGameTime()+" distanceSquared="+d2+" scheduled="+level.getBlockTicks().hasScheduledTick(SITE,st.getBlock())+" "+st);
+                          expect(st.toString().replace("open=false","open=true").equals(before),"Bloom identity changed");
+                          if(open&&firstOpen<0)firstOpen=dt;
+                          expect(firstOpen<0||open,"closed again");
+                          expect(firstOpen>=0||dt<40,"no reopening");
+                          expect(dt<240,"client frame timeout");
+                          if(firstOpen<0||dt<firstOpen+12)return;
+                          if(!exists("outside"))mark("outside");
+                          if(!exists("return-frame"))return;
+                          log("REOPEN firstOpen="+firstOpen+" last="+dt+" samples="+stable+" "+st);
                           verify(p,DEFAULT,1);log("NORMAL_RETURN_CLEAN");mark("done");
                       }
                   }catch(Exception e){log("SERVER_FAILURE step="+step+" "+e);throw new IllegalStateException(e);}
@@ -366,23 +385,25 @@ jobs:
                               var label=((Component)method.invoke(null,state)).getString();
                               log("CLIENT_HOVER "+label+" state="+state);
                               expect(label.contains("Psychic")&&label.endsWith("3"+Character.toString(0x2605)),"cue");
-                              capture(mc,"psychic-hover");KeyMapping.click(mc.options.keyUse.getKey());entry=true;wait=0;
+                              KeyMapping.click(mc.options.keyUse.getKey());entry=true;wait=0;
                               }
                               return;
                           }
                           boolean inside=p.level().dimension().location().toString().equals("raidblooms:raid_pockets");
                           if(inside&&exists("inside")&&screen==null){
                               if(++after==45){p.setXRot(22);p.setYRot(32);}
-                              if(after==80)capture(mc,"psychic-arena");
+                    
                               if(after==90)p.setXRot(68);
-                              if(after==110)capture(mc,"psychic-floor");
+                    
                               if(after<125)return;
                               mc.options.keyShift.setDown(true);
                               if(!exit&&p.isShiftKeyDown()&&exists("exit-go"))exit=useFloor(mc,"return");
                           }
                           if(exit&&!inside){
                               mc.options.keyShift.setDown(false);
-                              if(exists("outside")&&++wait>35&&!exists("return-frame")){
+                              p.setYRot(0);p.setXRot(20.5f);
+                                  if(exists("outside")&&!exists("return-frame")&&screen==null&&mc.hitResult instanceof BlockHitResult hit&&hit.getBlockPos().equals(SITE)&&target(mc.level.getBlockState(SITE))&&++offerTicks>=35){
+                                      log("CLIENT_REOPEN "+hit.getBlockPos()+" "+mc.level.getBlockState(SITE));
                                   capture(mc,"normal-return");mark("return-frame");
                               }
                           }
@@ -642,10 +663,10 @@ jobs:
               pos=list(map(float,doc["Pos"]))
               require(str(doc["Dimension"])=="minecraft:overworld" and sum((x-y)**2 for x,y in zip(pos,(.5,-60,-2.5)))<.0001,"saved return")
               require(not list((world/"raidblooms-preview"/"captures").rglob("*.json")),"unexpected capture")
-              for label in ("psychic-hover","psychic-arena","psychic-floor","normal-return"):
+              for label in ("normal-return",):
                   require((frames/(label+".png")).is_file(),"missing "+label)
               screenshots()
-              note(f"PASS Psychic entry, return and cleanup saved={pos}")
+              note(f"PASS Psychic proximity reopening saved={pos}")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -683,7 +704,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: psychic-route-evidence
+          name: psychic-reopen-evidence
           path: |
             ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
             ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
