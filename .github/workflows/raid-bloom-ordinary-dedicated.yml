@@ -1,4 +1,4 @@
-name: Capture.1 paid Fire catch across restart
+name: Capture.1 PC interruption and recovery
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -245,6 +245,16 @@ jobs:
                   cmd(s,"tp "+HEALTHY+" 0.5 -60 -2.5 0 20.5");
                   cmd(s,"give "+HEALTHY+" "+BALL+" 2");
                   expect(balls(player)==2,"two stock balls");
+                  var ids=new TreeSet<String>();ids.add(starter.toString());
+                  Object filler=companion.getClass().getMethod("parse",String.class).invoke(companion,"squirtle level=5 shiny=false");
+                  for(int i=0;i<5;i++){
+                      Object extra=props.getMethod("create",ServerPlayer.class).invoke(filler,player);
+                      expect((Boolean)store.getClass().getMethod("add",Class.forName("com.cobblemon.mod.common.pokemon.Pokemon")).invoke(store,extra),"fixture party");
+                      ids.add(get(extra,"getUuid").toString());
+                  }
+                  expect(ids.size()==6&&partyCount(player)==6,"full party");
+                  write("team.txt",String.join(",",ids));log("FULL_PARTY "+ids);
+                  cmd(s,"save-all flush");
                   log("FIXTURE "+species(mon)+" level="+get(mon,"getLevel")+" uuid="+starter+" balls=2 slot="+firstSlot);
               }
               static void clickEvent(PlayerInteractEvent.RightClickBlock e){
@@ -342,109 +352,36 @@ jobs:
                       log("BATTLE_END "+result+" receipt="+offer.get("phase")+" boss_removed="+boss.isRemoved());
                       expect(result.equalsIgnoreCase("VICTORY")&&"READY".equals(offer.get("phase").getAsString())
                           &&battleId.toString().equals(offer.get("battle").getAsString())&&p.getStringUUID().equals(offer.get("owner").getAsString())
-                          &&"cobblemon:growlithe".equals(offer.get("species").getAsString())&&partyCount(p)==1&&balls(p)==2,"no payable victory");
+                          &&"cobblemon:growlithe".equals(offer.get("species").getAsString())&&partyCount(p)==6&&balls(p)==2,"no payable victory");
                       gift=UUID.fromString(offer.get("pokemon").getAsString());
                       expect(!gift.equals(bossId)&&!gift.equals(starter),"fresh gift required");
-                      log("OFFER battle="+battleId+" gift="+gift+" party=1 balls=2");
+                      log("OFFER battle="+battleId+" gift="+gift+" party=6 balls=2");
+                      write("battle-id.txt",battleId.toString());write("gift-id.txt",gift.toString());
                       won=true;mark("offer");return;
                   }
-                  if(trace==null&&exists("confirm-ready")){
-                      trace=new CaptureTrace();mark("armed");
-                  }
-                  if(trace==null)return;
-                  if(!exists("confirmed")){
-                      expect(++arming<180,"confirmation not received");return;
-                  }
-                  if(++elapsed<30)return;
-                  if(elapsed==30){
-                      try(var scoped=trace){
-                          String first=scoped.sites().stream().filter(x->x.contains("RaidCapture.confirm line=")).findFirst().orElse("NONE");
-                          log("FIRST_CONFIRM_IO "+first);
-                      }catch(Exception ignored){log("TRACE_UNAVAILABLE");}
-                      log("POST_CONFIRM balls="+balls(p)+" party="+partyCount(p)+" phase="+com.google.gson.JsonParser.parseString(Files.readString(receipt)).getAsJsonObject().get("phase"));
-                  }
-                  if(elapsed>160){log("NO_DELIVERY");mark("done");return;}
-                  if(partyCount(p)==2&&exists("confirmed")){
-                      paidReceipt=Files.readString(receipt);
-                      var delivered=com.google.gson.JsonParser.parseString(paidReceipt).getAsJsonObject();
-                      log("SERVER_RECEIPT phase="+delivered.get("phase")+" sealed="+delivered.get("sealed")+" slot="+delivered.get("slot")+" ball="+delivered.get("ball"));
-                      expect(delivered.get("phase").getAsString().equals("DELIVERED")&&delivered.get("sealed").getAsBoolean()
-                          &&delivered.get("slot").getAsInt()==firstSlot&&delivered.get("pokemon").getAsString().equals(gift.toString())
-                          &&delivered.get("ball").getAsString().equals(BALL),"paid receipt");
-                      exactlyOne(s,p);
-                      log("PAID_CAPTURE battle="+battleId+" gift="+gift+" party=2 balls=1 boss_removed=true");
-                      write("battle-id.txt",battleId.toString());write("gift-id.txt",gift.toString());
-                      write("starter-id.txt",starter.toString());paid=true;step=5;stable=0;mark("sneak");
-                  }
+                  if(exists("confirm-ready")&&!exists("armed"))mark("armed");
               }
-              static void exactlyOne(MinecraftServer s,ServerPlayer p)throws Exception{
-                  expect(partyCount(p)==2&&balls(p)==1&&(PHASE.equals("restart")||boss.isRemoved())&&fight(s,p)==null&&battle(p)==null,"party, cost or boss changed");
-                  int found=0,original=0;
-                  for(Object mon:(Iterable<?>)partyStore(p))if(mon!=null){
-                      UUID id=(UUID)get(mon,"getUuid");
-                      if(starter.equals(id))original++;
-                      if(gift.equals(id)&&species(mon).equals("cobblemon:growlithe")&&p.getStringUUID().equals(get(mon,"getOriginalTrainer")))found++;
-                  }
-                  expect(found==1&&original==1&&Files.readString(receipt).equals(paidReceipt),"gift or receipt changed");
-                  try(var files=Files.list(receipt.getParent())){
-                      expect(files.filter(f->f.toString().endsWith(".json")).count()==1,"multiple receipts");
-                  }
-              }
-              static int arming,elapsed;
-              static CaptureTrace trace;
               static void resumed(MinecraftServer s,ServerPlayer p)throws Exception{
-                  if(++healthyTicks<60)return;
-                  if(battleId==null){
-                      battleId=UUID.fromString(read("battle-id.txt"));gift=UUID.fromString(read("gift-id.txt"));starter=UUID.fromString(read("starter-id.txt"));
-                      receipt=s.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-                          .resolve("raidblooms-preview/captures").resolve(p.getStringUUID()).resolve(battleId+".json");
-                      paidReceipt=Files.readString(receipt);
-                  }
-                  if(healthyTicks==60||healthyTicks==160){
-                      exactlyOne(s,p);verify(p,DEFAULT,1);
-                      log("REJOIN tick="+healthyTicks+" gift="+gift+" original="+starter+" party="+partyCount(p)+" balls="+balls(p)+" pos="+p.position());
+                  if(++healthyTicks==60||healthyTicks==160){
+                      verify(p,DEFAULT,1);
+                      var team=new TreeSet<String>();
+                      for(Object m:(Iterable<?>)partyStore(p))if(m!=null)team.add(get(m,"getUuid").toString());
+                      expect(team.size()==6&&String.join(",",team).equals(read("team.txt"))&&balls(p)==1,"party or payment changed");
+                      gift=UUID.fromString(read("gift-id.txt"));
+                      var store=partyStore(p);
+                      Object pc=store.getClass().getMethod("getOverflowPC",net.minecraft.core.RegistryAccess.class).invoke(store,p.registryAccess());
+                      expect(pc!=null&&p.getUUID().equals(get(pc,"getUuid")),"wrong PC");
+                      int total=0,found=0;
+                      for(Object m:(Iterable<?>)pc)if(m!=null){
+                          total++;
+                          if(gift.equals(get(m,"getUuid"))&&species(m).equals("cobblemon:growlithe")&&p.getStringUUID().equals(get(m,"getOriginalTrainer")))found++;
+                      }
+                      log("REJOIN tick="+healthyTicks+" party=6 balls=1 pcCount="+total+" matches="+found+" gift="+gift);
+                      expect(total==1&&found==1,"PC award");
                   }
                   if(healthyTicks>=160&&exists("reconnect-view"))mark("done");
-                  expect(healthyTicks<500,"no reconnected client");
+                  expect(healthyTicks<500,"no reconnect");
               }
-              static final class CaptureTrace implements AutoCloseable {
-                  private final jdk.jfr.Recording recording=new jdk.jfr.Recording();
-                  private final long thread=Thread.currentThread().threadId();
-                  CaptureTrace(){
-                      recording.enable("jdk.JavaExceptionThrow").withStackTrace();
-                      recording.setToDisk(false);
-                      recording.setDuration(java.time.Duration.ofSeconds(25));
-                      recording.start();
-                  }
-                  public void close(){recording.close();}
-                  java.util.List<String> sites()throws Exception{
-                      var result=new java.util.LinkedHashSet<String>();
-                      Path tmp=Files.createTempFile("capture-scope-", ".jfr");
-                      try {
-                          recording.dump(tmp);
-                          try(var input=new jdk.jfr.consumer.RecordingFile(tmp)){
-                              while(input.hasMoreEvents()){
-                                  var e=input.readEvent();
-                                  if(!e.getEventType().getName().equals("jdk.JavaExceptionThrow")||e.getThread()==null
-                                      ||e.getThread().getJavaThreadId()!=thread||e.getStackTrace()==null)continue;
-                                  String type=e.getClass("thrownClass").getName();
-                                  if(!type.equals("java.io.IOException"))continue;
-                                  var chain=new java.util.ArrayList<String>();
-                                  for(var f:e.getStackTrace().getFrames()){
-                                      var m=f.getMethod();
-                                      String c=m.getType().getName();
-                                      if(c.equals("dev.anya.raidblooms.CaptureStore")||c.equals("dev.anya.raidblooms.RaidCapture")||
-                                         c.equals("dev.anya.raidblooms.PreviewPortals"))
-                                          chain.add(c.substring(c.lastIndexOf('.')+1)+"."+m.getName()+" line="+f.getLineNumber()+" bci="+f.getBytecodeIndex());
-                                  }
-                                  if(!chain.isEmpty()&&result.size()<24)result.add(type+" "+String.join(" <- ",chain));
-                              }
-                          }
-                          return java.util.List.copyOf(result);
-                      } finally {Files.deleteIfExists(tmp);}
-                  }
-              }
-
               static void serverTick(ServerTickEvent.Post event){
                   if(exists("done"))return;
                   var s=event.getServer();
@@ -472,21 +409,6 @@ jobs:
                       }
                       if(step==2&&startUse){step=3;}
                       if(step==3){battleStep(s,p);return;}
-                      if(step==5&&p.isShiftKeyDown()){step=6;mark("exit-go");return;}
-                      if(step==6&&exitUse&&outside(p,-2.5)){
-                          expect(room(s,p)==null,"room retained");
-                          int residual=0,unloaded=0;
-                          for(var pos:owned){
-                              if(!arena.hasChunkAt(pos))unloaded++;
-                              else if(!arena.getBlockState(pos).isAir())residual++;
-                          }
-                          log("ARENA_AFTER_RETURN owned="+owned.size()+" residual="+residual+" unloaded="+unloaded);
-                          sample(p,"RETURN");step=7;stable=0;mark("outside");return;
-                      }
-                      if(step==7&&exists("return-frame")&&++stable>=35){
-                          exactlyOne(s,p);verify(p,DEFAULT,1);expect(outside(p,-2.5),"return drift");
-                          log("SERVER_FINAL_ONE_CAPTURE_NO_ACTIVE_FIGHT");mark("done");
-                      }
                   }catch(Exception e){log("SERVER_FAILURE step="+step+" "+e);throw new IllegalStateException(e);}
               }
               private static final class ClientSide {
@@ -694,6 +616,33 @@ jobs:
           }
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
           @'
+          package raidbloom.preflight.fault;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.*;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+          import java.nio.file.*;
+          @Mixin(targets="dev.anya.raidblooms.CaptureStore",remap=false)
+          abstract class PersistPoint {
+              @Inject(method="persist",at=@At("RETURN"),require=1,remap=false)
+              private void probe$afterPersist(CallbackInfo ci){
+                  if(!"fire".equals(System.getProperty("raidbloom.playerPhase"))||
+                     !"server".equals(System.getProperty("raidbloom.playerRole"))||
+                     !"github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT")))return;
+                  try{
+                      Path root=Path.of(System.getenv("RUNNER_TEMP"),"raidbloom-player-regression").toAbsolutePath().normalize();
+                      if(!Path.of("").toAbsolutePath().normalize().equals(root.resolve("dedicated")))return;
+                      Path frames=Path.of(System.getProperty("raidbloom.playerEvidence")).toAbsolutePath().normalize();
+                      if(!frames.equals(root.resolve("frames"))||!Files.exists(frames.resolve("fire-armed")))return;
+                      Files.createFile(frames.resolve("fire-persisted"));
+                      Thread.sleep(15000);
+                  }catch(Exception e){throw new IllegalStateException("Boundary observation failed",e);}
+              }
+          }
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/PersistPoint.java", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
+          {"required":true,"minVersion":"0.8","package":"raidbloom.preflight.fault","compatibilityLevel":"JAVA_21","mixins":["PersistPoint"]}
+          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/persist-point.json", $_, [Text.UTF8Encoding]::new($false)) }
+          @'
           plugins {
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.148'
@@ -716,6 +665,8 @@ jobs:
           modId="raidbloom_player_regression_probe"
           version="1"
           displayName="Disposable Fire battle observer"
+          [[mixins]]
+          config="persist-point.json"
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
           @'
           import base64, hashlib, json, os, shutil, subprocess, time, uuid
@@ -860,6 +811,14 @@ jobs:
                       logs[role]=(frames/f"{phase}-{role}-runtime.log").open("wb")
                       processes[role]=subprocess.Popen(native_args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
                       wait_marker(phase,role+"-connected",processes,seen,480)
+                  if phase=="fire":
+                      wait_marker(phase,"persisted",processes,seen,300)
+                      child=processes["server"]
+                      require(child.poll() is None and server==root/"dedicated" and world==server/"fixture","unexpected process")
+                      child.kill();child.wait(timeout=30)
+                      note(f"INTERRUPTED post-persist exit={child.returncode}")
+                      require(child.returncode!=0,"normal shutdown")
+                      return
                   wait_marker(phase,"done",processes,seen,480)
                   for role in roles:
                       processes[role].wait(timeout=150)
@@ -880,7 +839,7 @@ jobs:
                   for log in logs.values():log.close()
                   runtime=(frames/f"{phase}-server-runtime.log").read_text(encoding="utf8",errors="replace")
                   for line in runtime.splitlines():
-                      if any(x in line for x in ("Raid Bloom could not verify","Raid Bloom stopped before","Stopping server","Saving players","Saving worlds","Landing record unavailable","landing evidence incomplete","Failed to save player data")):
+                      if any(x in line for x in ("Raid Bloom recovery phase=","Raid Bloom could not verify","Raid Bloom stopped before","Stopping server","Saving players","Saving worlds","Landing record unavailable","landing evidence incomplete","Failed to save player data")):
                           note("LIFECYCLE "+phase+" "+line[:240])
                   if any(x in runtime for x in ("landing evidence incomplete","Failed to save player data","Exception stopping the server")):
                       raise RuntimeError("server write or shutdown failure")
@@ -943,7 +902,8 @@ jobs:
               require(captures==[journal/"captures"/uid/(bid+".json")],"one receipt only")
               c=json.loads(captures[0].read_text(encoding="utf8"))
               note(f"FINAL_RECEIPT battle={bid} pokemon={gift} species={c['species']} level={c['level']} phase={c['phase']} sealed={c['sealed']} ball={c['ball']} slot={c['slot']} sha256={digest(captures[0].read_bytes())}")
-              require(c["owner"]==uid and c["battle"]==bid and c["pokemon"]==gift and c["species"]=="cobblemon:growlithe" and c["sealed"] and c["phase"]=="DELIVERED","foreign or unresolved receipt")
+              require(c["owner"]==uid and c["battle"]==bid and c["pokemon"]==gift and c["species"]=="cobblemon:growlithe","foreign gift")
+              require(c["proof"]["store"]["pc"] and c["phase"]==("INSERTING" if phase=="cut" else "DELIVERED") and c["sealed"]==(phase!="cut"),"wrong receipt boundary")
               require(c["slot"]>=0 and c["ball"]=="cobblemon:poke_ball" and c["proof"]["store"] and c["proof"]["attempt"],"ball and storage proof")
               path=world/"playerdata"/(uid+".dat")
               doc=nbtlib.load(path,gzipped=True)
@@ -953,24 +913,24 @@ jobs:
               balls=[(int(stack["Slot"]),int(stack.get("count",1))) for stack in doc["Inventory"] if str(stack["id"])=="cobblemon:poke_ball"]
               require(balls==[(c["slot"],1)],"single paid ball expected")
               note(f"DEBIT {phase} count={len(keys)} slot={balls} uuid={uid}")
-              return (str(marks[keys[0]]),digest(captures[0].read_bytes()),balls)
+              return (str(marks[keys[0]]),dict(c,phase="DELIVERED",sealed=True),balls)
           def main():
               version=prepare()
               require(not world.exists(),"disposable world must be new")
               run_phase("fire",["healthy"],version)
               verify_announcements("fire","healthy",1,0)
-              require((frames/"gift-id.txt").exists(),"capture not delivered")
-              first=snapshot("fire","healthy")
-              before=persisted("fire")
+              before=persisted("cut")
+              require((frames/"fire-confirmed").exists(),"confirmation missing")
               run_phase("restart",["healthy"],version)
-              require(before==persisted("restart"),"saved debit or award changed")
-              require(first==snapshot("restart","healthy"),"inventory changed")
+              require(before==persisted("restart"),"debit or award changed")
+              runtime=(frames/"restart-server-runtime.log").read_text(encoding="utf8",errors="replace")
+              require("Raid Bloom recovery phase=INSERTING debit=true award=EXACTLY_ONE action=SEAL disk=SAVED" in runtime,"missing native recovery")
+              snapshot("restart","healthy")
               verify_announcements("restart","healthy",0,0)
               require((frames/"restart-server.log").read_text(encoding="utf8").count("REJOIN tick=")==2,"missing rejoin evidence")
               evidence=(frames/"fire-healthy.log").read_text(encoding="utf8")
               require(evidence.count("CONFIRM_ONCE ")==1 and evidence.count("SELECT_BALL ")==1 and evidence.count("GUI_CLICK Fight ")==1 and evidence.count("GUI_CLICK Surf ")==1,"capture input or named battle clicks missing")
-              screenshots()
-              note("PASS one normal Fire confirmation, one debit, same delivered Growlithe after restart")
+              note("PASS post-persist interruption recovered with SEAL, original six, one PC gift and one debit")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -997,20 +957,10 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
           & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
           if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
-      - name: Verify one paid capture across restart
+      - name: Verify native seal after interrupted PC capture
         shell: powershell
         run: |
           python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-player-regression/run.py"
           if ($LASTEXITCODE -ne 0) { throw 'Fire capture failed' }
-      - name: Preserve Fire observations and logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: paid-fire-restart-evidence
-          path: |
-            ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
-            ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
-          if-no-files-found: ignore
-          retention-days: 3
