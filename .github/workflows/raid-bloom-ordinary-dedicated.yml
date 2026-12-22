@@ -577,7 +577,19 @@ jobs:
                   "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=2\ngamemode=survival\n"
                   "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
               loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
+              # Pre-stage the shared base artifact before concurrent classifier downloads.
+              ft_path="org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3.jar"
+              ft_sha="a0db6c84a8becc8ca05f9dbfa985edc348a824c7"
+              ft=launcher/"libraries"/ft_path
+              ft_data=checked(fetch("https://libraries.minecraft.net/"+ft_path),"sha1",ft_sha,ft.name)
+              if len(ft_data)!=450896:raise RuntimeError("FreeType size mismatch")
+              ft.parent.mkdir(parents=True,exist_ok=True)
+              ft_tmp=ft.with_name(ft.name+"."+uuid.uuid4().hex+".part")
+              with ft_tmp.open("xb") as handle:handle.write(ft_data)
+              if ft_tmp.read_bytes()!=ft_data or ft.exists():raise RuntimeError("FreeType staging conflict")
+              ft_tmp.rename(ft)
               loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
+              checked(ft.read_bytes(),"sha1",ft_sha,"FreeType after install")
               return version
 
           def populate(folder,phase,render):
