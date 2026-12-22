@@ -1,4 +1,4 @@
-name: Landing.1 ordinary dedicated Fire battle and paid capture
+name: Landing.1 dedicated Fire via Fight and Surf
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -71,8 +71,6 @@ jobs:
           import net.minecraft.network.chat.Component;
           import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
           import net.minecraft.world.inventory.ClickType;
-          import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
-          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
           import org.lwjgl.glfw.GLFW;
           @Mod("raidbloom_player_regression_probe")
           public final class Probe {
@@ -199,6 +197,9 @@ jobs:
               static net.minecraft.world.entity.Entity boss;
               static final Set<BlockPos> owned=new HashSet<>();
               static int offers,requests,deadline,firstSlot=-1;
+              static Object lastRequest;
+              static int requestChanges;
+              static String lastSample;
               static boolean waiting,registered,won,paid,secondUse,exitUse,entryUse,startUse;
               static Path receipt;
               static String paidReceipt;
@@ -262,7 +263,32 @@ jobs:
                   else if(step==4){expect(!secondUse,"one post-delivery interaction");secondUse=true;}
                   else expect(step==3&&won&&!paid,"unexpected click");
               }
+              static int baseTurn,baseHP,age;
+              static Object opponent;
+              static boolean progressed;
+              static void watchMove()throws Exception{
+                  if(!registered||!exists("surf-ready")||progressed)return;
+                  if(opponent==null){
+                      for(Object a:(Iterable<?>)get(observed,"getActors"))
+                          for(Object mon:(List<?>)get(a,"getPokemonList"))
+                              if(bossId.equals(get(mon,"getUuid")))opponent=mon;
+                      expect(opponent!=null,"boss identity missing");
+                  }
+                  int turn=(int)get(observed,"getTurn"),hp=(int)get(opponent,"getHealth");
+                  if(!exists("surf-click")){
+                      baseTurn=turn;baseHP=hp;
+                      if(!exists("baseline")){
+                          expect(hp>0,"boss already down");
+                          log("PRE_SURF turn="+turn+" hp="+hp);mark("baseline");
+                      }
+                  }else if(exists("surf-sent")&&(turn>baseTurn||hp<baseHP)){
+                      log("SERVER_PROGRESS turn="+baseTurn+"->"+turn+" hp="+baseHP+"->"+hp+" boss="+bossId);
+                      progressed=true;
+                  }else if(age%50==0)log("POST_CLICK turn="+turn+" hp="+hp);
+              }
               static void battleStep(MinecraftServer s,ServerPlayer p)throws Exception{
+                  watchMove();
+                  expect(++age<1500,"no battle settlement within observation window");
                   Object current=battle(p);
                   if(current!=null){
                       if(!registered){
@@ -282,9 +308,22 @@ jobs:
                       expect(current==observed,"battle identity changed");
                       Object actor=current.getClass().getMethod("getActor",ServerPlayer.class).invoke(current,p);
                       boolean choose=actor!=null&&(Boolean)get(actor,"getMustChoose");
+                      if(actor!=null){
+                          Object req=get(actor,"getRequest");
+                          int turn=((Number)get(current,"getTurn")).intValue();
+                          int responses=((Collection<?>)get(actor,"getResponses")).size();
+                          boolean ended=(Boolean)get(current,"getEnded");
+                          if(req!=lastRequest){lastRequest=req;requestChanges++;}
+                          String sample="turn="+turn+" requestChange="+requestChanges+" present="+(req!=null)
+                              +" mustChoose="+choose+" priorWaiting="+waiting+" responses="+responses+" ended="+ended;
+                          if(!sample.equals(lastSample)||s.getTickCount()%100==0){
+                              log("BATTLE_SAMPLE tick="+s.getTickCount()+" "+sample+" issued="+requests);
+                              lastSample=sample;
+                          }
+                      }
                       if(choose&&!waiting){
                           expect(++requests<=12,"action bound");
-                          write(PHASE+"-choice-"+requests,battleId.toString());waiting=true;
+                          waiting=true;
                           log("SERVER_MUST_CHOOSE "+requests);
                       }
                       if(!choose)waiting=false;
@@ -297,6 +336,7 @@ jobs:
                           if(++offers==1)log("ENDED_NO_OFFER_YET "+get(observed,"getEndResult"));
                           expect(offers<250,"battle ended without payable offer");return;
                       }
+                      if(!progressed)return;
                       String result=get(observed,"getEndResult").toString();
                       var offer=com.google.gson.JsonParser.parseString(Files.readString(receipt)).getAsJsonObject();
                       log("BATTLE_END "+result+" receipt="+offer.get("phase")+" boss_removed="+boss.isRemoved());
@@ -463,6 +503,55 @@ jobs:
                           confirmed=true;mark("confirmed");
                       }
                   }
+                  static Object panel;
+                  static int visibleTicks;
+                  static boolean fought;
+                  static void clickTile(net.minecraft.client.gui.screens.Screen screen,Object tile,String label)throws Exception{
+                      var hover=tile.getClass().getMethod("isHovered",double.class,double.class);
+                      int left=screen.width,right=-1,top=screen.height,bottom=-1;
+                      for(int y=1;y<screen.height;y+=3)for(int x=1;x<screen.width;x+=3){
+                          if((boolean)hover.invoke(tile,(double)x,(double)y)){
+                              left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+                          }
+                      }
+                      double x=(left+right)*.5,y=(top+bottom)*.5;
+                      expect(right>left&&bottom>top&&(boolean)hover.invoke(tile,x,y),"no visible "+label);
+                      log("GUI_CLICK "+label+" x="+x+" y="+y);
+                      boolean handled=screen.mouseClicked(x,y,0);
+                      screen.mouseReleased(x,y,0);
+                      log("GUI_HANDLED "+label+" "+handled);
+                  }
+                  static void move(Minecraft mc,net.minecraft.client.gui.screens.Screen screen)throws Exception{
+                      if(screen==null||!screen.getClass().getName().equals("com.cobblemon.mod.common.client.gui.battle.BattleGUI"))return;
+                      Object view=get(screen,"getCurrentActionSelection");
+                      if(panel!=view){
+                          panel=view;visibleTicks=0;
+                          log("PANEL "+(view==null?"none":view.getClass().getSimpleName()));
+                      }
+                      if(view==null||++visibleTicks<12||actions!=0)return;
+                      String kind=view.getClass().getSimpleName();
+                      if(!fought&&kind.equals("BattleGeneralActionSelection")){
+                          for(Object tile:(List<?>)get(view,"getTiles")){
+                              String name=((net.minecraft.network.chat.Component)get(tile,"getText")).getString().trim();
+                              if(visibleTicks==12)log("OPTION "+name+" "+get(tile,"getResource"));
+                              if(!name.equalsIgnoreCase("Fight"))continue;
+                              capture(mc,"fire-fight");clickTile(screen,tile,"Fight");fought=true;return;
+                          }
+                      }
+                      if(fought&&kind.equals("BattleMoveSelection")){
+                          for(Object tile:(List<?>)get(view,"getMoveTiles")){
+                              Object m=get(tile,"getMove");
+                              if(m==null)continue;
+                              String id=get(m,"getId").toString();
+                              boolean enabled=(boolean)get(tile,"getSelectable")&&!(boolean)get(m,"getDisabled")&&(int)get(m,"getPp")>0;
+                              if(visibleTicks==12)log("MOVE "+id+" enabled="+enabled+" pp="+get(m,"getPp"));
+                              if(!enabled||!id.equalsIgnoreCase("surf"))continue;
+                              if(!exists("surf-ready")){capture(mc,"fire-surf");mark("surf-ready");return;}
+                              if(!exists("baseline"))return;
+                              mark("surf-click");clickTile(screen,tile,"Surf");actions++;mark("surf-sent");return;
+                          }
+                      }
+                  }
                   static void tick(ClientTickEvent.Post event){
                       var mc=Minecraft.getInstance();
                       if(exists("done")){mc.stop();return;}
@@ -505,14 +594,8 @@ jobs:
                           if(start&&exists("battle")&&!exists("offer")){
                               if(++battleTicks==1)p.setXRot(12);
                               if(battleTicks==25){capture(mc,"fire-battle");shot=true;}
-                              if(exists("choice-"+(actions+1))&&battleTicks>=40){
-                                  UUID id=UUID.fromString(read(PHASE+"-choice-"+(actions+1)));
-                                  var action=Class.forName("com.cobblemon.mod.common.battles.DefaultActionResponse").getConstructor().newInstance();
-                                  var request=Class.forName("com.cobblemon.mod.common.net.messages.server.battle.BattleSelectActionsPacket")
-                                      .getConstructor(UUID.class,List.class).newInstance(id,List.of(action));
-                                  mc.player.connection.send(new ServerboundCustomPayloadPacket((CustomPacketPayload)request));
-                                  log("DEFAULT_CHOICE "+(++actions)+" battle="+id);
-                              }
+                              if(battleTicks>=40)move(mc,screen);
+                              if(battleTicks==220||battleTicks==450)capture(mc,"battle-state-"+battleTicks);
                           }
                           if(screen instanceof AbstractContainerScreen<?> menu&&screen.getTitle().getString().startsWith("Catch ")){
                               pay(mc,menu);return;
@@ -812,7 +895,7 @@ jobs:
               require(pin.strip().decode()==digest(body) and uid in body.decode(),"landing digest")
               note(f"FINAL_SAVE pos={pos} poke_ball={balls} debit_markers={len(keys)} slot=0 quarantined=true sha256={digest(path.read_bytes())}")
               evidence=(frames/"fire-healthy.log").read_text(encoding="utf8")
-              require(evidence.count("CONFIRM_ONCE ")==1 and evidence.count("SELECT_BALL ")==1 and evidence.count("DEFAULT_CHOICE ")>=1,"capture input or battle choice missing")
+              require(evidence.count("CONFIRM_ONCE ")==1 and evidence.count("SELECT_BALL ")==1 and evidence.count("GUI_CLICK Fight ")==1 and evidence.count("GUI_CLICK Surf ")==1,"capture input or named battle clicks missing")
               screenshots()
               note("PASS ordinary dedicated Fire victory, one ball spent, one Growlithe delivered, repeat use refused, return and cleanup")
           if __name__=="__main__":main()
