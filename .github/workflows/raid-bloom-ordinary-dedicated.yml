@@ -1,4 +1,4 @@
-name: Capture.1 PC interruption and recovery
+name: Capture.1 Psychic three-star arena route
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.8'
-      - name: Prepare Fire battle harness
+      - name: Prepare Psychic battle harness
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -164,7 +164,7 @@ jobs:
                   return count;
               }
               private static final String KASA="anyas_true_origins:kasa_obake";
-              private static final BlockPos FIRE=new BlockPos(0,-60,0);
+              private static final BlockPos SITE=new BlockPos(0,-60,0);
               private static int step,stable;
               private static void expect(boolean ok,String msg){if(!ok)throw new IllegalStateException(msg);}
               private static boolean pocket(ServerPlayer p){return p.serverLevel().dimension().location().toString().equals("raidblooms:raid_pockets");}
@@ -179,83 +179,24 @@ jobs:
                   var m=Class.forName("dev.anya.raidblooms.PreviewPortals").getDeclaredMethod("roomFor",MinecraftServer.class,UUID.class);
                   m.setAccessible(true);return m.invoke(null,s,p.getUUID());
               }
-              private static Object partyStore(net.minecraft.server.level.ServerPlayer player) throws Exception {
-                  Class<?> cobblemon=Class.forName("com.cobblemon.mod.common.Cobblemon");
-                  Object storage=cobblemon.getMethod("getStorage").invoke(cobblemon.getField("INSTANCE").get(null));
-                  return storage.getClass().getMethod("getParty",net.minecraft.server.level.ServerPlayer.class).invoke(storage,player);
-              }
-              private static int partyCount(net.minecraft.server.level.ServerPlayer player) throws Exception {
-                  Object party=partyStore(player);
-                  int count=0;
-                  for (Object pokemon:(Iterable<?>)party) if (pokemon!=null) count++;
-                  return count;
-              }
-              static final String BALL="cobblemon:poke_ball";
-              static UUID starter,battleId,bossId,gift;
-              static Object observed;
-              static net.minecraft.server.level.ServerLevel arena;
-              static net.minecraft.world.entity.Entity boss;
-              static final Set<BlockPos> owned=new HashSet<>();
-              static int offers,requests,deadline,firstSlot=-1;
-              static Object lastRequest;
-              static int requestChanges;
-              static String lastSample;
-              static boolean waiting,registered,won,paid,secondUse,exitUse,entryUse,startUse;
-              static Path receipt;
-              static String paidReceipt;
-              static Object get(Object o,String method)throws Exception{return o.getClass().getMethod(method).invoke(o);}
               static Object inspect(Object o,String name)throws Exception{
                   var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);
               }
-              static Object fight(MinecraftServer s,ServerPlayer p)throws Exception{
-                  var f=Class.forName("dev.anya.raidblooms.BossBattlePreview").getDeclaredField("FIGHTS");
-                  f.setAccessible(true);
-                  Object value=((Map<?,?>)f.get(null)).get(s);
-                  return value==null?null:((Map<?,?>)value).get(p.getUUID());
+              static boolean entryUse,exitUse;
+              static int deadline;
+              static net.minecraft.server.level.ServerLevel arena;
+              static final Set<BlockPos> owned=new HashSet<>();
+              static boolean target(net.minecraft.world.level.block.state.BlockState st){
+                  String v=st.toString();
+                  return v.contains("raid_type=psychic")&&v.contains("raid_stars=3,")&&v.contains("open=true");
               }
-              static String species(Object mon)throws Exception{return get(get(mon,"getSpecies"),"getResourceIdentifier").toString();}
-              static Object battle(ServerPlayer p)throws Exception{
-                  return Class.forName("com.cobblemon.mod.common.battles.BattleRegistry")
-                      .getMethod("getBattleByParticipatingPlayer",ServerPlayer.class).invoke(null,p);
-              }
-              static int balls(ServerPlayer p){
-                  int count=0;
-                  for(int i=0;i<p.getInventory().getContainerSize();i++){
-                      var stack=p.getInventory().getItem(i);
-                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(BALL)){
-                          count+=stack.getCount();if(firstSlot<0)firstSlot=i;expect(i==firstSlot,"ball moved");
-                      }
-                  }return count;
-              }
-              static void setup(MinecraftServer s,ServerPlayer player)throws Exception{
-                  verify(player,DEFAULT,1);
-                  expect(partyCount(player)==0&&balls(player)==0,"clean loadout");
-                  Class<?> props=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
-                  Object companion=props.getField("Companion").get(null);
-                  Object fixture=companion.getClass().getMethod("parse",String.class).invoke(companion,"blastoise level=100 moves=surf shiny=false");
-                  Object mon=props.getMethod("create",ServerPlayer.class).invoke(fixture,player);
-                  Object store=partyStore(player);
-                  expect((Boolean)store.getClass().getMethod("add",Class.forName("com.cobblemon.mod.common.pokemon.Pokemon")).invoke(store,mon)
-                      &&partyCount(player)==1,"party setup");
-                  starter=(UUID)get(mon,"getUuid");
+              static void setup(MinecraftServer s,ServerPlayer p)throws Exception{
+                  verify(p,DEFAULT,1);
                   cmd(s,"gamerule doMobSpawning false");cmd(s,"gamerule doDaylightCycle false");cmd(s,"time set 6000");
                   cmd(s,"fill -12 -61 -12 12 -61 12 minecraft:stone");
                   cmd(s,"fill -12 -60 -12 12 -56 12 minecraft:air");
-                  cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
+                  cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=psychic,raid_stars=3]");
                   cmd(s,"tp "+HEALTHY+" 0.5 -60 -2.5 0 20.5");
-                  cmd(s,"give "+HEALTHY+" "+BALL+" 2");
-                  expect(balls(player)==2,"two stock balls");
-                  var ids=new TreeSet<String>();ids.add(starter.toString());
-                  Object filler=companion.getClass().getMethod("parse",String.class).invoke(companion,"squirtle level=5 shiny=false");
-                  for(int i=0;i<5;i++){
-                      Object extra=props.getMethod("create",ServerPlayer.class).invoke(filler,player);
-                      expect((Boolean)store.getClass().getMethod("add",Class.forName("com.cobblemon.mod.common.pokemon.Pokemon")).invoke(store,extra),"fixture party");
-                      ids.add(get(extra,"getUuid").toString());
-                  }
-                  expect(ids.size()==6&&partyCount(player)==6,"full party");
-                  write("team.txt",String.join(",",ids));log("FULL_PARTY "+ids);
-                  cmd(s,"save-all flush");
-                  log("FIXTURE "+species(mon)+" level="+get(mon,"getLevel")+" uuid="+starter+" balls=2 slot="+firstSlot);
               }
               static void clickEvent(PlayerInteractEvent.RightClickBlock e){
                   if(!(e.getEntity() instanceof ServerPlayer p)||e.getHand()!=InteractionHand.MAIN_HAND)return;
@@ -263,124 +204,32 @@ jobs:
                   var state=p.serverLevel().getBlockState(e.getPos());
                   log("SERVER_USE "+e.getPos()+" "+state+" empty="+p.getMainHandItem().isEmpty()+" sneak="+p.isShiftKeyDown()+" step="+step);
                   expect(p.getMainHandItem().isEmpty(),"empty hand");
-                  if(!pocket(p)){
-                      expect(step==1&&!entryUse&&e.getPos().equals(FIRE)&&state.toString().contains("open=true")&&state.toString().contains("raid_type=fire"),"entry");
-                      entryUse=true;return;
-                  }
-                  expect(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().startsWith("raidblooms:arena_fire"),"Fire floor");
-                  if(p.isShiftKeyDown()){expect(step==6&&!exitUse,"exit sequence");exitUse=true;}
-                  else if(step==2){expect(!startUse,"one start");startUse=true;}
-                  else if(step==4){expect(!secondUse,"one post-delivery interaction");secondUse=true;}
-                  else expect(step==3&&won&&!paid,"unexpected click");
+                      if(!pocket(p)){
+                          expect(step==1&&!entryUse&&e.getPos().equals(SITE)&&target(state)&&!p.isShiftKeyDown(),"incorrect entrance");
+                          entryUse=true;
+                      }else{
+                          expect(step==6&&!exitUse&&p.isShiftKeyDown()&&owned.contains(e.getPos())&&state.toString().contains("arena_psychic"),"unexpected floor action");
+                          exitUse=true;
+                      }
               }
-              static int baseTurn,baseHP,age;
-              static Object opponent;
-              static boolean progressed;
-              static void watchMove()throws Exception{
-                  if(!registered||!exists("surf-ready")||progressed)return;
-                  if(opponent==null){
-                      for(Object a:(Iterable<?>)get(observed,"getActors"))
-                          for(Object mon:(List<?>)get(a,"getPokemonList"))
-                              if(bossId.equals(get(mon,"getUuid")))opponent=mon;
-                      expect(opponent!=null,"boss identity missing");
+              static void route(MinecraftServer s,ServerPlayer p)throws Exception{
+                  int base=0,accent=0,support=0,otherBarrier=0;
+                  Object active=room(s,p);
+                  BlockPos center=(BlockPos)inspect(active,"center"),spawn=(BlockPos)inspect(active,"spawn");
+                  for(Object tile:(List<?>)inspect(active,"owned")){
+                      var pos=(BlockPos)inspect(tile,"pos");
+                      var state=arena.getBlockState(pos);
+                      expect(owned.add(pos)&&state.equals(inspect(tile,"state")),"tile mismatch");
+                      String name=BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                      switch(name){
+                          case "raidblooms:arena_psychic" -> base++;
+                          case "raidblooms:arena_psychic_accent" -> accent++;
+                          case "minecraft:barrier" -> {if(pos.getY()==center.getY())support++;else otherBarrier++;}
+                          default -> throw new IllegalStateException("unexpected block "+name);
+                      }
                   }
-                  int turn=(int)get(observed,"getTurn"),hp=(int)get(opponent,"getHealth");
-                  if(!exists("surf-click")){
-                      baseTurn=turn;baseHP=hp;
-                      if(!exists("baseline")){
-                          expect(hp>0,"boss already down");
-                          log("PRE_SURF turn="+turn+" hp="+hp);mark("baseline");
-                      }
-                  }else if(exists("surf-sent")&&(turn>baseTurn||hp<baseHP)){
-                      log("SERVER_PROGRESS turn="+baseTurn+"->"+turn+" hp="+baseHP+"->"+hp+" boss="+bossId);
-                      progressed=true;
-                  }else if(age%50==0)log("POST_CLICK turn="+turn+" hp="+hp);
-              }
-              static void battleStep(MinecraftServer s,ServerPlayer p)throws Exception{
-                  watchMove();
-                  expect(++age<1500,"no battle settlement within observation window");
-                  Object current=battle(p);
-                  if(current!=null){
-                      if(!registered){
-                          observed=current;battleId=(UUID)get(current,"getBattleId");
-                          Object live=fight(s,p);
-                          expect(live!=null,"no raid encounter");
-                          boss=(net.minecraft.world.entity.Entity)inspect(live,"boss");
-                          Object mon=get(boss,"getPokemon");
-                          bossId=(UUID)get(mon,"getUuid");
-                          log("REGISTERED battle="+battleId+" opponent="+species(mon)+" level="+get(mon,"getLevel")+" uuid="+bossId);
-                          expect(species(mon).equals("cobblemon:growlithe")&&(Integer)get(mon,"getLevel")==18,"unexpected opponent");
-                          receipt=s.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-                              .resolve("raidblooms-preview/captures").resolve(p.getStringUUID()).resolve(battleId+".json");
-                          expect(Files.notExists(receipt),"pre-existing capture");
-                          registered=true;mark("battle");
-                      }
-                      expect(current==observed,"battle identity changed");
-                      Object actor=current.getClass().getMethod("getActor",ServerPlayer.class).invoke(current,p);
-                      boolean choose=actor!=null&&(Boolean)get(actor,"getMustChoose");
-                      if(actor!=null){
-                          Object req=get(actor,"getRequest");
-                          int turn=((Number)get(current,"getTurn")).intValue();
-                          int responses=((Collection<?>)get(actor,"getResponses")).size();
-                          boolean ended=(Boolean)get(current,"getEnded");
-                          if(req!=lastRequest){lastRequest=req;requestChanges++;}
-                          String sample="turn="+turn+" requestChange="+requestChanges+" present="+(req!=null)
-                              +" mustChoose="+choose+" priorWaiting="+waiting+" responses="+responses+" ended="+ended;
-                          if(!sample.equals(lastSample)||s.getTickCount()%100==0){
-                              log("BATTLE_SAMPLE tick="+s.getTickCount()+" "+sample+" issued="+requests);
-                              lastSample=sample;
-                          }
-                      }
-                      if(choose&&!waiting){
-                          expect(++requests<=12,"action bound");
-                          waiting=true;
-                          log("SERVER_MUST_CHOOSE "+requests);
-                      }
-                      if(!choose)waiting=false;
-                      return;
-                  }
-                  if(!registered)return;
-                  if(!won){
-                      if(!(Boolean)get(observed,"getEnded"))return;
-                      if(!Files.isRegularFile(receipt)){
-                          if(++offers==1)log("ENDED_NO_OFFER_YET "+get(observed,"getEndResult"));
-                          expect(offers<250,"battle ended without payable offer");return;
-                      }
-                      if(!progressed)return;
-                      String result=get(observed,"getEndResult").toString();
-                      var offer=com.google.gson.JsonParser.parseString(Files.readString(receipt)).getAsJsonObject();
-                      log("BATTLE_END "+result+" receipt="+offer.get("phase")+" boss_removed="+boss.isRemoved());
-                      expect(result.equalsIgnoreCase("VICTORY")&&"READY".equals(offer.get("phase").getAsString())
-                          &&battleId.toString().equals(offer.get("battle").getAsString())&&p.getStringUUID().equals(offer.get("owner").getAsString())
-                          &&"cobblemon:growlithe".equals(offer.get("species").getAsString())&&partyCount(p)==6&&balls(p)==2,"no payable victory");
-                      gift=UUID.fromString(offer.get("pokemon").getAsString());
-                      expect(!gift.equals(bossId)&&!gift.equals(starter),"fresh gift required");
-                      log("OFFER battle="+battleId+" gift="+gift+" party=6 balls=2");
-                      write("battle-id.txt",battleId.toString());write("gift-id.txt",gift.toString());
-                      won=true;mark("offer");return;
-                  }
-                  if(exists("confirm-ready")&&!exists("armed"))mark("armed");
-              }
-              static void resumed(MinecraftServer s,ServerPlayer p)throws Exception{
-                  if(++healthyTicks==60||healthyTicks==160){
-                      verify(p,DEFAULT,1);
-                      var team=new TreeSet<String>();
-                      for(Object m:(Iterable<?>)partyStore(p))if(m!=null)team.add(get(m,"getUuid").toString());
-                      expect(team.size()==6&&String.join(",",team).equals(read("team.txt"))&&balls(p)==1,"party or payment changed");
-                      gift=UUID.fromString(read("gift-id.txt"));
-                      var store=partyStore(p);
-                      Object pc=store.getClass().getMethod("getOverflowPC",net.minecraft.core.RegistryAccess.class).invoke(store,p.registryAccess());
-                      expect(pc!=null&&p.getUUID().equals(get(pc,"getUuid")),"wrong PC");
-                      int total=0,found=0;
-                      for(Object m:(Iterable<?>)pc)if(m!=null){
-                          total++;
-                          if(gift.equals(get(m,"getUuid"))&&species(m).equals("cobblemon:growlithe")&&p.getStringUUID().equals(get(m,"getOriginalTrainer")))found++;
-                      }
-                      log("REJOIN tick="+healthyTicks+" party=6 balls=1 pcCount="+total+" matches="+found+" gift="+gift);
-                      expect(total==1&&found==1,"PC award");
-                  }
-                  if(healthyTicks>=160&&exists("reconnect-view"))mark("done");
-                  expect(healthyTicks<500,"no reconnect");
+                  log("ROUTE center="+center+" spawn="+spawn+" base="+base+" accent="+accent+" coplanar="+support+" otherBarrier="+otherBarrier+" total="+owned.size());
+                  expect(base==231&&accent==289&&support>0&&arena.getBlockState(p.blockPosition().below()).toString().contains("arena_psychic"),"psychic layout");
               }
               static void serverTick(ServerTickEvent.Post event){
                   if(exists("done"))return;
@@ -390,25 +239,37 @@ jobs:
                   var p=s.getPlayerList().getPlayerByName(HEALTHY);if(p==null)return;
                   try{
                       ordinary(p);
-                      if(PHASE.equals("restart")){resumed(s,p);return;}
                       if(++healthyTicks==40){unassigned(p);mark("healthy-before");}
                       if(!exists("chosen"))return;
-                      if(++deadline>5700)throw new IllegalStateException("stage timeout "+step);
-                      if(deadline%200==0)log("WAIT step="+step+" pos="+p.position()+" balls="+balls(p)+" party="+partyCount(p)+" menu="+p.containerMenu.getClass().getSimpleName());
+                      if(++deadline>2400)throw new IllegalStateException("stage timeout "+step);
                       if(step==0){setup(s,p);step=1;return;}
                       if(step==1){
-                          if(!exists("go")&&outside(p,-2.5)&&s.overworld().getBlockState(FIRE).toString().contains("open=true")&&++stable>=35){
+                          if(!exists("go")&&outside(p,-2.5)&&s.overworld().getBlockState(SITE).toString().contains("open=true")&&++stable>=35){
                               sample(p,"START");mark("go");
                           }
                           if(entryUse&&pocket(p)&&room(s,p)!=null){
                               arena=p.serverLevel();
-                              for(Object tile:(List<?>)inspect(room(s,p),"owned"))owned.add((BlockPos)inspect(tile,"pos"));
-                              expect(!owned.isEmpty(),"missing arena");sample(p,"ARRIVED");
-                              step=2;mark("inside");
+                              route(s,p);sample(p,"ARRIVED");step=5;mark("inside");
                           }return;
                       }
-                      if(step==2&&startUse){step=3;}
-                      if(step==3){battleStep(s,p);return;}
+                      if(step==5&&p.isShiftKeyDown()){step=6;mark("exit-go");return;}
+                      if(step==6&&exitUse&&outside(p,-2.5)){
+                          expect(room(s,p)==null,"room retained");
+                          int residual=0,unloaded=0;
+                          for(var pos:owned){
+                              if(!arena.hasChunkAt(pos))unloaded++;
+                              else if(!arena.getBlockState(pos).isAir())residual++;
+                          }
+                          log("ARENA_AFTER_RETURN owned="+owned.size()+" residual="+residual+" unloaded="+unloaded);
+                          expect(residual==0&&unloaded==0,"incomplete cleanup");
+                          log("ORIGINAL_AFTER "+s.overworld().getBlockState(SITE));
+                          expect(target(s.overworld().getBlockState(SITE)),"origin changed");
+                          expect(p.distanceToSqr(.5,-60,-2.5)<0.0001,"position mismatch");
+                          sample(p,"RETURN");step=7;stable=0;mark("outside");return;
+                      }
+                      if(step==7&&exists("return-frame")&&++stable>=35){
+                          verify(p,DEFAULT,1);log("NORMAL_RETURN_CLEAN");mark("done");
+                      }
                   }catch(Exception e){log("SERVER_FAILURE step="+step+" "+e);throw new IllegalStateException(e);}
               }
               private static final class ClientSide {
@@ -419,10 +280,7 @@ jobs:
                   private static void chat(ClientChatReceivedEvent.System event){
                       String message=event.getMessage().getString();
                       if(message.startsWith(HEALTHY+" chose ")){healthyAnnouncements++;log("NATIVE_ANNOUNCEMENT healthy="+healthyAnnouncements+" "+message);}
-                      if(message.contains("already defeated this raid boss"))mark("already-won");
-                      if(message.contains("boss defeated")||message.contains("Catch")||message.contains("ball")||
-                         message.contains("raid boss")||message.contains("Caught")||message.contains("Capture")||message.contains("raid cannot"))
-                          log("PRODUCT_MESSAGE "+message);
+                      if(message.contains("Bloom"))log("MESSAGE "+message);
                   }
                   static Object field(Object object,String name)throws Exception{
                       var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);
@@ -461,7 +319,7 @@ jobs:
                   static boolean asked,chosen,entry,start,exit,post,selected,confirmed,reopened,shot;
                   static int wait,aim,actions,buttons,offerTicks,battleTicks,after;
                   static boolean looking(Minecraft mc){
-                      return mc.hitResult instanceof BlockHitResult hit&&BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(hit.getBlockPos()).getBlock()).toString().startsWith("raidblooms:arena_fire");
+                      return mc.hitResult instanceof BlockHitResult hit&&BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(hit.getBlockPos()).getBlock()).toString().startsWith("raidblooms:arena_psychic");
                   }
                   static boolean useFloor(Minecraft mc,String reason){
                       mc.player.setXRot(89);
@@ -469,79 +327,6 @@ jobs:
                       expect(mc.player.getMainHandItem().isEmpty(),"hand occupied");
                       log("FLOOR_USE "+reason+" sneak="+mc.player.isShiftKeyDown());
                       KeyMapping.click(mc.options.keyUse.getKey());return true;
-                  }
-                  static void pay(Minecraft mc,AbstractContainerScreen<?> screen)throws Exception{
-                      if(++buttons==10)capture(mc,"capture-menu");
-                      if(buttons<25||!exists("offer"))return;
-                      var menu=mc.player.containerMenu;
-                      if(!selected){
-                          var stack=menu.getSlot(0).getItem();
-                          if(stack.isEmpty())return;
-                          expect(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(BALL),"real poke ball option");
-                          log("SELECT_BALL "+stack.getHoverName().getString());
-                          mc.gameMode.handleInventoryMouseClick(menu.containerId,0,0,ClickType.PICKUP,mc.player);
-                          selected=true;return;
-                      }
-                      if(!confirmed&&buttons>45){
-                          var confirm=menu.getSlot(15).getItem();
-                          if(confirm.isEmpty()||!BuiltInRegistries.ITEM.getKey(confirm.getItem()).toString().equals("minecraft:lime_dye"))return;
-                          expect(confirm.getHoverName().getString().startsWith("Confirm"),"confirm label");
-                              if(!exists("confirm-ready")){mark("confirm-ready");return;}
-                              if(!exists("armed"))return;
-                          capture(mc,"confirm-one-ball");
-                          log("CONFIRM_ONCE "+confirm.getHoverName().getString());
-                          mc.gameMode.handleInventoryMouseClick(menu.containerId,15,0,ClickType.PICKUP,mc.player);
-                          confirmed=true;mark("confirmed");
-                      }
-                  }
-                  static Object panel;
-                  static int visibleTicks;
-                  static boolean fought;
-                  static void clickTile(net.minecraft.client.gui.screens.Screen screen,Object tile,String label)throws Exception{
-                      var hover=tile.getClass().getMethod("isHovered",double.class,double.class);
-                      int left=screen.width,right=-1,top=screen.height,bottom=-1;
-                      for(int y=1;y<screen.height;y+=3)for(int x=1;x<screen.width;x+=3){
-                          if((boolean)hover.invoke(tile,(double)x,(double)y)){
-                              left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
-                          }
-                      }
-                      double x=(left+right)*.5,y=(top+bottom)*.5;
-                      expect(right>left&&bottom>top&&(boolean)hover.invoke(tile,x,y),"no visible "+label);
-                      log("GUI_CLICK "+label+" x="+x+" y="+y);
-                      boolean handled=screen.mouseClicked(x,y,0);
-                      screen.mouseReleased(x,y,0);
-                      log("GUI_HANDLED "+label+" "+handled);
-                  }
-                  static void move(Minecraft mc,net.minecraft.client.gui.screens.Screen screen)throws Exception{
-                      if(screen==null||!screen.getClass().getName().equals("com.cobblemon.mod.common.client.gui.battle.BattleGUI"))return;
-                      Object view=get(screen,"getCurrentActionSelection");
-                      if(panel!=view){
-                          panel=view;visibleTicks=0;
-                          log("PANEL "+(view==null?"none":view.getClass().getSimpleName()));
-                      }
-                      if(view==null||++visibleTicks<12||actions!=0)return;
-                      String kind=view.getClass().getSimpleName();
-                      if(!fought&&kind.equals("BattleGeneralActionSelection")){
-                          for(Object tile:(List<?>)get(view,"getTiles")){
-                              String name=((net.minecraft.network.chat.Component)get(tile,"getText")).getString().trim();
-                              if(visibleTicks==12)log("OPTION "+name+" "+get(tile,"getResource"));
-                              if(!name.equalsIgnoreCase("Fight"))continue;
-                              capture(mc,"fire-fight");clickTile(screen,tile,"Fight");fought=true;return;
-                          }
-                      }
-                      if(fought&&kind.equals("BattleMoveSelection")){
-                          for(Object tile:(List<?>)get(view,"getMoveTiles")){
-                              Object m=get(tile,"getMove");
-                              if(m==null)continue;
-                              String id=get(m,"getId").toString();
-                              boolean enabled=(boolean)get(tile,"getSelectable")&&!(boolean)get(m,"getDisabled")&&(int)get(m,"getPp")>0;
-                              if(visibleTicks==12)log("MOVE "+id+" enabled="+enabled+" pp="+get(m,"getPp"));
-                              if(!enabled||!id.equalsIgnoreCase("surf"))continue;
-                              if(!exists("surf-ready")){capture(mc,"fire-surf");mark("surf-ready");return;}
-                              if(!exists("baseline"))return;
-                              mark("surf-click");clickTile(screen,tile,"Surf");actions++;mark("surf-sent");return;
-                          }
-                      }
                   }
                   static void tick(ClientTickEvent.Post event){
                       var mc=Minecraft.getInstance();
@@ -552,13 +337,6 @@ jobs:
                       if(!clientInitialized){
                           requireMods();expect(p.getName().getString().equals(HEALTHY),"wrong name");
                           mark("healthy-connected");clientInitialized=true;
-                      }
-                      if(PHASE.equals("restart")){
-                          if(++clientTicks==45){
-                              try{capture(mc,"reconnect");}catch(Exception e){log("RECONNECT_FRAME_FAILED");}
-                              mark("reconnect-view");
-                          }
-                          return;
                       }
                       try{
                           if(++clientTicks%200==0)log("WAIT_CLIENT pos="+p.position()+" screen="+(screen==null?"none":screen.getClass().getSimpleName())+" actions="+actions);
@@ -580,27 +358,25 @@ jobs:
                                   }
                                   throw new IllegalStateException("No empty slot");
                               }
-                              if(mc.hitResult instanceof BlockHitResult hit&&hit.getBlockPos().equals(FIRE)&&mc.level.getBlockState(FIRE).toString().contains("open=true")&&++aim>=6){
-                                  capture(mc,"fire-entry");KeyMapping.click(mc.options.keyUse.getKey());entry=true;wait=0;
+                              if(mc.hitResult instanceof BlockHitResult hit&&hit.getBlockPos().equals(SITE)&&mc.level.getBlockState(SITE).toString().contains("open=true")&&++aim>=35){
+                              var state=mc.level.getBlockState(SITE);
+                              expect(target(state),"client type or stars");
+                              var method=state.getBlock().getClass().getDeclaredMethod("hoverLabel",net.minecraft.world.level.block.state.BlockState.class);
+                              method.setAccessible(true);
+                              var label=((Component)method.invoke(null,state)).getString();
+                              log("CLIENT_HOVER "+label+" state="+state);
+                              expect(label.contains("Psychic")&&label.contains("3★"),"cue");
+                              capture(mc,"psychic-hover");KeyMapping.click(mc.options.keyUse.getKey());entry=true;wait=0;
                               }
                               return;
                           }
                           boolean inside=p.level().dimension().location().toString().equals("raidblooms:raid_pockets");
-                          if(!start&&inside&&exists("inside")&&screen==null&&++wait>35){
-                              start=useFloor(mc,"battle");if(start)wait=0;return;
-                          }
-                          if(start&&exists("battle")&&!exists("offer")){
-                              if(++battleTicks==1)p.setXRot(12);
-                              if(battleTicks==25){capture(mc,"fire-battle");shot=true;}
-                              if(battleTicks>=40)move(mc,screen);
-                              if(battleTicks==220||battleTicks==450)capture(mc,"battle-state-"+battleTicks);
-                          }
-                          if(screen instanceof AbstractContainerScreen<?> menu&&screen.getTitle().getString().startsWith("Catch ")){
-                              pay(mc,menu);return;
-                          }
-                          if(screen!=null)return;
-                          if(exists("offer")&&!selected&&!reopened&&++offerTicks>120)reopened=useFloor(mc,"reopen-offer");
-                          if(confirmed&&inside&&exists("sneak")&&++after>15){
+                          if(inside&&exists("inside")&&screen==null){
+                              if(++after==45){p.setXRot(22);p.setYRot(32);}
+                              if(after==80)capture(mc,"psychic-arena");
+                              if(after==90)p.setXRot(68);
+                              if(after==110)capture(mc,"psychic-floor");
+                              if(after<125)return;
                               mc.options.keyShift.setDown(true);
                               if(!exit&&p.isShiftKeyDown()&&exists("exit-go"))exit=useFloor(mc,"return");
                           }
@@ -615,33 +391,6 @@ jobs:
               }
           }
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/Probe.java", $_, [Text.UTF8Encoding]::new($false)) }
-          @'
-          package raidbloom.preflight.fault;
-          import org.spongepowered.asm.mixin.Mixin;
-          import org.spongepowered.asm.mixin.injection.*;
-          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-          import java.nio.file.*;
-          @Mixin(targets="dev.anya.raidblooms.CaptureStore",remap=false)
-          abstract class PersistPoint {
-              @Inject(method="persist",at=@At("RETURN"),require=1,remap=false)
-              private void probe$afterPersist(CallbackInfo ci){
-                  if(!"fire".equals(System.getProperty("raidbloom.playerPhase"))||
-                     !"server".equals(System.getProperty("raidbloom.playerRole"))||
-                     !"github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT")))return;
-                  try{
-                      Path root=Path.of(System.getenv("RUNNER_TEMP"),"raidbloom-player-regression").toAbsolutePath().normalize();
-                      if(!Path.of("").toAbsolutePath().normalize().equals(root.resolve("dedicated")))return;
-                      Path frames=Path.of(System.getProperty("raidbloom.playerEvidence")).toAbsolutePath().normalize();
-                      if(!frames.equals(root.resolve("frames"))||!Files.exists(frames.resolve("fire-armed")))return;
-                      Files.createFile(frames.resolve("fire-persisted"));
-                      Thread.sleep(15000);
-                  }catch(Exception e){throw new IllegalStateException("Boundary observation failed",e);}
-              }
-          }
-          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/java/raidbloom/preflight/PersistPoint.java", $_, [Text.UTF8Encoding]::new($false)) }
-          @'
-          {"required":true,"minVersion":"0.8","package":"raidbloom.preflight.fault","compatibilityLevel":"JAVA_21","mixins":["PersistPoint"]}
-          '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/persist-point.json", $_, [Text.UTF8Encoding]::new($false)) }
           @'
           plugins {
               id 'java-library'
@@ -664,9 +413,7 @@ jobs:
           [[mods]]
           modId="raidbloom_player_regression_probe"
           version="1"
-          displayName="Disposable Fire battle observer"
-          [[mixins]]
-          config="persist-point.json"
+          displayName="Disposable Psychic battle observer"
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
           @'
           import base64, hashlib, json, os, shutil, subprocess, time, uuid
@@ -811,14 +558,6 @@ jobs:
                       logs[role]=(frames/f"{phase}-{role}-runtime.log").open("wb")
                       processes[role]=subprocess.Popen(native_args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
                       wait_marker(phase,role+"-connected",processes,seen,480)
-                  if phase=="fire":
-                      wait_marker(phase,"persisted",processes,seen,300)
-                      child=processes["server"]
-                      require(child.poll() is None and server==root/"dedicated" and world==server/"fixture","unexpected process")
-                      child.kill();child.wait(timeout=30)
-                      note(f"INTERRUPTED post-persist exit={child.returncode}")
-                      require(child.returncode!=0,"normal shutdown")
-                      return
                   wait_marker(phase,"done",processes,seen,480)
                   for role in roles:
                       processes[role].wait(timeout=150)
@@ -839,7 +578,7 @@ jobs:
                   for log in logs.values():log.close()
                   runtime=(frames/f"{phase}-server-runtime.log").read_text(encoding="utf8",errors="replace")
                   for line in runtime.splitlines():
-                      if any(x in line for x in ("Raid Bloom recovery phase=","Raid Bloom could not verify","Raid Bloom stopped before","Stopping server","Saving players","Saving worlds","Landing record unavailable","landing evidence incomplete","Failed to save player data")):
+                      if any(x in line for x in ("Raid Bloom could not verify","Raid Bloom stopped before","Stopping server","Saving players","Saving worlds","Landing record unavailable","landing evidence incomplete","Failed to save player data")):
                           note("LIFECYCLE "+phase+" "+line[:240])
                   if any(x in runtime for x in ("landing evidence incomplete","Failed to save player data","Exception stopping the server")):
                       raise RuntimeError("server write or shutdown failure")
@@ -893,44 +632,20 @@ jobs:
 
           def digest(data):return hashlib.sha256(data).hexdigest()
 
-          def persisted(phase):
-              uid=offline_uuid(players["healthy"])
-              bid=(frames/"battle-id.txt").read_text().strip()
-              gift=(frames/"gift-id.txt").read_text().strip()
-              journal=world/"raidblooms-preview"
-              captures=list((journal/"captures").rglob("*.json"))
-              require(captures==[journal/"captures"/uid/(bid+".json")],"one receipt only")
-              c=json.loads(captures[0].read_text(encoding="utf8"))
-              note(f"FINAL_RECEIPT battle={bid} pokemon={gift} species={c['species']} level={c['level']} phase={c['phase']} sealed={c['sealed']} ball={c['ball']} slot={c['slot']} sha256={digest(captures[0].read_bytes())}")
-              require(c["owner"]==uid and c["battle"]==bid and c["pokemon"]==gift and c["species"]=="cobblemon:growlithe","foreign gift")
-              require(c["proof"]["store"]["pc"] and c["phase"]==("INSERTING" if phase=="cut" else "DELIVERED") and c["sealed"]==(phase!="cut"),"wrong receipt boundary")
-              require(c["slot"]>=0 and c["ball"]=="cobblemon:poke_ball" and c["proof"]["store"] and c["proof"]["attempt"],"ball and storage proof")
-              path=world/"playerdata"/(uid+".dat")
-              doc=nbtlib.load(path,gzipped=True)
-              marks=doc["NeoForgeData"]["PlayerPersisted"]
-              keys=[k for k in marks if k.startswith("raidblooms.debit.")]
-              require(keys==["raidblooms.debit."+bid] and len(str(marks[keys[0]]))==64,"one persisted debit")
-              balls=[(int(stack["Slot"]),int(stack.get("count",1))) for stack in doc["Inventory"] if str(stack["id"])=="cobblemon:poke_ball"]
-              require(balls==[(c["slot"],1)],"single paid ball expected")
-              note(f"DEBIT {phase} count={len(keys)} slot={balls} uuid={uid}")
-              return (str(marks[keys[0]]),dict(c,phase="DELIVERED",sealed=True),balls)
           def main():
               version=prepare()
-              require(not world.exists(),"disposable world must be new")
-              run_phase("fire",["healthy"],version)
-              verify_announcements("fire","healthy",1,0)
-              before=persisted("cut")
-              require((frames/"fire-confirmed").exists(),"confirmation missing")
-              run_phase("restart",["healthy"],version)
-              require(before==persisted("restart"),"debit or award changed")
-              runtime=(frames/"restart-server-runtime.log").read_text(encoding="utf8",errors="replace")
-              require("Raid Bloom recovery phase=INSERTING debit=true award=EXACTLY_ONE action=SEAL disk=SAVED" in runtime,"missing native recovery")
-              snapshot("restart","healthy")
-              verify_announcements("restart","healthy",0,0)
-              require((frames/"restart-server.log").read_text(encoding="utf8").count("REJOIN tick=")==2,"missing rejoin evidence")
-              evidence=(frames/"fire-healthy.log").read_text(encoding="utf8")
-              require(evidence.count("CONFIRM_ONCE ")==1 and evidence.count("SELECT_BALL ")==1 and evidence.count("GUI_CLICK Fight ")==1 and evidence.count("GUI_CLICK Surf ")==1,"capture input or named battle clicks missing")
-              note("PASS post-persist interruption recovered with SEAL, original six, one PC gift and one debit")
+              require(not world.exists(),"new world")
+              run_phase("psychic",["healthy"],version)
+              snapshot("psychic","healthy")
+              verify_announcements("psychic","healthy",1,0)
+              doc=nbtlib.load(world/"playerdata"/(offline_uuid(players["healthy"])+".dat"),gzipped=True)
+              pos=list(map(float,doc["Pos"]))
+              require(str(doc["Dimension"])=="minecraft:overworld" and sum((x-y)**2 for x,y in zip(pos,(.5,-60,-2.5)))<.0001,"saved return")
+              require(not list((world/"raidblooms-preview"/"captures").rglob("*.json")),"unexpected capture")
+              for label in ("psychic-hover","psychic-arena","psychic-floor","normal-return"):
+                  require((frames/(label+".png")).is_file(),"missing "+label)
+              screenshots()
+              note(f"PASS Psychic entry, return and cleanup saved={pos}")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -951,16 +666,26 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
           & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
-      - name: Compile Fire observer
+      - name: Compile Psychic observer
         shell: powershell
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
           & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
           if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
-      - name: Verify native seal after interrupted PC capture
+      - name: Observe Psychic cue, layout and return
         shell: powershell
         run: |
           python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-player-regression/run.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Fire capture failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Psychic capture failed' }
+      - name: Preserve Psychic observations and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: psychic-route-evidence
+          path: |
+            ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
+            ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
+          if-no-files-found: ignore
+          retention-days: 3
