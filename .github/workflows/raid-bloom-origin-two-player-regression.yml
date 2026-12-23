@@ -2,7 +2,7 @@ name: Tideborn.2 and Reconnect.1 dedicated Book and Bloom join
 on:
   push:
     branches: [test/raid-bloom-dev15]
-    paths: ['.github/workflows/raid-bloom-origin-single-player-regression.yml']
+    paths: ['.github/workflows/raid-bloom-origin-two-player-regression.yml']
 permissions:
   contents: read
 concurrency:
