@@ -1,4 +1,4 @@
-name: Exact Overview.1 Tideborn underwater breathing
+name: Exact Tideborn.2 Tideborn underwater breathing
 on:
   push:
     branches: [test/raid-bloom-dev15]
@@ -10,9 +10,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   breathing:
-    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    if: github.repository == 'WeepingAngeIs/zRaiden-keeper-controlls' && github.run_attempt == 1 && github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
     runs-on: windows-2022
-    timeout-minutes: 48
+    timeout-minutes: 45
     env:
       GALLIUM_DRIVER: llvmpipe
       LP_NUM_THREADS: '2'
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.8'
-      - name: Prepare matched two-player water breathing observer
+      - name: Prepare matched single-player water breathing observer
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -68,8 +68,8 @@ jobs:
           public final class Probe {
               private static final Path OUT=Path.of(System.getProperty("origins.tideEvidence"));
               private static final String ROLE=System.getProperty("origins.tideRole","server");
-              private static final String CONTROL="BreathControl", TIDE="TidebornViewer";
-              private static final String VERSION="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1";
+              private static final String TIDE="TidebornViewer";
+              private static final String VERSION="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1-art.1-kasa.2-tideborn.2";
               public Probe(){
                   if(System.getProperty("anyas_true_origins.cowFixture")!=null||System.getProperty("anyas_true_origins.farmMountTest")!=null||System.getProperty("raidblooms.devPortals")!=null)
                       throw new IllegalStateException("Developer flags must be absent");
@@ -90,7 +90,7 @@ jobs:
                       throw new IllegalStateException("Isolated standalone Origins fixture required");
                   String version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
                   if(!version.equals(VERSION))throw new IllegalStateException("Wrong Origins version "+version);
-                  record("EXACT_OVERVIEW_VERSION "+version);
+                  record("EXACT_TIDEBORN_VERSION "+version);
               }
               private static String active(ServerPlayer p)throws Exception{
                   var method=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
@@ -117,9 +117,9 @@ jobs:
               }
               private static final class ClientProbe {
                   private static final String BOOK="dev.anya.trueorigins.client.OriginBookScreen";
-                  private static final String TARGET=ROLE.equals("control")?"anyas_true_origins:cave_dweller":"anyas_true_origins:tideborn";
-                  private static final String NAME=ROLE.equals("control")?CONTROL:TIDE;
-                  private static final double X=ROLE.equals("control")?-4.5:4.5;
+                  private static final String TARGET="anyas_true_origins:tideborn";
+                  private static final String NAME=TIDE;
+                  private static final double X=4.5;
                   private static int ticks,bookTicks,stage,wait,announcements,nextClicks,waterTicks;
                   private static boolean requested,chosen,ready,started,depthCaptured,sampleCaptured,surfaceLogged;
                   static void install(){
@@ -189,48 +189,58 @@ jobs:
                       if(mc.player==null||mc.level==null)return;
                       if(++ticks>10000)throw new IllegalStateException("Native water comparison deadline");
                       try{
-                          if(announcements>1)throw new IllegalStateException("Duplicate own Origin selection");
+                          if(announcements>1&&switchStep==0)throw new IllegalStateException("Duplicate own Origin selection");
                           if(!ready){book(mc);return;}
-                          if(mc.screen!=null||!exists("fixture-positioned"))return;
-                          var p=mc.player;ordinary(p);wait++;
+                          if(stage==6||stage==8)mc.options.keyJump.setDown(!exists("release-"+round));
+                          if(stage==6){
+                              if(mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen && ++deathTicks>35){
+                                  screenshot(mc,"death");if(!press(mc,"deathScreen.respawn","Respawn"))throw new IllegalStateException("Respawn unavailable");
+                                  record("CLIENT_RESPAWN_CLICK");next(7);
+                              }
+                              return;
+                          }
+                          if(stage==7){
+                              if(mc.screen==null&&mc.player!=dead&&mc.player.isAlive()&&exists("respawn-confirmed")){
+                                  round=1;next(0);mark("new-client-player");
+                              }
+                              return;
+                          }
+                          if(stage==8){
+                              if(round==1&&exists("switch-ready")){
+                                  if(exists("grant-lost")){
+                                      if(mc.screen!=null){if(mc.screen.getClass().getName().equals(BOOK))mc.screen.onClose();return;}
+                                      round=2;next(0);
+                                  }else switchBook(mc);
+                              }
+                              return;
+                          }
+                          if(mc.screen!=null||!exists("position-"+round))return;
+                          var p=mc.player; ordinary(p);
+                          if(++wait>480)throw new IllegalStateException("Phase deadline");
                           if(stage==0&&startPosition(p)&&wait>20){
-                              if(p.getAirSupply()!=p.getMaxAirSupply())throw new IllegalStateException("Dry start air not full");
-                              record("ACTUAL_MOVEMENT "+mc.options.keyUp.saveString()+" "+mc.options.keyJump.saveString());
-                              if(!mc.options.keyUp.matches(GLFW.GLFW_KEY_W,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_W))||
-                                 !mc.options.keyJump.matches(GLFW.GLFW_KEY_SPACE,GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_SPACE)))
-                                  throw new IllegalStateException("Actual ordinary movement bindings differ");
-                              sample(mc,"dry-start");mark(ROLE+"-position-ready");next(1);return;
+                              sample(mc,round+"-dry");mark("dry-"+round);next(1);return;
                           }
-                          if(stage==1&&exists("enter")){
-                              mc.options.keyUp.setDown(true);record("NATIVE_W_DOWN dry_rim_entry=true");next(2);return;
-                          }
-                          if(stage==2){
-                              if(underwater(p)&&!started){started=true;record("NATIVE_EYES_ENTERED_WATER pos="+p.position()+" air="+p.getAirSupply());}
-                              if(p.getZ()>=2.4){mc.options.keyUp.setDown(false);mark(ROLE+"-entered");next(3);return;}
-                          }
-                          if(stage>=2&&stage<4&&ROLE.equals("control")&&p.getAirSupply()<=90){
-                              record("CLIENT_CONTROL_SAFETY_SURFACE air="+p.getAirSupply());mark("safety-surface");
-                              mc.options.keyUp.setDown(false);mc.options.keyJump.setDown(true);next(4);return;
-                          }
-                          if(stage==3){
-                              if(underwater(p)&&++waterTicks%20==0)record("CLIENT_UNDERWATER_TICK "+waterTicks+" air="+p.getAirSupply()+" eye_y="+p.getEyeY()+" health="+p.getHealth());
-                              if(exists(ROLE+"-depth-start")&&!depthCaptured&&underwater(p)&&Math.abs(p.getY()+59)<.06){
-                                  sample(mc,"underwater-start");depthCaptured=true;
+                          if(stage==1&&exists("enter-"+round)){mc.options.keyUp.setDown(true);next(2);return;}
+                          if(stage==2&&p.getZ()>=2.4){mc.options.keyUp.setDown(false);next(3);return;}
+                          if(stage==3&&underwater(p)&&Math.abs(p.getEyeY()+57.38)<.04){
+                              int air=p.getAirSupply();
+                              if(samples++==0){base=air;sample(mc,round+"-depth");}
+                              if(samples%20==0)record("CLIENT_DEPTH "+round+" ticks="+samples+" air="+air);
+                              if(round<2&&air!=300){sample(mc,round+"-drift");throw new IllegalStateException("Client lost air");}
+                              if(air<70)throw new IllegalStateException("Safety floor");
+                              if(samples>=100&&exists("matched-"+round)){
+                                  sample(mc,round+"-matched");
+                                  if(round==2&&base-air<90)throw new IllegalStateException("Grant lingered");
+                                  mark("frame-"+round);mc.options.keyJump.setDown(true);next(4);
                               }
-                              if(exists(ROLE+"-matched")&&!sampleCaptured&&underwater(p)&&Math.abs(p.getY()+59)<.06){
-                                  sample(mc,"underwater-matched");sampleCaptured=true;mark(ROLE+"-captured");
-                              }
-                              if(exists("surface")||exists("safety-surface")){
-                                  mc.options.keyUp.setDown(false);mc.options.keyJump.setDown(true);
-                                  record("NATIVE_SPACE_DOWN surface=true air="+p.getAirSupply());next(4);return;
-                              }
+                              return;
                           }
-                          if(stage==4){
-                              if(!underwater(p)&&p.getAirSupply()==p.getMaxAirSupply()&&!surfaceLogged){
-                                  sample(mc,"surfaced");surfaceLogged=true;mark(ROLE+"-surfaced");next(5);return;
-                              }
+                          if(stage==3&&samples>0)throw new IllegalStateException("Lost depth");
+                          if(stage==4&&!underwater(p)&&p.getAirSupply()==300){
+                              sample(mc,round+"-surface");samples=0;
+                              if(round==0){dead=p;next(6);}else next(8);
+                              mark("surface-"+round);
                           }
-                          if(wait>500&&stage!=5)throw new IllegalStateException("Client water phase timeout "+stage+" pos="+p.position()+" air="+p.getAirSupply());
                       }catch(Exception ex){
                           record("CLIENT_WATER_ERROR stage="+stage+" "+ex);
                           mc.options.keyUp.setDown(false);mc.options.keyJump.setDown(true);mark("safety-surface");
@@ -238,40 +248,36 @@ jobs:
                           throw new IllegalStateException(ex);
                       }
                   }
+                  static int switchStep,nav;
+                  static void switchBook(Minecraft mc)throws Exception{
+                      if(++nav%15!=0)return;
+                      if(nav>850)throw new IllegalStateException("Switch timeout "+switchStep);
+                      if(switchStep==0&&mc.screen==null){mc.player.connection.sendCommand("trueorigins book");switchStep++;return;}
+                      if(mc.screen==null||!mc.screen.getClass().getName().equals(BOOK))return;
+                      if(switchStep==1){
+                          screenshot(mc,"switch-open");
+                          if(press(mc,"book.anyas_true_origins.switch","Switch Origin"))switchStep++;
+                      }else if(switchStep==2){
+                          if(page(mc).equals("anyas_true_origins:shulker")){
+                              screenshot(mc,"shulker");
+                              if(press(mc,"book.anyas_true_origins.review_switch","Review"))switchStep++;
+                          }else press(mc,"book.anyas_true_origins.next","Next");
+                      }else if(switchStep==3){
+                          screenshot(mc,"confirm");
+                          if(press(mc,"book.anyas_true_origins.confirm_switch","Confirm Switch")){
+                              record("CLIENT_CONFIRMED_SHULKER");mark("confirmed");switchStep++;
+                          }
+                      }
+                  }
+                  static Player dead;
+                  static int round,deathTicks,samples,base;
               }
               private static final class ServerProbe {
                   private static int stage=-1,ticks,settle;
-                  private static final Trial[] trials={new Trial("control",false),new Trial("tideborn",true)};
-                  private static final class Trial {
-                      final String role;final boolean tide;
-                      int depthTicks,eyeTicks,baseAir,endAir,minAir=300;double depth;
-                      boolean eyeSeen,complete;
-                      Trial(String role,boolean tide){this.role=role;this.tide=tide;}
-                      void observe(ServerPlayer p)throws Exception{
-                          ordinary(p);
-                          if(underwater(p)){
-                              if(!eyeSeen){eyeSeen=true;record("SERVER_EYES_ENTER "+role+" eye_y="+p.getEyeY()+" air="+p.getAirSupply());}
-                              eyeTicks++;minAir=Math.min(minAir,p.getAirSupply());
-                          }
-                          if(complete)return;
-                          boolean bottom=underwater(p)&&Math.abs(p.getY()+59)<.04;
-                          if(depthTicks>0&&!bottom)throw new IllegalStateException("Matched underwater bottom departed early "+role+" pos="+p.position());
-                          if(!bottom)return;
-                          double eyeDepth=-55-p.getEyeY();
-                          if(depthTicks==0){
-                              baseAir=p.getAirSupply();depth=eyeDepth;
-                              record("SERVER_DEPTH_START "+role+" air="+baseAir+" eye_depth="+depth+" feet_y="+p.getY()+" health="+p.getHealth()+" eye_ticks="+eyeTicks);
-                              mark(role+"-depth-start");
-                          }
-                          if(Math.abs(eyeDepth-depth)>.03)throw new IllegalStateException("Eye depth varied "+role+" "+eyeDepth);
-                          depthTicks++;
-                          if(depthTicks%20==0)record("SERVER_DEPTH_SAMPLE "+role+" ticks="+depthTicks+" air="+p.getAirSupply()+" max="+p.getMaxAirSupply()+" depth="+eyeDepth+" health="+p.getHealth());
-                          if(depthTicks==100){
-                              endAir=p.getAirSupply();complete=true;
-                              record("SERVER_MATCHED_100 "+role+" air_start="+baseAir+" air_end="+endAir+" max="+p.getMaxAirSupply()+" eye_depth="+depth+" health="+p.getHealth()+" eye_ticks="+eyeTicks);
-                              mark(role+"-matched");
-                          }
-                      }
+                  static ServerPlayer original;
+                  static int round,count,base;
+                  static void position(MinecraftServer s){
+                      cmd(s,"tp "+TIDE+" 4.5 -54 0.5 0 15");mark("position-"+round);stage=1;count=0;
                   }
                   static void install(){NeoForge.EVENT_BUS.addListener(ServerProbe::tick);}
                   private static void cmd(MinecraftServer s,String command){s.getCommands().performPrefixedCommand(s.createCommandSourceStack(),command);}
@@ -283,15 +289,6 @@ jobs:
                   private static boolean atRim(ServerPlayer p,double x){
                       return p.onGround()&&!underwater(p)&&Math.abs(p.getY()+54)<.04&&Math.abs(p.getX()-x)<.04&&Math.abs(p.getZ()-.5)<.04&&p.getAirSupply()==p.getMaxAirSupply();
                   }
-                  private static void verifyPlayers(ServerPlayer control,ServerPlayer tide)throws Exception{
-                      for(var p:List.of(control,tide)){
-                          ordinary(p);
-                          if(p.hasPermissions(2)||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL||books(p)!=1)
-                              throw new IllegalStateException("Ordinary non-OP Survival, one Book required");
-                      }
-                      if(!active(control).equals("cave_dweller")||!active(tide).equals("tideborn")||hasPower(control)||!hasPower(tide))
-                          throw new IllegalStateException("Control/Tideborn active power mismatch");
-                  }
                   private static void tick(ServerTickEvent.Post e){
                       var s=e.getServer();
                       try{
@@ -299,44 +296,50 @@ jobs:
                           if(stage==-1){requireMods();mark("server-ready");stage=0;return;}
                           if(stage==4)return;
                           if(++ticks>12000)throw new IllegalStateException("Dedicated water comparison deadline");
-                          var c=s.getPlayerList().getPlayerByName(CONTROL);var t=s.getPlayerList().getPlayerByName(TIDE);
-                          if(c==null||t==null)return;
-                          if(stage==0){
-                              if(!exists("control-ready")||!exists("tideborn-ready"))return;
-                              verifyPlayers(c,t);record("SERVER_ORIGINS control=cave_dweller power=false tideborn=tideborn power=true ordinary_survival=true op=false books=1");
-                              basin(s,-7,-1);basin(s,2,8);
-                              cmd(s,"tp "+CONTROL+" -4.5 -54 0.5 0 15");
-                              cmd(s,"tp "+TIDE+" 4.5 -54 0.5 0 15");
-                              record("SERVER_MATCHED_SYNTHETIC_POOLS water_surface_y=-55 floor_y=-59 dry_rim_y=-54");
-                              mark("fixture-positioned");stage=1;return;
+                          var p=s.getPlayerList().getPlayerByName(TIDE);
+                          if(p==null||!exists("tideborn-ready"))return;
+                          if(s.getPlayerCount()!=1||p.hasPermissions(3)||p.hasPermissions(2)!=(stage==6)||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)throw new IllegalStateException("Fixture identity");
+                          if(stage==5){
+                              if(p==original||!p.isAlive())return;
+                              if(!p.getUUID().equals(original.getUUID()))throw new IllegalStateException("Changed identity");
+                              mark("respawn-confirmed");
+                              if(!exists("new-client-player")||!hasPower(p))return;
+                              record("SERVER_NEW_PLAYER_SAME_UUID");round=1;position(s);return;
                           }
-                          verifyPlayers(c,t);
-                          if(stage==1&&exists("control-position-ready")&&exists("tideborn-position-ready")&&atRim(c,-4.5)&&atRim(t,4.5)){
-                              if(++settle>10){mark("enter");stage=2;settle=0;record("SERVER_DRY_FULL_AIR both="+c.getAirSupply()+","+t.getAirSupply());}
+                          if(stage==6){
+                              if(!exists("confirmed")||hasPower(p)||!active(p).equals("shulker"))return;
+                              cmd(s,"deop "+TIDE);
+                              if(p.hasPermissions(2))throw new IllegalStateException("Expected deop");
+                              record("SERVER_GRANT_LOST active="+active(p));round=2;mark("grant-lost");position(s);return;
+                          }
+                          ordinary(p);
+                          if(hasPower(p)!=(round<2)||!active(p).equals(round<2?"tideborn":"shulker"))throw new IllegalStateException("Wrong grant");
+                          if(stage==0){
+                              if(books(p)!=1)throw new IllegalStateException("Expected one Book");
+                              original=p;cmd(s,"gamerule keepInventory true");basin(s,2,8);position(s);return;
+                          }
+                          if(stage==1&&atRim(p,4.5)&&exists("dry-"+round)){mark("enter-"+round);stage=2;return;}
+                          if(stage==2){
+                              if(!underwater(p)||Math.abs(p.getEyeY()+57.38)>=.04){
+                                  if(count>0)throw new IllegalStateException("Lost depth");
+                                  return;
+                              }
+                              int air=p.getAirSupply();
+                              if(count++==0)base=air;
+                              if(count%20==0)record("SERVER_DEPTH "+round+" ticks="+count+" air="+air+" health="+p.getHealth());
+                              if(air<70||(round<2&&air!=300))throw new IllegalStateException("Server air drift");
+                              if(count==100){
+                                  if(round==2&&base-air<90)throw new IllegalStateException("Expected normal depletion");
+                                  mark("matched-"+round);stage=3;
+                              }
                               return;
                           }
-                          if(stage==2){
-                              if(exists("safety-surface")||c.getAirSupply()<=90){
-                                  record("SERVER_SAFETY_SURFACE control_air="+c.getAirSupply());mark("safety-surface");mark("surface");stage=3;return;
-                              }
-                              trials[0].observe(c);trials[1].observe(t);
-                              if(trials[0].complete&&trials[1].complete&&exists("control-captured")&&exists("tideborn-captured")){
-                                  Trial control=trials[0],tide=trials[1];
-                                  if(Math.abs(control.depth-tide.depth)>.04||tide.endAir!=t.getMaxAirSupply()||control.baseAir-control.endAir<80||control.endAir<=0)
-                                      throw new IllegalStateException("Matched natural water breathing not proven");
-                                  record("SERVER_MATCHED_AIR_PASS depth="+tide.depth+" control="+control.endAir+" tideborn="+tide.endAir+" no_breathing_equipment_or_effects=true");
-                                  mark("surface");stage=3;
-                              }
-                          }
-                          if(stage==3&&exists("control-surfaced")&&exists("tideborn-surfaced")&&!underwater(c)&&!underwater(t)&&
-                             c.getAirSupply()==c.getMaxAirSupply()&&t.getAirSupply()==t.getMaxAirSupply()){
-                              if(++settle>10){
-                                  if(exists("safety-surface")||!trials[0].complete||!trials[1].complete||!exists("control-captured")||!exists("tideborn-captured"))
-                                      throw new IllegalStateException("Safe surface reached before full matched sample");
-                                  record("SERVER_SURFACED_FULL_HEALTH control_air="+c.getAirSupply()+" tideborn_air="+t.getAirSupply()+" control_health="+c.getHealth()+" tideborn_health="+t.getHealth());
-                                  Files.writeString(OUT.resolve("breathing-result.txt"),"TWO_PLAYER_RESULT=PASS\nMATCHED_DEPTH_AND_100_TICKS=true\nTIDEBORN_FULL_AIR=true\nCONTROL_AIR_LOSS=true\nBOTH_SURFACED_FULL_HEALTH=true\n");
-                                  mark("server-complete");stage=4;
-                              }
+                          if(stage==3&&exists("frame-"+round)&&exists("surface-"+round)&&!underwater(p)&&p.getAirSupply()==300){
+                              mark("release-"+round);record("SURFACED round="+round+" active="+active(p)+" power="+hasPower(p)+" op="+p.hasPermissions(2));
+                              if(round==0){stage=5;cmd(s,"kill "+TIDE);return;}
+                              if(round==1){stage=6;cmd(s,"tp "+TIDE+" 4.5 -54 0.5 0 15");cmd(s,"op "+TIDE);mark("switch-ready");return;}
+                              Files.writeString(OUT.resolve("breathing-result.txt"),"AIR_RESULT=PASS HUD_PIXELS_REQUIRE_REVIEW");
+                              mark("server-complete");stage=4;
                           }
                       }catch(Exception ex){record("SERVER_WATER_ERROR stage="+stage+" "+ex);mark("safety-surface");throw new IllegalStateException(ex);}
                   }
@@ -365,11 +368,11 @@ jobs:
           [[mods]]
           modId="origins_tideborn_breath_probe"
           version="1"
-          displayName="Disposable two-player underwater breathing observer"
+          displayName="Disposable single-player underwater breathing observer"
           [[dependencies.origins_tideborn_breath_probe]]
           modId="anyas_true_origins"
           type="required"
-          versionRange="[0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1]"
+          versionRange="[0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1-art.1-kasa.2-tideborn.2]"
           ordering="AFTER"
           side="BOTH"
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
@@ -405,7 +408,7 @@ jobs:
           shared=root/"shared"
           launcher=root/"launcher"
           server=root/"dedicated"
-          origins=repo/"test-builds/origins/review.4-book-overview/Anyas-True-Origins-1.21.1-review.4-book-overview.1-private.jar"
+          origins=repo/"test-builds/origins/tideborn.2/Origins-Tideborn.2.jar"
 
           def checked(body,algorithm,digest):
               if hashlib.new(algorithm,body).hexdigest()!=digest:
@@ -421,7 +424,7 @@ jobs:
                       time.sleep(2**i)
 
           def report(seen):
-              for role in ("server","control","tideborn"):
+              for role in ("server","tideborn"):
                   f=frames/(role+".log")
                   if not f.is_file():continue
                   lines=f.read_text(encoding="utf-8",errors="replace").splitlines()
@@ -446,10 +449,12 @@ jobs:
                   if binary.name=="neoforge-installer.jar":continue
                   if not client and (binary.name.startswith("iris-") or binary.name.startswith("sodium-")):continue
                   os.link(binary,mods/binary.name)
+              checked((mods/origins.name).read_bytes(),"sha256","e44ff04eb748674539afa4fbc928ed142cc6ff601f416cfc30b950ad172de521")
+              print("TIDEBORN_INPUT_VERIFIED","client" if client else "server",flush=True)
 
           def prepare():
               frames.mkdir();shared.mkdir();server.mkdir();launcher.mkdir()
-              for jar,sha,size in ((origins,"92a364fac0f8b87cc7c396416575769b5d3a3e32238c4e3f0d5a75739bf94e8a",724636),):
+              for jar,sha,size in ((origins,"e44ff04eb748674539afa4fbc928ed142cc6ff601f416cfc30b950ad172de521",1003871),):
                   body=checked(jar.read_bytes(),"sha256",sha)
                   assert len(body)==size
                   (shared/jar.name).write_bytes(body)
@@ -470,10 +475,17 @@ jobs:
               (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
               (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
                   "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
-                  "generate-structures=false\nspawn-protection=0\nview-distance=4\nsimulation-distance=4\nmax-players=2\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=4\nsimulation-distance=4\nop-permission-level=2\nmax-players=1\n"
                   "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
               loader=mod_loader.get_mod_loader("neoforge")
               version=loader.get_installed_version("1.21.1","21.1.249")
+              ft_path="org/lwjgl/lwjgl-freetype/3.3.3/lwjgl-freetype-3.3.3.jar"
+              ft=launcher/"libraries"/ft_path
+              data=checked(fetch("https://libraries.minecraft.net/"+ft_path),"sha1","a0db6c84a8becc8ca05f9dbfa985edc348a824c7")
+              if len(data)!=450896:raise RuntimeError("FreeType size")
+              ft.parent.mkdir(parents=True,exist_ok=True)
+              with ft.open("xb") as out:out.write(data)
+              if ft.read_bytes()!=data:raise RuntimeError("FreeType staging")
               loader.install("1.21.1",str(launcher),loader_version="21.1.249",java=str(java))
               return version
 
@@ -485,7 +497,7 @@ jobs:
                   "skipMultiplayerWarning:true\ntutorialStep:none\nnarrator:0\nrenderDistance:3\nsimulationDistance:3\n"
                   "enableVsync:false\nmaxFps:20\ngraphicsMode:0\nparticles:0\nsoundCategory_master:0.0\nguiScale:2\n")
               options=utils.generate_test_options()
-              options.update(username="BreathControl" if role=="control" else "TidebornViewer",
+              options.update(username="TidebornViewer",
                   executablePath=str(java),gameDirectory=str(game),
                   jvmArguments=["-Xms768M","-Xmx3G","-XX:+UseG1GC","-XX:ActiveProcessorCount=2",
                   f"-Dorigins.tideEvidence={frames}",f"-Dorigins.tideRole={role}"],
@@ -505,13 +517,13 @@ jobs:
                   logs["server"]=(root/"server-local.log").open("wb")
                   processes["server"]=subprocess.Popen(server_args,cwd=server,stdin=subprocess.PIPE,stdout=logs["server"],stderr=subprocess.STDOUT)
                   wait_marker("server-ready",processes,seen,360)
-                  for role in ("control","tideborn"):
+                  for role in ("tideborn",):
                       game,args=client_args(role,version)
                       logs[role]=(root/(role+"-client-local.log")).open("wb")
                       processes[role]=subprocess.Popen(args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
                       wait_marker(role+"-ready",processes,seen,480)
                   wait_marker("server-complete",processes,seen,720)
-                  for role in ("control","tideborn"):
+                  for role in ("tideborn",):
                       processes[role].wait(timeout=120)
                       if processes[role].returncode!=0:raise RuntimeError(role+" native client exited nonzero")
                   processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
@@ -520,12 +532,10 @@ jobs:
                   report(seen)
                   receipt=(frames/"breathing-result.txt").read_text(encoding="utf-8")
                   print("TIDEBORN_RECEIPT\n"+receipt,flush=True)
-                  required=("control-book","tideborn-book","control-dry-start","tideborn-dry-start","control-underwater-start","tideborn-underwater-start",
-                            "control-underwater-matched","tideborn-underwater-matched","control-surfaced","tideborn-surfaced")
+                  required=["tideborn-book","tideborn-death","tideborn-switch-open","tideborn-shulker","tideborn-confirm"]+[f"tideborn-{i}-{phase}" for i in range(3) for phase in ("dry","depth","matched","surface")]
                   if any(not (frames/(name+".png")).is_file() for name in required):
                       raise RuntimeError("Required water breathing frame missing")
-                  if "TWO_PLAYER_RESULT=PASS" not in receipt:raise RuntimeError("Water breathing gate failed")
-                  print("PASS ordinary Tideborn and nonaquatic control at matched underwater depth and duration, empty equipment/no breathing effect, control bubble loss, both full health after surfacing",flush=True)
+                  if "AIR_RESULT=PASS" not in receipt:raise RuntimeError("Water breathing gate failed")
               finally:
                   report(seen)
                   for role,process in reversed(list(processes.items())):
@@ -545,11 +555,8 @@ jobs:
                           img.load()
                           if max(ImageStat.Stat(img.convert("RGB")).stddev)<3:raise RuntimeError("Blank native screenshot")
                           print("TIDEBORN_SCREENSHOT",name,img.size,hashlib.sha256(f.read_bytes()).hexdigest(),flush=True)
-                      encoded=base64.b64encode(f.read_bytes()).decode("ascii")
-                      for index in range(0,len(encoded),4096):
-                          print("TIDEBORN_PNG_B64",name,index//4096,encoded[index:index+4096],flush=True)
                   # Fixed markers only; raw output remains inside the disposable runner.
-                  for role in ("server","control","tideborn"):
+                  for role in ("server","tideborn"):
                       path=root/("server-local.log" if role=="server" else role+"-client-local.log")
                       if path.is_file():
                           data=path.read_text(encoding="utf-8",errors="replace")
@@ -578,7 +585,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
           & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
-      - name: Compile native two-player water breathing observer
+      - name: Compile native single-player water breathing observer
         shell: powershell
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-tideborn-breathing'
