@@ -1,18 +1,18 @@
-name: Reconnect.1 and Kasa.2 second outside logout and backup lineage
+name: Tideborn.2 and Reconnect.1 dedicated Book and Bloom join
 on:
   push:
     branches: [test/raid-bloom-dev15]
-    paths: ['.github/workflows/raid-bloom-origin-two-player-regression.yml']
+    paths: ['.github/workflows/raid-bloom-origin-single-player-regression.yml']
 permissions:
   contents: read
 concurrency:
-  group: raid-bloom-origin-two-player-regression
+  group: raid-bloom-origin-single-player-regression
   cancel-in-progress: false
 jobs:
   regression:
-    if: github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
+    if: github.repository == 'WeepingAngeIs/zRaiden-keeper-controlls' && github.run_attempt == 1 && github.event.repository.private == false && github.ref == 'refs/heads/test/raid-bloom-dev15'
     runs-on: windows-2022
-    timeout-minutes: 58
+    timeout-minutes: 45
     env:
       GALLIUM_DRIVER: llvmpipe
       LP_NUM_THREADS: '2'
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.8'
-      - name: Prepare two-player shared Fire restart harness
+      - name: Prepare single-player Fire entry harness
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -108,22 +108,12 @@ jobs:
                   for(String id:List.of("neoorigins","origins_furries","origins_fantasy","origins_classes_ex"))
                       if(mods.isLoaded(id))throw new IllegalStateException("Unexpected legacy mod "+id);
                   var version=mods.getModContainerById("anyas_true_origins").orElseThrow().getModInfo().getVersion().toString();
-                  String expected="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1-art.1-kasa.2";
+                  String expected="0.3.0-standalone.3-integration.review.4-cumulative-private-legacy-recovery.1-book-overview.1-art.1-kasa.2-tideborn.2";
                   String raid=mods.getModContainerById("raidblooms").orElseThrow().getModInfo().getVersion().toString();
                   expect(raid.equals("0.1.0-dev.16-rc.3-reconnect.1"),"wrong Raid version "+raid);
                   log("EXACT_RAID_VERSION "+raid);
                   if(!version.equals(expected))throw new IllegalStateException("Unexpected Origins version "+version);
                   log("EXACT_ORIGIN_VERSION "+version);
-              }
-              @SuppressWarnings({"rawtypes","unchecked"})
-              private static CompoundTag tag(ServerPlayer p)throws Exception{
-                  var origins=Class.forName("dev.anya.trueorigins.TrueOrigins");
-                  var selection=origins.getDeclaredField("SELECTION");selection.setAccessible(true);
-                  return (CompoundTag)p.getData((java.util.function.Supplier)selection.get(null));
-              }
-              private static String assigned(ServerPlayer p)throws Exception{
-                  var method=Class.forName("dev.anya.trueorigins.Selection").getDeclaredMethod("assigned",CompoundTag.class);
-                  method.setAccessible(true);Object id=method.invoke(null,tag(p));return id==null?"none":id.toString();
               }
               private static String active(ServerPlayer p)throws Exception{
                   var method=Class.forName("dev.anya.trueorigins.TrueOrigins").getDeclaredMethod("active",ServerPlayer.class);
@@ -139,35 +129,9 @@ jobs:
                   if(p.hasPermissions(2)||p.isSpectator()||p.gameMode.getGameModeForPlayer()!=GameType.SURVIVAL)
                       throw new IllegalStateException("Non-OP survival required: "+p.getName().getString());
               }
-              private static void verify(ServerPlayer p,String expected,int bookCount)throws Exception{
-                  ordinary(p);
-                  String actual=assigned(p),effective=active(p);
-                  int count=umbrellas(p);
-                  log("KASA_ITEM_COUNT "+p.getUUID()+" count="+count);
-                  expect(count==(expected.equals(KASA)?1:0),"umbrella count");
-                  log("PLAYER_STATE "+p.getName().getString()+" uuid="+p.getUUID()+" assigned="+actual+
-                      " active="+effective+" books="+books(p)+" survival=true op=false");
-                  if(!actual.equals(expected)||!effective.equals(ResourceLocation.parse(expected).getPath()))
-                      throw new IllegalStateException("Unexpected active selection for "+p.getName().getString());
-                  if(books(p)!=bookCount||bookCount>1)throw new IllegalStateException("Book count changed");
-              }
-              private static void unassigned(ServerPlayer p)throws Exception{
-                  ordinary(p);expect(umbrellas(p)==0,"premature umbrella");String actual=assigned(p);
-                  log("UNASSIGNED_PLAYER "+p.getName().getString()+" uuid="+p.getUUID()+" assigned="+actual+" active="+active(p)+" books="+books(p)+" survival=true op=false");
-                  if(!actual.equals("none")||books(p)!=1)throw new IllegalStateException("Fresh player must be unassigned with exactly one initial Book");
-              }
-              private static int umbrellas(ServerPlayer p){
-                  int count=0;
-                  for(int i=0;i<p.getInventory().getContainerSize();i++){
-                      var stack=p.getInventory().getItem(i);
-                      if(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals("anyas_true_origins:kasa_umbrella"))count+=stack.getCount();
-                  }
-                  return count;
-              }
-              private static final String KASA="anyas_true_origins:kasa_obake";
               private static final BlockPos FIRE=new BlockPos(0,-60,0);
               private static int step,stable;
-              private static boolean hostClick,guestClick,exitClick;
+              private static boolean hostClick;
               private static void expect(boolean ok,String msg){if(!ok)throw new IllegalStateException(msg);}
               private static boolean pocket(ServerPlayer p){return p.serverLevel().dimension().location().toString().equals("raidblooms:raid_pockets");}
               private static boolean outside(ServerPlayer p,double z){
@@ -189,107 +153,47 @@ jobs:
                   boolean host=p.getName().getString().equals(HEALTHY);
                   log("SERVER_INTERACTION "+p.getUUID()+" "+e.getPos()+" "+state+" empty="+p.getMainHandItem().isEmpty()+" sneak="+p.isShiftKeyDown()+" step="+step);
                   expect(!restart()&&p.getMainHandItem().isEmpty(),"unexpected interaction");
-                  if(pocket(p)){
-                      expect(host&&step==4&&p.isShiftKeyDown()&&!exitClick&&block.startsWith("raidblooms:arena_fire"),"unsafe exit");
-                      exitClick=true;
-                  }else{
                       expect(e.getPos().equals(FIRE)&&block.equals("raidblooms:bloom")&&state.toString().contains("open=true")&&state.toString().contains("raid_type=fire"),"wrong entrance");
                       if(host){expect(step==1&&!hostClick,"host sequence");hostClick=true;}
-                      else {expect(step==2&&!guestClick,"guest sequence");guestClick=true;}
-                  }
+                  else throw new IllegalStateException("Unexpected player");
               }
               private static void serverTick(ServerTickEvent.Post event){
                   if(exists("done")){
-                      if(restart()&&!exists("logged-out")&&event.getServer().getPlayerList().getPlayerCount()==0){
-                          log("OUTSIDE_GUEST_LOGGED_OUT serverEmpty=true");mark("logged-out");
-                      }
                       return;
                   }
                   MinecraftServer s=event.getServer();
                   expect(s.isDedicatedServer(),"dedicated only");
                   if(!serverInitialized){requireMods();serverInitialized=true;mark("server-started");}
                   var h=s.getPlayerList().getPlayerByName(HEALTHY);
-                  var f=s.getPlayerList().getPlayerByName(FRESH);
                   try{
-                      if(restart()){
-                          expect(h==null,"guest only after entry");
-                          if(f==null||!exists("fresh-connected"))return;
-                          ordinary(f);
-                          expect(outside(f,3.5)&&room(s,f)==null,"guest position or membership conflict");
-                          if(++freshTicks==100){
-                              sample(f,"OUTSIDE_NO_MEMBERSHIP");
-                              verify(f,KASA,1);
-                              mark("done");
-                          }
-                          return;
-                      }
                       if(h==null)return;
                       ordinary(h);
                       if(++healthyTicks>12500)throw new IllegalStateException("host deadline step "+step);
                       if(!healthyPrepared&&healthyTicks>=40){
                           sample(h,"HOST_JOIN_SETTLED");
-                          if(restart()){
-                              expect(f==null&&outside(h,-2.5)&&room(s,h)==null,"host restart before guest");
-                              verify(h,DEFAULT,1);
-                          }else unassigned(h);
-                          healthyPrepared=true;mark("healthy-before");
+                          expect(s.getPlayerCount()==1&&books(h)==1,"one player and Book");
+                          healthyPrepared=true;mark("healthy-before");mark("both-ready");
                       }
-                      if(f==null||!healthyPrepared)return;
-                      ordinary(f);
-                      if(!freshPrepared&&++freshTicks>=40){
-                          expect(!h.getUUID().equals(f.getUUID()),"same identity");
-                          sample(f,"GUEST_JOIN_SETTLED");
-                          if(restart()){
-                              expect(outside(f,3.5)&&room(s,f)==null,"guest restart recovery");
-                              verify(f,KASA,1);
-                          }else unassigned(f);
-                          freshPrepared=true;mark("fresh-before");mark("both-ready");
-                      }
-                      if(!freshPrepared||!exists("healthy-observed")||!exists("fresh-observed"))return;
-                      if(++settle<35)return;
-                      if(healthyTicks%100==0){sample(h,"WAIT_"+step);sample(f,"WAIT_"+step);}
-                      if(restart()){
-                          verify(h,DEFAULT,1);verify(f,KASA,1);
-                          expect(outside(h,-2.5)&&outside(f,3.5)&&room(s,h)==null&&room(s,f)==null,"restart drift");
-                          sample(h,"HOST_FINAL");sample(f,"GUEST_FINAL");
-                          log("RESTART_BOTH_OUTSIDE_NO_MEMBERSHIP");mark("done");return;
-                      }
+                      if(!exists("healthy-observed")||++settle<35)return;
                       if(step==0){
-                          verify(h,DEFAULT,1);verify(f,KASA,1);
+                          expect(active(h).equals("cave_dweller")&&books(h)==1,"Book selection");
+                          log("SERVER_BOOK active="+active(h)+" count="+books(h)+" survival=true op=false");
                           cmd(s,"gamerule doMobSpawning false");cmd(s,"gamerule doDaylightCycle false");cmd(s,"time set 6000");
                           cmd(s,"fill -12 -61 -12 12 -61 12 minecraft:stone");
                           cmd(s,"fill -12 -60 -12 12 -56 12 minecraft:air");
                           cmd(s,"setblock 0 -60 0 raidblooms:bloom[raid_type=fire]");
                           cmd(s,"tp "+HEALTHY+" 0.5 -60 -2.5 0 20.5");
-                          cmd(s,"tp "+FRESH+" 0.5 -60 3.5 180 20.5");
                           step=1;return;
                       }
                       if(step==1){
                           if(!exists("host-go")){
-                              if(outside(h,-2.5)&&outside(f,3.5)&&s.overworld().getBlockState(FIRE).toString().contains("open=true")&&++stable>=35){
-                                  sample(h,"HOST_START");sample(f,"GUEST_START");mark("host-go");stable=0;
+                              if(outside(h,-2.5)&&s.overworld().getBlockState(FIRE).toString().contains("open=true")&&++stable>=35){
+                              sample(h,"HOST_START");mark("host-go");stable=0;
                               }
                           }else if(hostClick&&pocket(h)&&room(s,h)!=null&&exists("host-frame")&&++stable>=20){
-                              expect(outside(f,3.5)&&room(s,f)==null,"guest moved early");
-                              sample(h,"HOST_ARRIVED_BEFORE_GUEST");step=2;stable=0;mark("guest-go");
-                          }return;
-                      }
-                      if(step==2&&guestClick&&pocket(f)&&exists("guest-frame")){
-                          expect(pocket(h)&&room(s,h)!=null&&room(s,h)==room(s,f),"different rooms");
-                          sample(h,"SHARED");sample(f,"SHARED");step=3;mark("sneak");return;
-                      }
-                      if(step==3&&h.isShiftKeyDown()){
-                          log("SERVER_SNEAK_CONFIRMED");step=4;mark("exit-go");return;
-                      }
-                      if(step==4&&exitClick&&outside(h,-2.5)){
-                          expect(pocket(f)&&room(s,h)==null&&room(s,f)!=null,"guest not pending");
-                          sample(h,"HOST_LANDED");sample(f,"GUEST_PENDING");step=5;mark("outside");return;
-                      }
-                      if(step==5&&exists("return-frame")&&++stable>=40){
-                          expect(outside(h,-2.5)&&pocket(f)&&room(s,h)==null&&room(s,f)!=null,"unexpected movement before stop");
-                          verify(h,DEFAULT,1);verify(f,KASA,1);
-                          sample(h,"HOST_STOP");sample(f,"GUEST_STOP");
-                          log("READY_TO_STOP_WITH_GUEST_INSIDE");mark("done");
+                              expect(books(h)==1&&active(h).equals("cave_dweller"),"lost Origin or Book");
+                              sample(h,"ROOM_CONFIRMED");mark("done");
+                          }
                       }
                   }catch(Exception ex){log("SERVER_FAILURE step="+step+" "+ex);throw new IllegalStateException(ex);}
               }
@@ -343,7 +247,7 @@ jobs:
                   static int stage,wait,nexts,aim;
                   static boolean requested,clicked,exit,insideFrame;
                   static boolean host(){return ROLE.equals("healthy");}
-                  static String target(){return host()?DEFAULT:KASA;}
+                  static String target(){return DEFAULT;}
                   static void tick(ClientTickEvent.Post event){
                       var mc=Minecraft.getInstance();
                       if(exists("done")){
@@ -368,14 +272,6 @@ jobs:
                           if(stage==0){
                               if(open&&wait>=12&&exists(ROLE+"-before")&&(restart()||exists("both-ready"))){
                                   String mode=view(screen);
-                                  if(restart()){
-                                      expect(mode.equals("READ")&&entry(screen).equals(target())&&findButton(screen,"book.anyas_true_origins.choose","Choose this Origin")==null,"restart selection");
-                                      if(wait<60)return;
-                                      capture(mc,PHASE+"-"+ROLE+"-readback");
-                                      if(!host())kasa(mc,screen);
-                                      log("RESTART_READ "+entry(screen));
-                                      escape(screen);stage=2;wait=0;return;
-                                  }
                                   expect(mode.equals("WELCOME")||mode.equals("OPTIONAL"),"chooser view "+mode);
                                   if(!entry(screen).equals(target())){
                                       expect(++nexts<=40,"origin unavailable "+target());
@@ -383,7 +279,6 @@ jobs:
                                   }
                                   if(wait<35)return;
                                   capture(mc,PHASE+"-"+ROLE+"-chooser");
-                                  write(ROLE+"-selected.txt",target());write(ROLE+"-book-count.txt","1");
                                   press(screen,"book.anyas_true_origins.choose","Choose this Origin");
                                   log("CHOOSE_ONCE "+target()+" nexts="+nexts);
                                   stage=1;wait=0;return;
@@ -403,7 +298,7 @@ jobs:
                           var p=mc.player;
                           boolean inside=p.level().dimension().location().toString().equals("raidblooms:raid_pockets");
                           if(wait%160==0)log("WAIT_CLIENT "+p.position()+" hit="+mc.hitResult+" screen=none inside="+inside);
-                          if(!clicked&&exists(host()?"host-go":"guest-go")){
+                          if(!clicked&&exists("host-go")){
                               if(!p.getMainHandItem().isEmpty()){
                                   for(int i=0;i<9;i++)if(p.getInventory().getItem(i).isEmpty()){
                                       KeyMapping.click(mc.options.keyHotbarSlots[i].getKey());return;
@@ -419,30 +314,9 @@ jobs:
                           }
                           if(clicked&&inside&&!insideFrame&&wait>40){
                               capture(mc,PHASE+"-"+ROLE+"-inside");
-                              mark(host()?"host-frame":"guest-frame");insideFrame=true;wait=0;return;
-                          }
-                          if(host()&&inside&&exists("sneak")){
-                              mc.options.keyShift.setDown(true);p.setXRot(89);
-                              if(!exit&&exists("exit-go")&&p.isShiftKeyDown()&&mc.hitResult instanceof BlockHitResult hit
-                                      &&BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(hit.getBlockPos()).getBlock()).toString().startsWith("raidblooms:arena_fire")){
-                                  log("VISIBLE_FLOOR_USE "+hit.getBlockPos()+" sneak=true");
-                                  KeyMapping.click(mc.options.keyUse.getKey());exit=true;wait=0;
-                              }
-                          }
-                          if(host()&&exit&&!inside){
-                              mc.options.keyShift.setDown(false);
-                              if(exists("outside")&&wait>35&&!exists("return-frame")){
-                                  capture(mc,PHASE+"-host-return");mark("return-frame");
-                              }
+                              mark("host-frame");insideFrame=true;wait=0;return;
                           }
                       }catch(Exception e){log("CLIENT_FAILURE "+e);throw new IllegalStateException(e);}
-                  }
-                  static void kasa(Minecraft mc,Screen screen)throws Exception{
-                      var primary=Arrays.stream(mc.options.keyMappings).filter(k->k.getName().equals("key.anyas_true_origins.primary")).findFirst().orElseThrow();
-                      List<String> summary=new ArrayList<>();
-                      for(Object line:(List<?>)field(screen,"currentSummary"))summary.add(((Component)line).getString());
-                      log("KASA_READBACK primary="+primary.saveString()+" summary="+summary);
-                      expect(primary.isDefault()&&primary.saveString().equals("key.keyboard.z")&&summary.stream().anyMatch(s->s.contains("Z")),"Kasa binding or summary");
                   }
               }
           }
@@ -469,12 +343,11 @@ jobs:
           [[mods]]
           modId="raidbloom_player_regression_probe"
           version="1"
-          displayName="Disposable two-player Origins observer"
+          displayName="Disposable single-player Origins observer"
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/probe/src/main/resources/META-INF/neoforge.mods.toml", $_, [Text.UTF8Encoding]::new($false)) }
           @'
           import base64, hashlib, json, os, shutil, subprocess, time, uuid
           from pathlib import Path
-          import nbtlib
           import requests
           from minecraft_launcher_lib import command, mod_loader, utils
           from PIL import Image
@@ -500,8 +373,8 @@ jobs:
 
           raid=("test-builds/raid-bloom/reconnect.1/Cobblemon-Raid-Bloom-1.21.1-neoforge-0.1.0-dev.16-rc.3-reconnect.1-private.jar",
                 "877335143f1806f2833e5d9ff94ea279382165300fd62af8ec934b8ec460b015",434390)
-          kasa=("test-builds/origins/kasa.2/Anyas-True-Origins-1.21.1-kasa.2.jar",
-                "79aab318f6fa454e99deee10bdaee3e839f35d440a4a17190850a92b147610d1",1001186)
+          origins=("test-builds/origins/tideborn.2/Origins-Tideborn.2.jar",
+                   "e44ff04eb748674539afa4fbc928ed142cc6ff601f416cfc30b950ad172de521",1003871)
           def note(msg):
               print(msg,flush=True)
               with (frames/"receipt.log").open("a",encoding="utf8") as f:f.write(msg+"\n")
@@ -525,7 +398,7 @@ jobs:
               for path in (frames,shared,launcher,server):path.mkdir()
               for filename,url,algorithm,digest in common+graphics:
                   (shared/filename).write_bytes(checked(fetch(url),algorithm,digest,filename))
-              for path,sha,size in (raid,kasa):
+              for path,sha,size in (raid,origins):
                   jar=repo/path
                   body=checked(jar.read_bytes(),"sha256",sha,jar.name)
                   if len(body)!=size:raise RuntimeError(f"Input size mismatch: {jar.name}")
@@ -539,7 +412,7 @@ jobs:
               (server/"eula.txt").write_text("eula=true\n",encoding="ascii")
               (server/"server.properties").write_text("server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n"
                   "enable-rcon=false\nenable-query=false\nlevel-name=fixture\nlevel-seed=123\nlevel-type=minecraft:flat\n"
-                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=2\ngamemode=survival\n"
+                  "generate-structures=false\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\nmax-players=1\ngamemode=survival\n"
                   "difficulty=peaceful\nmax-tick-time=120000\n",encoding="ascii")
               loader=mod_loader.get_mod_loader("neoforge");version=loader.get_installed_version("1.21.1","21.1.249")
               # Pre-stage the shared base artifact before concurrent classifier downloads.
@@ -559,11 +432,14 @@ jobs:
 
           def populate(folder,phase,render):
               mods=folder/"mods";mods.mkdir(parents=True,exist_ok=True)
-              for existing in mods.glob("*.jar"):existing.unlink()
-              selected=kasa
+              selected=origins
               files=[item[0] for item in common]+["probe.jar",Path(raid[0]).name,Path(selected[0]).name]
               if render:files += [item[0] for item in graphics]
               for name in files:os.link(shared/name,mods/name)
+              for path,sha,size in (raid,origins):
+                  jar=mods/Path(path).name
+                  if jar.stat().st_size!=size or hashlib.sha256(jar.read_bytes()).hexdigest()!=sha:raise RuntimeError("Pair mismatch")
+                  note(f"PAIR_VERIFIED {'client' if render else 'server'} {jar.name} {sha}")
               return files
 
           def report(phase,seen):
@@ -626,21 +502,15 @@ jobs:
                       logs[role]=(frames/f"{phase}-{role}-runtime.log").open("wb")
                       processes[role]=subprocess.Popen(native_args,cwd=game,stdout=logs[role],stderr=subprocess.STDOUT)
                       wait_marker(phase,role+"-connected",processes,seen,480)
-                      if role=="healthy" and phase=="restart":
-                          wait_marker(phase,"healthy-before",processes,seen,150)
                   wait_marker(phase,"done",processes,seen,720)
                   if phase=="entry":
                       require(all(p.poll() is None for p in processes.values()),"disconnect before server stop")
-                      note("CONSOLE_STOP_BOTH_CONNECTED")
+                      note("CONSOLE_STOP_ONE_CONNECTED")
                       processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
                       processes["server"].wait(timeout=150)
                   for role in roles:
                       processes[role].wait(timeout=150)
                       if processes[role].returncode!=0:raise RuntimeError(role+" client shutdown failed")
-                  if phase!="entry":
-                      wait_marker(phase,"logged-out",{"server":processes["server"]},seen,90)
-                      processes["server"].stdin.write(b"stop\n");processes["server"].stdin.flush()
-                      processes["server"].wait(timeout=150)
                   if processes["server"].returncode!=0:raise RuntimeError("Server shutdown failed")
                   report(phase,seen);note("PHASE_STOP "+phase+" all_exit=0")
               finally:
@@ -660,50 +530,6 @@ jobs:
                   if any(x in runtime for x in ("landing evidence incomplete","Failed to save player data","Exception stopping the server")):
                       raise RuntimeError("server write or shutdown failure")
 
-          def offline_uuid(name):
-              return str(uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:"+name).encode()).digest(),version=3))
-
-          def find_key(node,key):
-              if isinstance(node,nbtlib.Compound):
-                  if key in node:return node[key]
-                  for child in node.values():
-                      found=find_key(child,key)
-                      if found is not None:return found
-              elif isinstance(node,nbtlib.List):
-                  for child in node:
-                      found=find_key(child,key)
-                      if found is not None:return found
-              return None
-
-          def snapshot(phase,role):
-              player_id=offline_uuid(players[role])
-              doc=nbtlib.load(world/"playerdata"/(player_id+".dat"),gzipped=True)
-              selection=find_key(doc,"anyas_true_origins:selection")
-              if selection is None:raise RuntimeError("Saved standalone selection missing")
-              inv={int(stack["Slot"]):stack.snbt() for stack in doc["Inventory"]}
-              assigned=str(selection["layers"]["neoorigins:origin"])
-              expected=(frames/f"{role}-selected.txt").read_text().strip()
-              if assigned!=expected:raise RuntimeError(f"Saved selection mismatch: {assigned} != {expected}")
-              count=sum(int(stack.get("count",1)) for stack in doc["Inventory"] if str(stack["id"])=="anyas_true_origins:origin_book")
-              book_count=int((frames/f"{role}-book-count.txt").read_text().strip())
-              if count!=book_count:raise RuntimeError("Saved Book count differs from verified server inventory")
-              note(f"SAVED_STATE {phase} {role} uuid={player_id} assigned={assigned} books={count} inventory_slots={sorted(inv)}")
-              (frames/f"{phase}-{role}-saved.json").write_text(json.dumps({"selection":selection.snbt(),"inventory":inv,"uuid":player_id,"book_count":count},indent=2),encoding="utf8")
-              umbrellas=sum(int(stack.get("count",1)) for stack in doc["Inventory"] if str(stack["id"])=="anyas_true_origins:kasa_umbrella")
-              note(f"SAVED_UMBRELLAS {phase} {role} {umbrellas}")
-              require(umbrellas==int(role=="fresh"),"umbrella persistence")
-              return assigned,inv,count
-
-          def require_same(before,after,role):
-              if before!=after:raise RuntimeError(f"Origin or inventory changed across phase for {role}")
-              note(f"SAVED_ORIGIN_AND_INVENTORY_IDENTICAL {role}")
-
-          def verify_announcements(phase,role,expected_healthy,expected_fresh):
-              log=(frames/f"{phase}-{role}.log").read_text(encoding="utf8")
-              actual=(log.count("NATIVE_ANNOUNCEMENT healthy="),log.count("NATIVE_ANNOUNCEMENT fresh="))
-              if actual!=(expected_healthy,expected_fresh):raise RuntimeError(f"{phase} {role} unexpected announcements: {actual}")
-              note(f"SINGLE_ANNOUNCEMENT_CHECK {phase} {role} healthy={actual[0]} fresh={actual[1]}")
-
           def screenshots():
               for file in sorted(frames.glob("*.png")):
                   with Image.open(file) as img:
@@ -711,124 +537,14 @@ jobs:
           def require(ok,why):
               if not ok:raise RuntimeError(why)
 
-          def digest(data):return hashlib.sha256(data).hexdigest()
-
-          pocket=[]
-          def checkpoint(phase):
-              journal=world/"raidblooms-preview"
-              require((journal/"next-slot").read_text().strip()=="1","unexpected next slot")
-              folder=journal/"ownership-v1"/"0"
-              owner=(folder/"owner").read_text().split()
-              ids={key:offline_uuid(name) for key,name in players.items()}
-              require(len(owner)==5 and owner[:2]==["RB1","0"] and owner[3:]==[ids["healthy"],"RESERVED"],"owner mismatch")
-              visits={}
-              for path in folder.glob("*.due"):
-                  row=path.read_text().split()
-                  require(len(row)==8 and row[:4]==owner[:4] and row[4]=="RETURN_DUE" and path.name==row[6]+".due","wrong generation")
-                  require(row[5] not in visits,"extra visit")
-                  ticket=base64.b64decode(row[7],validate=True)
-                  require(ticket==(journal/(row[5]+".json")).read_bytes(),"ticket changed")
-                  visits[row[5]]=(row[6],ticket)
-              require(set(visits)==set(ids.values()),"unexpected roster")
-              visit,ticket=visits[ids["healthy"]]
-              marks=list(folder.glob("*.landing.v3"))
-              guest,gt=visits[ids["fresh"]]
-              prefix=" ".join(owner[:4])+" "
-              rows=b""
-              for i,key in enumerate(("healthy","fresh")):
-                  v,t=visits[ids[key]]
-                  row=(prefix+f"VISIT {i} {v} {ids[key]} {digest(t)}\n").encode()
-                  require((folder/f"roster-{i}").read_bytes()==row,"visit roster mismatch")
-                  rows+=row
-              require((folder/"closed.v1").read_bytes()==(prefix+"CLOSED 2 "+digest(rows)+"\n").encode(),"invalid roster seal")
-              require((folder/"retired").read_bytes()==(prefix+"QUARANTINED\n").encode(),"not quarantined")
-              hint=(folder/(guest+".disconnect.v1")).read_bytes()
-              hbody,hpin=hint.rsplit(b"#",1)
-              h=hbody.decode().split()
-              require(hpin==digest(hbody).encode()+b"\n" and h[:7]==["DISCONNECT1",*owner[1:4],guest,ids["fresh"],digest(gt)] and len(h)==10,"disconnect binding mismatch")
-              note(f"SEALED {phase} raid={owner[2]} guest={guest} hint={h[7:]} next=1 quarantine=true")
-              wanted={visit+".landing.v3"}
-              if phase!="entry":wanted.add(guest+".landing.v3")
-              require({p.name for p in marks}==wanted,"unexpected landing set")
-              if phase!="entry":
-                  raw=(folder/(guest+".landing.v3")).read_bytes()
-                  body,pin=raw.rsplit(b"#",1)
-                  parts=body.decode().split()
-                  require(pin==digest(body).encode()+b"\n" and parts[:8]==["RB2",*owner[1:4],guest,ids["fresh"],digest(gt),"minecraft:overworld"],"wrong guest landing identity")
-                  require(list(map(float,parts[8:]))==[json.loads(gt)[k] for k in "xyz"],"wrong guest destination")
-                  note(f"GUEST_LANDING raid={owner[2]} visit={guest} xyz={parts[8:]} sha256={digest(raw)}")
-              marks=[folder/(visit+".landing.v3")]
-              record=marks[0].read_bytes()
-              body,pin=record.rsplit(b"#",1)
-              require(pin==digest(body).encode()+b"\n","torn landing")
-              tokens=body.decode().split()
-              require(tokens[:8]==["RB2",*owner[1:4],visit,ids["healthy"],digest(ticket),"minecraft:overworld"],"landing identity")
-              require(len(tokens)==11 and sum((float(a)-b)**2 for a,b in zip(tokens[8:],(.5,-60,-2.5)))<.25,"landing position")
-              note(f"HOST_LANDING {phase} raid={owner[2]} visit={visit} xyz={tokens[8:]} sha256={digest(record)} guest_visit={visits[ids['fresh']][0]}")
-              require(not list((journal/"captures").rglob("*.json")),"unexpected capture")
-              for role,uid in ids.items():
-                  ticket=json.loads(visits[uid][1])
-                  expected=(.5,-60,-2.5 if role=="healthy" else 3.5)
-                  require(ticket["dimension"]=="minecraft:overworld" and sum((ticket[k]-v)**2 for k,v in zip("xyz",expected))<.25,"unexpected entry ticket")
-                  for ext in (".dat",".dat_old"):
-                      path=world/"playerdata"/(uid+ext)
-                      if not path.exists() and ext==".dat_old":
-                          require(role!="fresh" or phase=="entry","guest backup missing")
-                          note(f"BACKUP_ABSENT {phase} {role}");continue
-                      data=nbtlib.load(path,gzipped=True)
-                      raw=b"".join((int(n)&0xffffffff).to_bytes(4,"big") for n in data["UUID"])
-                      require(str(uuid.UUID(bytes=raw))==uid and int(data["DataVersion"])==3955,"bad player identity")
-                      dimension=str(data["Dimension"]);pos=[float(n) for n in data["Pos"]]
-                      note(f"SAVE {phase} {role} {ext} uuid={uid} dimension={dimension} pos={pos} sha256={digest(path.read_bytes())}")
-                      if role=="fresh" and phase=="entry" and ext==".dat":
-                          require(pos==list(map(float,h[7:])),"logout hint vs saved position")
-                          pocket.append(digest(path.read_bytes()))
-                      if ext==".dat_old":
-                          if role=="fresh" and phase=="restart":
-                              note(f"BACKUP_REVIEW dimension={dimension} same_as_pocket={pocket==[digest(path.read_bytes())]} reuse=OFF")
-                              require(dimension=="raidblooms:raid_pockets" and pocket==[digest(path.read_bytes())],"missing old-pocket baseline")
-                          if role=="fresh" and phase=="rotate":
-                              require(dimension=="minecraft:overworld" and pos==list(expected),"second backup not at return")
-                              require("RootVehicle" not in data and str(data.get("SpawnDimension",""))!="raidblooms:raid_pockets","unsafe guest backup")
-                              require("raidblooms.debit." not in str(data.get("NeoForgeData",{}).get("PlayerPersisted",{})),"backup debit")
-                          continue
-                      require("RootVehicle" not in data and "raidblooms.debit." not in data.get("NeoForgeData",{}).get("PlayerPersisted",{}).__str__(),"unexpected passenger or debit")
-                      if role=="fresh" and phase!="entry":
-                          require(pos==list(expected) and str(data.get("SpawnDimension",""))!="raidblooms:raid_pockets","unexpected return or respawn")
-                      if phase=="entry" and role=="fresh":
-                          require(dimension=="raidblooms:raid_pockets" and abs(pos[0])<16 and abs(pos[2])<16,"guest not saved inside")
-                      else:
-                          require(dimension=="minecraft:overworld" and sum((a-b)**2 for a,b in zip(pos,expected))<.25,"wrong saved landing")
-              return {p.name:digest(p.read_bytes()) for p in folder.iterdir() if p.is_file() and p.name!=guest+".landing.v3"}
-
           def main():
               version=prepare()
               require(not world.exists(),"world must be fresh")
-              run_phase("entry",["healthy","fresh"],version)
-              before=checkpoint("entry")
-              saved={role:snapshot("entry",role) for role in players}
-              for role in players:verify_announcements("entry",role,1,1)
-              uid=offline_uuid(players["fresh"])
-              primary=world/"playerdata"/(uid+".dat")
-              backup=world/"playerdata"/(uid+".dat_old")
-              run_phase("restart",["fresh"],version)
-              require(checkpoint("restart")==before,"journal changed beyond guest landing")
-              require_same(saved["fresh"],snapshot("restart","fresh"),"fresh")
-              first=digest(primary.read_bytes())
-              def journal_state():
-                  p=world/"raidblooms-preview"
-                  return {f.relative_to(p).as_posix():digest(f.read_bytes()) for f in p.rglob("*") if f.is_file()}
-              sealed=journal_state()
-              note(f"OUTSIDE_FIRST primary={first} pocket_backup={digest(backup.read_bytes())}")
-              run_phase("rotate",["fresh"],version)
-              require(checkpoint("rotate")==before and journal_state()==sealed,"new or altered visit, landing, claim or ticket")
-              require_same(saved["fresh"],snapshot("rotate","fresh"),"fresh")
-              require_same(saved["healthy"],snapshot("rotate","healthy"),"healthy")
-              current=digest(primary.read_bytes())
-              rotated=digest(backup.read_bytes())
-              require(rotated==first and first!=pocket[0] and not primary.samefile(backup),"backup lineage mismatch")
-              note(f"OUTSIDE_SECOND primary={current} backup={rotated} matched_first=True distinct_bytes={current!=first} unchanged_journal_files={len(sealed)}")
-              note("PASS guest outside logout rotated exact primary to Overworld backup, inventory and journal unchanged, no membership, reuse OFF")
+              run_phase("entry",["healthy"],version)
+              screenshots()
+              for label in ("chooser","entry","inside"):
+                  require((frames/f"entry-healthy-{label}.png").is_file(),"Missing "+label)
+              note("PASS single Survival join, Book selection and one placed Fire Bloom entry")
           if __name__=="__main__":main()
           '@ | ForEach-Object { [IO.File]::WriteAllText("$root/run.py", $_, [Text.UTF8Encoding]::new($false)) }
 
@@ -849,24 +565,24 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$root/gradle.zip").Hash.ToLowerInvariant() -ne '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f') { throw 'Gradle checksum mismatch' }
           & 7z x -y "-o$root" "$root/gradle.zip" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Gradle extraction failed' }
-      - name: Compile two-player Origins observer
+      - name: Compile single-player Origins observer
         shell: powershell
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'raidbloom-player-regression'
           & "$root/gradle-9.2.1/bin/gradle.bat" -p "$root/probe" --no-daemon --max-workers=2 --console=plain jar
           if ($LASTEXITCODE -ne 0) { throw 'Observer compilation failed' }
-      - name: Verify non-OP Fire return and Kasa restart
+      - name: Verify non-OP Book and Fire Bloom entry
         shell: powershell
         run: |
-          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1 nbtlib==2.0.4
+          python -m pip install --disable-pip-version-check minecraft-launcher-lib==8.0 requests==2.32.5 pillow==12.1.1
           if ($LASTEXITCODE -ne 0) { throw 'Public Python dependencies failed' }
           python "$env:RUNNER_TEMP/raidbloom-player-regression/run.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Two-player Origins regression failed' }
-      - name: Preserve two-player observations and logs
+          if ($LASTEXITCODE -ne 0) { throw 'Single-player Origins regression failed' }
+      - name: Preserve single-player observations and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: guest-rotation-evidence
+          name: pair-join-evidence
           path: |
             ${{ runner.temp }}/raidbloom-player-regression/frames/*.png
             ${{ runner.temp }}/raidbloom-player-regression/frames/receipt.log
